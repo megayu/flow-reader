@@ -18,11 +18,14 @@ import {
   ensureBodyTextMarkers,
   notePopoverClass,
 } from './bodyText'
+import type { TypographyConfiguration } from './reader/configuration'
 import type { Settings } from './state'
 import { keys } from './utils'
 
 export type { BodyTextDetectionCache, BodyTypographyBaseline } from './bodyText'
 export { getBodyTypographyBaseline, notePopoverClass } from './bodyText'
+
+type ReaderStyleSettings = TypographyConfiguration & Pick<Settings, 'hideEndnotes'>
 
 export const activeClass = 'bg-(--flow-accent)'
 
@@ -133,7 +136,7 @@ function formatCssPixel(value: number) {
   return `${Math.round(value * 10000) / 10000}px`
 }
 
-export function createTypographyLayoutSignature(settings: Settings) {
+export function createTypographyLayoutSignature(settings: ReaderStyleSettings) {
   return [
     settings.fontFamily,
     settings.secondaryFontFamily,
@@ -149,7 +152,7 @@ export function createTypographyLayoutSignature(settings: Settings) {
     .join('|')
 }
 
-export function createTypographyStyleSignature(settings: Settings) {
+export function createTypographyStyleSignature(settings: ReaderStyleSettings) {
   return [settings.textAlign].map((value) => value ?? '').join('|')
 }
 
@@ -173,7 +176,7 @@ export function createVerticalWritingCss(writingMode: string | undefined, textIn
 
 export function updateCustomStyle(
   contents: Contents | undefined,
-  settings: Settings | undefined,
+  settings: ReaderStyleSettings | undefined,
   bodyTextCache?: BodyTextDetectionCache,
   view?: ReaderView,
 ) {
@@ -229,7 +232,7 @@ export function updateCustomStyle(
 
 function logStyleDiagnostics(
   contents: Contents,
-  settings: Settings,
+  settings: ReaderStyleSettings,
   diagnostics: {
     applied: unknown
     bodyTypography: CSSProperties
@@ -268,7 +271,7 @@ function shouldLogStyleDiagnostics(contents: Contents) {
   }
 }
 
-function pickBodyTypography(settings: Settings) {
+function pickBodyTypography(settings: ReaderStyleSettings) {
   return removeDefaultCssValues({
     fontFamily: settings.fontFamily,
     fontSize: settings.fontSize,

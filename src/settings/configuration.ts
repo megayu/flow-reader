@@ -16,7 +16,7 @@ export type LibrarySortField = 'title' | 'creator' | 'updatedAt' | 'createdAt'
 export type LibrarySortDirection = 'asc' | 'desc'
 export type EpubContentMode = 'archive' | 'unpacked'
 
-export interface Settings extends TypographyConfiguration {
+export interface Settings extends Pick<TypographyConfiguration, 'spread' | 'textAlign'> {
   dictionary?: DictionarySettingsConfiguration
   translation?: TranslationSettingsConfiguration
   theme?: ThemeConfiguration

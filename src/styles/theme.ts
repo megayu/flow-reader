@@ -2,9 +2,7 @@ import { normalizeHexColor as normalizePaletteColor } from '../color'
 
 export { normalizePaletteColor }
 
-type SchemeName = 'light' | 'dark'
-
-export type FlowThemeScheme = 'light' | 'dark' | 'system'
+export type FlowThemeScheme = 'light' | 'dark'
 export type BackgroundPresetId =
   | 'clean'
   | 'neutral'
@@ -48,7 +46,7 @@ export interface BackgroundPreset {
   lightSeed: string
   darkSeed: string
   defaultAccent: string
-  mode: SchemeName
+  mode: FlowThemeScheme
 }
 
 type FlowThemeTokenName =
@@ -264,12 +262,13 @@ export function normalizeThemeConfiguration(value: ThemeConfiguration | undefine
   }
 }
 
-export function createFlowThemeTokens(configuration?: ThemeConfiguration, forcedScheme?: SchemeName): FlowThemeTokens {
+export function createFlowThemeTokens(
+  configuration?: ThemeConfiguration,
+  forcedScheme?: FlowThemeScheme,
+): FlowThemeTokens {
   const normalized = normalizeThemeConfiguration(configuration)
   const preset = normalized.backgroundPreset === 'custom' ? undefined : presetMap.get(normalized.backgroundPreset)
-  const scheme =
-    forcedScheme ??
-    (normalized.scheme === 'dark' || (normalized.scheme === 'system' && preset?.mode === 'dark') ? 'dark' : 'light')
+  const scheme = forcedScheme ?? normalized.scheme
   const seed =
     normalized.backgroundPreset === 'custom'
       ? (normalized.customBackground ?? defaultCustomBackgroundColor)
@@ -446,7 +445,7 @@ function isBackgroundPresetId(value: ThemeConfiguration['backgroundPreset'] | un
 }
 
 function isFlowThemeScheme(value: unknown): value is FlowThemeScheme {
-  return value === 'light' || value === 'dark' || value === 'system'
+  return value === 'light' || value === 'dark'
 }
 
 function hexToRgb(color: string): RgbColor | undefined {

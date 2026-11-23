@@ -320,12 +320,11 @@ function testThemeConfigurationMigratesLegacySettings() {
     normalizeThemeConfiguration({
       source: '#16a34a',
       background: -3,
-      scheme: 'system',
     }),
     {
       accent: '#16A34A',
       backgroundPreset: 'sage',
-      scheme: 'system',
+      scheme: 'light',
     },
   )
 
