@@ -3,6 +3,7 @@ const NOTE_NUMBER_MARKER_CHARS = '0-9零〇一二三四五六七八九十壹贰�
 const NOTE_NUMBER_MARKER_PATTERN = new RegExp(`^[${NOTE_NUMBER_MARKER_CHARS}]+$`)
 const NOTE_MARKER_OPENERS = '([〔［（【〚〖'
 const NOTE_MARKER_CLOSERS = ')]〕］）】〛〗'
+const NOTE_CONTAINER_CLASS_KEYWORDS = ['footnote', 'endnote', 'footnotes', 'endnotes']
 
 export function isExplicitNoteLink(link: Pick<Element, 'getAttribute'>) {
   return link.getAttribute('data-type')?.trim().toLowerCase() === 'footnote'
@@ -17,10 +18,16 @@ export function isNoteBacklink(anchor: HTMLAnchorElement) {
 
 export function hasNoteContainerSemantics(element: HTMLElement) {
   if (element.tagName.toUpperCase() === 'A' && element.getAttribute('href') !== null) return false
-  return (
-    hasDeclaredNoteSemantics(element) ||
-    hasKeywordToken(element.className, 'footnote', 'endnote', 'footnotes', 'endnotes')
-  )
+  return hasDeclaredNoteSemantics(element) || hasKeywordToken(element.className, ...NOTE_CONTAINER_CLASS_KEYWORDS)
+}
+
+export function shareNoteContainerClass(first: HTMLElement, second: HTMLElement) {
+  for (const token of first.classList) {
+    if (second.classList.contains(token) && matchesKeywordToken(token.toLowerCase(), NOTE_CONTAINER_CLASS_KEYWORDS)) {
+      return true
+    }
+  }
+  return false
 }
 
 export function hasDeclaredNoteSemantics(element: HTMLElement) {
@@ -107,13 +114,15 @@ function hasKeywordToken(value: string | null | undefined, ...keywords: string[]
   return value
     .toLowerCase()
     .split(/\s+/)
-    .some((token) =>
-      keywords.some(
-        (keyword) =>
-          token === keyword ||
-          token.startsWith(`${keyword}-`) ||
-          token.endsWith(`-${keyword}`) ||
-          token.includes(`-${keyword}-`),
-      ),
-    )
+    .some((token) => matchesKeywordToken(token, keywords))
+}
+
+function matchesKeywordToken(token: string, keywords: string[]) {
+  return keywords.some(
+    (keyword) =>
+      token === keyword ||
+      token.startsWith(`${keyword}-`) ||
+      token.endsWith(`-${keyword}`) ||
+      token.includes(`-${keyword}-`),
+  )
 }

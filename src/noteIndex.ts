@@ -5,6 +5,7 @@ import {
   hasNoteContainerSemantics,
   isExplicitNoteLink,
   isNoteBacklink,
+  shareNoteContainerClass,
 } from './noteSemantics'
 
 export interface NoteIndex {
@@ -40,7 +41,9 @@ function createNoteIndex(document: Document): NoteIndex {
     document.querySelectorAll<HTMLElement>('[data-type], [role], [epub\\:type], [type]'),
   ).filter(hasDeclaredNoteSemantics)
   const itemSet = new Set(items)
-  const hideTargets = outermostElements([...semanticRoots, ...collectNoteHideTargets(items, itemSet)])
+  const noteRoots = outermostElements([...semanticRoots, ...collectNoteHideTargets(items, itemSet)])
+  const dividers = collectNoteDividers(noteRoots)
+  const hideTargets = dividers.length ? uniqueElements([...noteRoots, ...dividers]) : noteRoots
   const textTargets = uniqueElements([...items, ...semanticRoots])
 
   return {
@@ -49,6 +52,50 @@ function createNoteIndex(document: Document): NoteIndex {
     getItemForTarget: (target) => itemsByTarget.get(target),
     getTextTargets: () => textTargets,
   }
+}
+
+function collectNoteDividers(noteRoots: HTMLElement[]) {
+  const dividers: HTMLElement[] = []
+  let rootsByElement: Set<HTMLElement> | undefined
+  for (const noteRoot of noteRoots) {
+    const preceding = adjacentContentNode(noteRoot, 'previousSibling')
+    if (!isHTMLElement(preceding)) continue
+
+    if (preceding.localName === 'hr') {
+      rootsByElement ??= new Set(noteRoots)
+      if (!rootsByElement.has(preceding) && endsWithNoteRoots(noteRoot, rootsByElement)) dividers.push(preceding)
+    } else if (isSeparateNoteDivider(preceding, noteRoot)) {
+      dividers.push(preceding)
+    }
+  }
+  return dividers
+}
+
+function isSeparateNoteDivider(divider: HTMLElement, noteRoot: HTMLElement) {
+  // Separate divider containers use the same note-specific class as the adjacent notes.
+  return (
+    divider.tagName === noteRoot.tagName &&
+    divider.childElementCount === 1 &&
+    divider.firstElementChild?.localName === 'hr' &&
+    !divider.textContent?.trim() &&
+    shareNoteContainerClass(divider, noteRoot)
+  )
+}
+
+function endsWithNoteRoots(noteRoot: HTMLElement, rootsByElement: Set<HTMLElement>) {
+  let following = adjacentContentNode(noteRoot, 'nextSibling')
+  while (isHTMLElement(following) && rootsByElement.has(following)) {
+    following = adjacentContentNode(following, 'nextSibling')
+  }
+  return !following
+}
+
+function adjacentContentNode(element: HTMLElement, direction: 'previousSibling' | 'nextSibling') {
+  let node = element[direction]
+  while (node && (node.nodeType === 8 || (node.nodeType === 3 && !node.textContent?.trim()))) {
+    node = node[direction]
+  }
+  return node
 }
 
 function collectLinkedNoteItems(document: Document) {
@@ -479,7 +526,7 @@ function isElementNode(node: ChildNode | undefined) {
   return node?.nodeType === 1 && typeof (node as HTMLElement).tagName === 'string'
 }
 
-function isHTMLElement(node: Element | null | undefined): node is HTMLElement {
+function isHTMLElement(node: Node | null | undefined): node is HTMLElement {
   return node?.nodeType === 1 && typeof (node as HTMLElement).tagName === 'string'
 }
 

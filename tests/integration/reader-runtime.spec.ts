@@ -4012,6 +4012,76 @@ test('long-book note popovers keep item boundaries and hide complete local and r
   await expect(frame().locator('#remote-note')).toBeHidden()
 })
 
+test('long-book hiding endnotes removes their dividers and restores their layout when disabled', async ({ page }) => {
+  await page.route(/\/test-assets\/long\/OPS\/chapter_001\.xhtml/, (route) =>
+    route.fulfill({
+      contentType: 'application/xhtml+xml',
+      body: `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Notes</title>
+        <style>.footnote-block { margin: 12px 0; padding: 8px; }</style></head><body>
+        <p>Reading text <a id="reference" href="#note">[1]</a>.</p>
+        <ol id="ordinary-divider"><hr/></ol>
+        <ol id="note-divider" class="footnote-block"><hr/></ol>
+        <!-- The publisher put the divider in its own list. -->
+        <ol id="notes" class="footnote-block numbered"><li id="note"><a href="#reference">[1]</a> Note text.</li></ol>
+        <div><hr id="mid-section-divider"/><p role="doc-endnote">An inline note.</p>Reading resumes here.</div>
+        <div>
+          <p>Reading text before the final notes.</p>
+          <hr id="terminal-divider"/>
+          <p id="terminal-note" role="doc-endnote">A final note.</p>
+          <p role="doc-endnote">Another final note.</p>
+        </div>
+        ${'<p>Ordinary reading text establishes the chapter layout and remains available.</p>'.repeat(12)}
+        </body></html>`,
+    }),
+  )
+  await openFixtureBook(page, 0)
+  const frame = page
+    .locator('[data-flow-reader-pane][aria-hidden="false"] iframe')
+    .filter({ visible: true })
+    .first()
+    .contentFrame()
+  const divider = frame.locator('#note-divider')
+  const notes = frame.locator('#notes')
+  const ordinaryDivider = frame.locator('#ordinary-divider')
+  const midSectionDivider = frame.locator('#mid-section-divider')
+  const terminalDivider = frame.locator('#terminal-divider')
+  const terminalNote = frame.locator('#terminal-note')
+  const toggleHideEndnotes = async () => {
+    await page.getByRole('button', { name: msg('settings.title') }).click()
+    const settings = page.getByRole('dialog', { name: msg('settings.title') })
+    await settings.getByRole('button', { name: msg('settings.tabs.reading'), exact: true }).click()
+    await settings.locator('#settings-hide-endnotes').click()
+    await page.keyboard.press('Escape')
+    await waitForStableReaderLayout(page, { header: false })
+  }
+
+  await waitForStableReaderLayout(page, { header: false })
+  await expect(divider).toBeVisible()
+  await expect(notes).toBeVisible()
+  await expect(terminalDivider).toBeVisible()
+  await expect(terminalNote).toBeVisible()
+  const originalNoteOffset = await notes.evaluate((el) => el.getBoundingClientRect().top)
+  const originalTerminalNoteOffset = await terminalNote.evaluate((el) => el.getBoundingClientRect().top)
+
+  await toggleHideEndnotes()
+  await expect(notes).toBeHidden()
+  await expect(divider).toBeHidden()
+  await expect(ordinaryDivider).toBeVisible()
+  await expect(midSectionDivider).toBeVisible()
+  await expect(terminalDivider).toBeHidden()
+  await expect(terminalNote).toBeHidden()
+
+  await toggleHideEndnotes()
+  await expect(divider).toBeVisible()
+  await expect(notes).toBeVisible()
+  await expect(terminalDivider).toBeVisible()
+  await expect(terminalNote).toBeVisible()
+  await expect.poll(() => notes.evaluate((el) => el.getBoundingClientRect().top)).toBe(originalNoteOffset)
+  await expect
+    .poll(() => terminalNote.evaluate((el) => el.getBoundingClientRect().top))
+    .toBe(originalTerminalNoteOffset)
+})
+
 test('long-book note return links use the note destination without resolving a body reference', async ({ page }) => {
   await page.route(/\/test-assets\/long\/OPS\/chapter_001\.xhtml/, (route) =>
     route.fulfill({
