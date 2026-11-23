@@ -91,7 +91,6 @@ function testFlowThemeTokensCoverPresetsAndContrast() {
       backgroundPreset: preset.id,
       accent: preset.defaultAccent,
       scheme: preset.mode,
-      contrast: 'standard',
     })
 
     for (const token of flowTokenNames) {
@@ -135,7 +134,6 @@ function testTabTokensKeepVisibleLayeringForDarkAndCustomThemes() {
         backgroundPreset: 'black',
         accent: '#60A5FA',
         scheme: 'dark',
-        contrast: 'standard',
       },
     },
     {
@@ -144,7 +142,6 @@ function testTabTokensKeepVisibleLayeringForDarkAndCustomThemes() {
         backgroundPreset: 'charcoal',
         accent: '#38BDF8',
         scheme: 'dark',
-        contrast: 'standard',
       },
     },
     {
@@ -154,7 +151,6 @@ function testTabTokensKeepVisibleLayeringForDarkAndCustomThemes() {
         customBackground: '#101010',
         accent: '#60A5FA',
         scheme: 'dark',
-        contrast: 'standard',
       },
     },
     {
@@ -163,7 +159,6 @@ function testTabTokensKeepVisibleLayeringForDarkAndCustomThemes() {
         backgroundPreset: 'neutral',
         accent: '#2F6F8F',
         scheme: 'light',
-        contrast: 'standard',
       },
     },
   ]
@@ -199,7 +194,6 @@ function testSidebarItemTokensStayVisibleOnSidebarSurface() {
         backgroundPreset: 'neutral',
         accent: '#2F6F8F',
         scheme: 'light',
-        contrast: 'standard',
       },
     },
     {
@@ -208,7 +202,6 @@ function testSidebarItemTokensStayVisibleOnSidebarSurface() {
         backgroundPreset: 'mist',
         accent: '#2563EB',
         scheme: 'light',
-        contrast: 'standard',
       },
     },
     {
@@ -217,7 +210,6 @@ function testSidebarItemTokensStayVisibleOnSidebarSurface() {
         backgroundPreset: 'dusk',
         accent: '#7DD3FC',
         scheme: 'dark',
-        contrast: 'standard',
       },
     },
     {
@@ -226,7 +218,6 @@ function testSidebarItemTokensStayVisibleOnSidebarSurface() {
         backgroundPreset: 'black',
         accent: '#60A5FA',
         scheme: 'dark',
-        contrast: 'standard',
       },
     },
     {
@@ -236,7 +227,6 @@ function testSidebarItemTokensStayVisibleOnSidebarSurface() {
         customBackground: '#D8D8D5',
         accent: '#2F6F8F',
         scheme: 'light',
-        contrast: 'standard',
       },
     },
   ]
@@ -275,21 +265,18 @@ function testCustomThemeTokensKeepAccentAndDangerSeparate() {
     customBackground: '#EAF1E7',
     accent: '#2563EB',
     scheme: 'light',
-    contrast: 'standard',
   })
   const greenTokens = createFlowThemeTokens({
     backgroundPreset: 'custom',
     customBackground: '#EAF1E7',
     accent: '#16A34A',
     scheme: 'light',
-    contrast: 'standard',
   })
   const darkTokens = createFlowThemeTokens({
     backgroundPreset: 'custom',
     customBackground: '#20242A',
     accent: '#38BDF8',
     scheme: 'dark',
-    contrast: 'standard',
   })
 
   assert.notStrictEqual(blueTokens['--flow-accent'], greenTokens['--flow-accent'])
@@ -305,7 +292,6 @@ function testFlowThemeCssOutputsFlowTokensAndCompatibilityBridge() {
     backgroundPreset: 'sage',
     accent: '#2F7D68',
     scheme: 'light',
-    contrast: 'standard',
   })
   const light = extractBlock(css, ':root, .light')
   const dark = extractBlock(css, ':root.dark')
@@ -340,7 +326,6 @@ function testThemeConfigurationMigratesLegacySettings() {
       accent: '#16A34A',
       backgroundPreset: 'sage',
       scheme: 'system',
-      contrast: 'standard',
     },
   )
 
@@ -350,14 +335,12 @@ function testThemeConfigurationMigratesLegacySettings() {
       background: 0,
       customBackground: '#abc',
       scheme: 'dark',
-      contrast: 'high',
     }),
     {
       accent: '#0EA5E9',
       backgroundPreset: 'custom',
       customBackground: '#AABBCC',
       scheme: 'dark',
-      contrast: 'high',
     },
   )
 }

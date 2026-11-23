@@ -5,7 +5,6 @@ export { normalizePaletteColor }
 type SchemeName = 'light' | 'dark'
 
 export type FlowThemeScheme = 'light' | 'dark' | 'system'
-export type FlowThemeContrast = 'standard' | 'high'
 export type BackgroundPresetId =
   | 'clean'
   | 'neutral'
@@ -25,7 +24,6 @@ export interface ThemeConfiguration {
   customBackground?: string
   accent?: string
   scheme?: FlowThemeScheme
-  contrast?: FlowThemeContrast
   /**
    * Legacy Material source color. Kept so stored settings migrate without data
    * loss when older app versions are opened.
@@ -42,7 +40,6 @@ export interface NormalizedThemeConfiguration {
   customBackground?: string
   accent: string
   scheme: FlowThemeScheme
-  contrast: FlowThemeContrast
 }
 
 export interface BackgroundPreset {
@@ -252,7 +249,6 @@ export function normalizeThemeConfiguration(value: ThemeConfiguration | undefine
   const preset = backgroundPreset === 'custom' ? undefined : presetMap.get(backgroundPreset)
   const accent = normalizePaletteColor(value?.accent ?? value?.source) ?? preset?.defaultAccent ?? defaultAccentColor
   const scheme = isFlowThemeScheme(value?.scheme) ? value.scheme : (preset?.mode ?? 'light')
-  const contrast = value?.contrast === 'high' ? 'high' : 'standard'
 
   return {
     accent,
@@ -265,7 +261,6 @@ export function normalizeThemeConfiguration(value: ThemeConfiguration | undefine
         }
       : {}),
     scheme,
-    contrast,
   }
 }
 
@@ -284,8 +279,8 @@ export function createFlowThemeTokens(configuration?: ThemeConfiguration, forced
   const accent = normalizePaletteColor(normalized.accent) ?? defaultAccentColor
 
   return scheme === 'dark'
-    ? createDarkFlowThemeTokens(seed ?? darkBackgroundColor, accent, normalized.contrast)
-    : createLightFlowThemeTokens(seed ?? '#FFFFFF', accent, normalized.contrast)
+    ? createDarkFlowThemeTokens(seed ?? darkBackgroundColor, accent)
+    : createLightFlowThemeTokens(seed ?? '#FFFFFF', accent)
 }
 
 export function createFlowThemeCss(configuration?: ThemeConfiguration) {
@@ -308,61 +303,48 @@ export function createFlowThemeCss(configuration?: ThemeConfiguration) {
   )
 }
 
-function createLightFlowThemeTokens(seed: string, accent: string, contrast: FlowThemeContrast): FlowThemeTokens {
+function createLightFlowThemeTokens(seed: string, accent: string): FlowThemeTokens {
   const content = normalizePaletteColor(seed) ?? '#FFFFFF'
-  const highContrast = contrast === 'high'
-  const tabbar = ensureLayerContrast(
-    mixHexColor(content, '#000000', highContrast ? 0.12 : 0.085),
-    content,
-    highContrast ? 1.16 : 1.08,
-  )
+  const tabbar = ensureLayerContrast(mixHexColor(content, '#000000', 0.085), content, 1.08)
   const tabActive = content
-  const tabBorder = ensureMultiBackgroundContrast(
-    mixHexColor(content, '#000000', highContrast ? 0.36 : 0.26),
-    [tabbar, tabActive],
-    highContrast ? 1.55 : 1.35,
-  )
+  const tabBorder = ensureMultiBackgroundContrast(mixHexColor(content, '#000000', 0.26), [tabbar, tabActive], 1.35)
   const tabBorderStrong = ensureMultiBackgroundContrast(
-    mixHexColor(content, '#000000', highContrast ? 0.48 : 0.36),
+    mixHexColor(content, '#000000', 0.36),
     [tabbar, tabActive],
-    highContrast ? 1.8 : 1.55,
+    1.55,
   )
-  const text = ensureContrast(highContrast ? '#111827' : '#18212A', content, highContrast ? 7 : 4.5)
-  const muted = ensureContrast(
-    mixHexColor(content, '#000000', highContrast ? 0.62 : 0.52),
-    content,
-    highContrast ? 4.5 : 3,
-  )
-  const accentBg = mixHexColor(content, accent, highContrast ? 0.2 : 0.14)
-  const sidebar = mixHexColor(content, '#000000', highContrast ? 0.1 : 0.07)
-  const sidebarItem = createSurfaceItemTokens(sidebar, '#FFFFFF', highContrast)
+  const text = ensureContrast('#18212A', content, 4.5)
+  const muted = ensureContrast(mixHexColor(content, '#000000', 0.52), content, 3)
+  const accentBg = mixHexColor(content, accent, 0.14)
+  const sidebar = mixHexColor(content, '#000000', 0.07)
+  const sidebarItem = createSurfaceItemTokens(sidebar, '#FFFFFF')
 
   return {
-    '--flow-bg-app': mixHexColor(content, '#000000', highContrast ? 0.07 : 0.04),
-    '--flow-bg-activity': mixHexColor(content, '#000000', highContrast ? 0.16 : 0.12),
+    '--flow-bg-app': mixHexColor(content, '#000000', 0.04),
+    '--flow-bg-activity': mixHexColor(content, '#000000', 0.12),
     '--flow-bg-sidebar': sidebar,
     '--flow-bg-content': content,
     '--flow-bg-tabbar': tabbar,
     '--flow-bg-tab-active': tabActive,
     '--flow-bg-panel': mixHexColor(content, '#FFFFFF', 0.44),
-    '--flow-bg-control': mixHexColor(content, '#000000', highContrast ? 0.1 : 0.055),
-    '--flow-bg-control-hover': mixHexColor(content, '#000000', highContrast ? 0.15 : 0.095),
-    '--flow-bg-control-active': mixHexColor(content, '#000000', highContrast ? 0.2 : 0.14),
+    '--flow-bg-control': mixHexColor(content, '#000000', 0.055),
+    '--flow-bg-control-hover': mixHexColor(content, '#000000', 0.095),
+    '--flow-bg-control-active': mixHexColor(content, '#000000', 0.14),
     '--flow-sidebar-item-bg': sidebarItem.bg,
     '--flow-sidebar-item-bg-hover': sidebarItem.hover,
     '--flow-sidebar-item-bg-active': sidebarItem.active,
     '--flow-sidebar-item-border': sidebarItem.border,
     '--flow-text': text,
     '--flow-text-muted': muted,
-    '--flow-border': mixHexColor(content, '#000000', highContrast ? 0.24 : 0.16),
-    '--flow-border-strong': mixHexColor(content, '#000000', highContrast ? 0.36 : 0.27),
+    '--flow-border': mixHexColor(content, '#000000', 0.16),
+    '--flow-border-strong': mixHexColor(content, '#000000', 0.27),
     '--flow-tab-border': tabBorder,
     '--flow-tab-border-strong': tabBorderStrong,
     '--flow-accent': accent,
     '--flow-accent-text': readableTextForBackground(accent),
     '--flow-accent-bg': accentBg,
-    '--flow-accent-bg-hover': mixHexColor(content, accent, highContrast ? 0.29 : 0.21),
-    '--flow-accent-border': mixHexColor(content, accent, highContrast ? 0.58 : 0.42),
+    '--flow-accent-bg-hover': mixHexColor(content, accent, 0.21),
+    '--flow-accent-border': mixHexColor(content, accent, 0.42),
     '--flow-focus-ring': accent,
     '--flow-success': '#15803D',
     '--flow-warning': '#A16207',
@@ -373,61 +355,48 @@ function createLightFlowThemeTokens(seed: string, accent: string, contrast: Flow
   }
 }
 
-function createDarkFlowThemeTokens(seed: string, accent: string, contrast: FlowThemeContrast): FlowThemeTokens {
+function createDarkFlowThemeTokens(seed: string, accent: string): FlowThemeTokens {
   const content = normalizePaletteColor(seed) ?? darkBackgroundColor
-  const highContrast = contrast === 'high'
-  const tabbar = ensureLayerContrast(
-    mixHexColor(content, '#FFFFFF', highContrast ? 0.16 : 0.095),
-    content,
-    highContrast ? 1.18 : 1.08,
-  )
+  const tabbar = ensureLayerContrast(mixHexColor(content, '#FFFFFF', 0.095), content, 1.08)
   const tabActive = content
-  const tabBorder = ensureMultiBackgroundContrast(
-    mixHexColor(content, '#FFFFFF', highContrast ? 0.42 : 0.31),
-    [tabbar, tabActive],
-    highContrast ? 1.55 : 1.35,
-  )
+  const tabBorder = ensureMultiBackgroundContrast(mixHexColor(content, '#FFFFFF', 0.31), [tabbar, tabActive], 1.35)
   const tabBorderStrong = ensureMultiBackgroundContrast(
-    mixHexColor(content, '#FFFFFF', highContrast ? 0.55 : 0.43),
+    mixHexColor(content, '#FFFFFF', 0.43),
     [tabbar, tabActive],
-    highContrast ? 1.85 : 1.58,
+    1.58,
   )
-  const text = ensureContrast(highContrast ? '#FFFFFF' : '#EEF3F7', content, highContrast ? 7 : 4.5)
-  const muted = ensureContrast(
-    mixHexColor(content, '#FFFFFF', highContrast ? 0.7 : 0.58),
-    content,
-    highContrast ? 4.5 : 3,
-  )
-  const accentBg = mixHexColor(content, accent, highContrast ? 0.34 : 0.26)
-  const sidebar = mixHexColor(content, '#FFFFFF', highContrast ? 0.08 : 0.055)
-  const sidebarItem = createSurfaceItemTokens(sidebar, '#FFFFFF', highContrast)
+  const text = ensureContrast('#EEF3F7', content, 4.5)
+  const muted = ensureContrast(mixHexColor(content, '#FFFFFF', 0.58), content, 3)
+  const accentBg = mixHexColor(content, accent, 0.26)
+  const sidebar = mixHexColor(content, '#FFFFFF', 0.055)
+  const sidebarItem = createSurfaceItemTokens(sidebar, '#FFFFFF')
 
   return {
-    '--flow-bg-app': mixHexColor(content, '#000000', highContrast ? 0.42 : 0.3),
-    '--flow-bg-activity': mixHexColor(content, '#000000', highContrast ? 0.25 : 0.16),
+    '--flow-bg-app': mixHexColor(content, '#000000', 0.3),
+    '--flow-bg-activity': mixHexColor(content, '#000000', 0.16),
     '--flow-bg-sidebar': sidebar,
     '--flow-bg-content': content,
     '--flow-bg-tabbar': tabbar,
     '--flow-bg-tab-active': tabActive,
-    '--flow-bg-panel': mixHexColor(content, '#FFFFFF', highContrast ? 0.1 : 0.075),
-    '--flow-bg-control': mixHexColor(content, '#FFFFFF', highContrast ? 0.16 : 0.11),
-    '--flow-bg-control-hover': mixHexColor(content, '#FFFFFF', highContrast ? 0.24 : 0.17),
-    '--flow-bg-control-active': mixHexColor(content, '#FFFFFF', highContrast ? 0.31 : 0.23),
+    '--flow-bg-panel': mixHexColor(content, '#FFFFFF', 0.075),
+    '--flow-bg-control': mixHexColor(content, '#FFFFFF', 0.11),
+    '--flow-bg-control-hover': mixHexColor(content, '#FFFFFF', 0.17),
+    '--flow-bg-control-active': mixHexColor(content, '#FFFFFF', 0.23),
     '--flow-sidebar-item-bg': sidebarItem.bg,
     '--flow-sidebar-item-bg-hover': sidebarItem.hover,
     '--flow-sidebar-item-bg-active': sidebarItem.active,
     '--flow-sidebar-item-border': sidebarItem.border,
     '--flow-text': text,
     '--flow-text-muted': muted,
-    '--flow-border': mixHexColor(content, '#FFFFFF', highContrast ? 0.28 : 0.18),
-    '--flow-border-strong': mixHexColor(content, '#FFFFFF', highContrast ? 0.42 : 0.31),
+    '--flow-border': mixHexColor(content, '#FFFFFF', 0.18),
+    '--flow-border-strong': mixHexColor(content, '#FFFFFF', 0.31),
     '--flow-tab-border': tabBorder,
     '--flow-tab-border-strong': tabBorderStrong,
     '--flow-accent': accent,
     '--flow-accent-text': readableTextForBackground(accent),
     '--flow-accent-bg': accentBg,
-    '--flow-accent-bg-hover': mixHexColor(content, accent, highContrast ? 0.44 : 0.34),
-    '--flow-accent-border': mixHexColor(content, accent, highContrast ? 0.66 : 0.52),
+    '--flow-accent-bg-hover': mixHexColor(content, accent, 0.34),
+    '--flow-accent-border': mixHexColor(content, accent, 0.52),
     '--flow-focus-ring': accent,
     '--flow-success': '#4ADE80',
     '--flow-warning': '#FACC15',
@@ -451,35 +420,16 @@ function flowCompatibilityDeclarations(tokens: FlowThemeTokens): [string, string
   ]
 }
 
-function createSurfaceItemTokens(surface: string, raisedColor: string, highContrast: boolean) {
+function createSurfaceItemTokens(surface: string, raisedColor: string) {
   const darkSurface = relativeLuminance(surface) < 0.28
-  const normalAmount = darkSurface ? (highContrast ? 0.14 : 0.08) : highContrast ? 0.28 : 0.22
-  const hoverAmount = darkSurface ? (highContrast ? 0.2 : 0.13) : highContrast ? 0.38 : 0.3
-  const activeAmount = darkSurface ? (highContrast ? 0.26 : 0.18) : highContrast ? 0.48 : 0.38
-  const normal = ensureLayerContrastToward(
-    mixHexColor(surface, raisedColor, normalAmount),
-    surface,
-    highContrast ? 1.22 : 1.12,
-    raisedColor,
-  )
-  const hover = ensureLayerContrastToward(
-    mixHexColor(surface, raisedColor, hoverAmount),
-    surface,
-    highContrast ? 1.32 : 1.2,
-    raisedColor,
-  )
-  const active = ensureLayerContrastToward(
-    mixHexColor(surface, raisedColor, activeAmount),
-    surface,
-    highContrast ? 1.44 : 1.3,
-    raisedColor,
-  )
-  const borderBase = mixHexColor(
-    normal,
-    relativeLuminance(surface) > 0.5 ? '#000000' : '#FFFFFF',
-    highContrast ? 0.24 : 0.16,
-  )
-  const border = ensureMultiBackgroundContrast(borderBase, [surface, normal, hover, active], highContrast ? 1.24 : 1.14)
+  const normalAmount = darkSurface ? 0.08 : 0.22
+  const hoverAmount = darkSurface ? 0.13 : 0.3
+  const activeAmount = darkSurface ? 0.18 : 0.38
+  const normal = ensureLayerContrastToward(mixHexColor(surface, raisedColor, normalAmount), surface, 1.12, raisedColor)
+  const hover = ensureLayerContrastToward(mixHexColor(surface, raisedColor, hoverAmount), surface, 1.2, raisedColor)
+  const active = ensureLayerContrastToward(mixHexColor(surface, raisedColor, activeAmount), surface, 1.3, raisedColor)
+  const borderBase = mixHexColor(normal, relativeLuminance(surface) > 0.5 ? '#000000' : '#FFFFFF', 0.16)
+  const border = ensureMultiBackgroundContrast(borderBase, [surface, normal, hover, active], 1.14)
 
   return {
     bg: normal,

@@ -54,7 +54,6 @@ export const ThemePanel: React.FC<ThemePanelProps> = ({ onClose }) => {
         ...prev.theme,
         backgroundPreset: preset.id,
         scheme: preset.mode,
-        contrast: prev.theme?.contrast ?? 'standard',
       },
     }))
   }
@@ -67,7 +66,6 @@ export const ThemePanel: React.FC<ThemePanelProps> = ({ onClose }) => {
         backgroundPreset: 'custom',
         customBackground: color,
         scheme: isDarkPaletteColor(color) ? 'dark' : 'light',
-        contrast: prev.theme?.contrast ?? 'standard',
       },
     }))
   }
