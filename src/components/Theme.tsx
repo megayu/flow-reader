@@ -8,8 +8,13 @@ import { createAppTypographyCss } from '../styles/ui'
 
 export function Theme() {
   const [settings] = useSettings()
+  const dark = settings.theme?.scheme === 'dark'
   const locale = isAppLocale(settings.locale) ? settings.locale : fallbackLocale
   const highlightOpacity = settings.annotationHighlightOpacity ?? annotationHighlightOpacity.defaultValue
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+  }, [dark])
 
   useEffect(() => {
     document.documentElement.lang = locale

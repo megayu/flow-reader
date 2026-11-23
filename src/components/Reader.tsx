@@ -22,6 +22,7 @@ import { useSnapshot } from 'valtio'
 import type { Contents } from '@flow/epub-engine'
 import { type ReaderView, RenditionSpread } from '@flow/epub-engine/rendition'
 import {
+  useAppStore,
   useReaderActionState,
   useSetSettingsDialogOpen,
   useSettingsReady,
@@ -36,13 +37,12 @@ import { backgroundClassNames } from '@/styles/theme'
 
 import { type BookPresentation, getBookDisplayTitle, getBookTooltip } from '../book'
 import { handleFilePaths, handleFiles } from '../file'
-import { useColorScheme } from '../hooks/theme/useColorScheme'
 import { useEventListener } from '../hooks/useEventListener'
 import { useTranslation } from '../hooks/useTranslation'
 import { useTypography } from '../hooks/useTypography'
 import { isEditableKeyboardTarget } from '../keyboard'
 import { type BookTab, completeTabOpen, getBookTabFrameWindows, reader, useReaderSnapshot } from '../models/reader'
-import { applyEpubTextPalette } from '../reader/epubTextColor'
+import { applyEpubTextPalette, createEpubTextPalette } from '../reader/epubTextColor'
 import { revealRestoredBook } from '../reader/reload'
 import { createReaderKeyDownHandler, hasKeyboardCapturingLayer } from '../reader/shortcuts'
 import { getShortcutChords } from '../shortcuts'
@@ -604,7 +604,7 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
   const pageAppearance = typography.pageAppearance
   const typographyStyleSignature = useMemo(() => createTypographyStyleSignature(typography), [typography])
   const settingsReady = useSettingsReady()
-  const dark = useColorScheme()
+  const theme = useAppStore((state) => state.settings.theme)
 
   const { isScrolledDocument, rendition, rendered, turning, paginationVersion, viewVersion } = useSnapshot(tab)
   useLayoutEffect(() => {
@@ -757,13 +757,11 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
     tab,
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!rendition) return
-    const applyPalette = (contents: Contents) => applyEpubTextPalette(contents, dark)
-    rendition.hooks.content.register(applyPalette)
-    rendition.getContents().forEach(applyPalette)
-    return () => rendition.hooks.content.deregister(applyPalette)
-  }, [rendition, dark])
+    const palette = createEpubTextPalette(theme)
+    for (const contents of rendition.getContents()) applyEpubTextPalette(contents, palette)
+  }, [rendition, theme])
 
   useBookPaneWheelNavigation({
     active,
@@ -844,7 +842,7 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
           )}
         />
         {!zenMode && active && <TextSelectionMenu tab={tab} onChapterFind={openChapterFind} />}
-        <Annotations active={active} tab={tab} dark={dark} />
+        <Annotations active={active} tab={tab} dark={theme?.scheme === 'dark'} />
         {active && externalLink && (
           <ExternalLinkPopover
             preview={externalLink}

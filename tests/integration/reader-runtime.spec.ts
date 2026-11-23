@@ -1489,6 +1489,81 @@ test('[scriptless-svg] blocks scripts in an SVG spine document', async ({ page }
   await expect(page.locator('html')).not.toHaveAttribute('data-epub-svg-script-executed', 'true')
 })
 
+test('adapts EPUB text to solid reading themes and preserves authored artwork', async ({ page }) => {
+  await page.route('**/test-assets/epub/OPS/chapter_001.xhtml*', (route) =>
+    route.fulfill({
+      contentType: 'application/xhtml+xml',
+      body: `<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Color fixture</title><style>
+  body { color: #fff; background: image-set(url(missing.png) 1x) #000; }
+  h1 { color: #1a1a1a; }
+  .citation { color: #193e74; }
+  .badge { color: white; background: #18315d; }
+  .card { background: #f0f4f8; }
+  .card span { color: #1c385c; }
+</style></head>
+<body bgcolor="#000000">
+  <h1>Color fixture</h1>
+  <p id="body-text">White source text</p>
+  <p style="color:#111" id="near-black">Near black text</p>
+  <p class="citation">Blue source text</p>
+  <aside hidden=""><p style="color:#111">Endnote</p></aside>
+  <span class="badge">Badge</span>
+  <div class="card"><span>Card</span></div>
+</body></html>`,
+    }),
+  )
+  await page.route('**/test-assets/epub/OPS/missing.png', (route) => route.fulfill({ status: 404 }))
+  await page.route('**/test-assets/epub/OPS/chapter_002.xhtml*', (route) =>
+    route.fulfill({
+      contentType: 'application/xhtml+xml',
+      body: `<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Artwork fixture</title></head>
+<body style="color:#fff;background:#222 url(images/cover_th.jpg) no-repeat center">
+  <p id="artwork-text">Text on artwork</p>
+</body></html>`,
+    }),
+  )
+  await openFixtureBook(page, 0)
+  const pane = page.locator('[data-flow-reader-pane][aria-hidden="false"]')
+  const frame = pane.locator('iframe').filter({ visible: true }).first().contentFrame()
+  await expect(frame.locator('body')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(frame.locator('#body-text')).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(frame.locator('#near-black')).toHaveCSS('color', 'rgb(17, 17, 17)')
+  await expect(frame.locator('.badge')).toHaveCSS('color', 'rgb(255, 255, 255)')
+
+  await page.getByRole('button', { name: msg('theme.title') }).click()
+  await page.getByRole('button', { name: msg('theme.preset.charcoal') }).click()
+  await expect(frame.locator('#body-text')).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(frame.locator('#near-black')).not.toHaveCSS('color', 'rgb(17, 17, 17)')
+  await expect(frame.locator('h1')).not.toHaveCSS('color', 'rgb(26, 26, 26)')
+  await expect(frame.locator('.citation')).not.toHaveCSS('color', 'rgb(25, 62, 116)')
+  await frame.locator('aside').evaluate((note) => note.removeAttribute('hidden'))
+  await expect(frame.locator('aside p')).toBeVisible()
+  await expect(frame.locator('aside p')).not.toHaveCSS('color', 'rgb(17, 17, 17)')
+  await expect(frame.locator('.card span')).toHaveCSS('color', 'rgb(28, 56, 92)')
+  await expect(frame.locator('.badge')).toHaveCSS('color', 'rgb(255, 255, 255)')
+
+  if (!(await page.locator('[data-flow-theme-panel]').isVisible())) {
+    await page.getByRole('button', { name: msg('theme.title') }).click()
+  }
+  await page.getByRole('button', { name: msg('theme.preset.custom') }).click()
+  await page.getByRole('textbox').fill('#D3C4AD')
+  await page.getByRole('button', { name: msg('color_picker.apply') }).click()
+  await expect(frame.locator('#body-text')).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(frame.locator('#near-black')).toHaveCSS('color', 'rgb(17, 17, 17)')
+  await expect(page.locator('html')).toHaveCSS('--flow-bg-content', '#D3C4AD')
+  await page.keyboard.press('Escape')
+
+  await page.evaluate(async () => {
+    await (window as any).reader.focusedBookTab.displayBookLink('chapter_002.xhtml')
+  })
+  const artwork = pane.locator('iframe').filter({ visible: true }).last().contentFrame()
+  await expect(artwork.locator('#artwork-text')).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(artwork.locator('body')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(artwork.locator('body')).toHaveCSS('background-image', /cover_th\.jpg/)
+})
+
 test('[scriptless-xhtml] blocks scripts when an authored comment resembles a head tag', async ({ page }) => {
   await openFixtureBook(page, 0)
   const frame = page.locator('[data-flow-reader-pane][aria-hidden="false"] iframe').filter({ visible: true })

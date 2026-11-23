@@ -459,7 +459,7 @@ function hexToRgb(color: string): RgbColor | undefined {
   ]
 }
 
-function rgbToHex(rgb: RgbColor) {
+export function rgbToHex(rgb: RgbColor) {
   return `#${rgb
     .map((channel) =>
       Math.round(Math.max(0, Math.min(255, channel)))
@@ -468,6 +468,13 @@ function rgbToHex(rgb: RgbColor) {
     )
     .join('')
     .toUpperCase()}`
+}
+
+export function adaptReaderTextContrast(color: string, background: string) {
+  const black = '#000000'
+  const white = '#FFFFFF'
+  const target = contrastRatio(black, background) >= contrastRatio(white, background) ? black : white
+  return ensureLayerContrastToward(color, background, 4.5, target)
 }
 
 function mixHexColor(from: string, to: string, amount: number) {
@@ -562,7 +569,7 @@ function rgbLuminance(rgb: RgbColor) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-function contrastRatio(a: string, b: string) {
+export function contrastRatio(a: string, b: string) {
   const lighter = Math.max(relativeLuminance(a), relativeLuminance(b))
   const darker = Math.min(relativeLuminance(a), relativeLuminance(b))
   return (lighter + 0.05) / (darker + 0.05)

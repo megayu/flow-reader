@@ -12,7 +12,7 @@ import { getBookDisplayTitle } from '@/book'
 import { IS_SERVER } from '@/env'
 import { openSupportedExternalUrl } from '@/externalLink'
 import { normalizeHrefPath, safeDecodeHref, sameHref } from '@/noteLinks'
-import { prepareEpubTextColors } from '@/reader/epubTextColor'
+import { applyEpubTextPalette, createEpubTextPalette, prepareEpubPageColors } from '@/reader/epubTextColor'
 import { emitReaderOpenError, type ReaderOpenErrorStage } from '@/reader/errorEvents'
 import { isRecentReadingEnabled, useAppStore } from '@/state'
 import {
@@ -1969,6 +1969,7 @@ export class BookTab {
 
     session.setBeforeLayout((contents, view) => {
       this.onBeforeLayout?.(contents, view)
+      if (contents && view?.layout.name !== 'pre-paginated') prepareEpubPageColors(contents)
     }, this.layoutStyleSignature)
   }
 
@@ -2208,8 +2209,9 @@ export class BookTab {
     }
     this.setBeforeLayout()
     this.rendition.themes.setDefaultRules(defaultStyle)
-    this.rendition.hooks.content.register((contents, rendition) => {
-      prepareEpubTextColors(contents, rendition.session.layout?.name !== 'pre-paginated')
+    this.rendition.hooks.content.register((contents) => {
+      const theme = useAppStore.getState().settings.theme
+      return applyEpubTextPalette(contents, createEpubTextPalette(theme))
     })
     this.rendition.hooks.render.register(() => {
       this.syncFrames()

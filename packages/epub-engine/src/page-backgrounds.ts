@@ -33,6 +33,7 @@ export default class PageBackgrounds {
   declare content: HTMLElement
   declare window: LegacyWindow
   declare pendingImages: Set<HTMLImageElement>
+  preserveAuthoredColors = false
   declare _readablePageBackgrounds:
     | {
         element: StyledElement
@@ -84,34 +85,22 @@ export default class PageBackgrounds {
     this.restorePageBackgroundOverrides()
 
     var backgrounds = this.findPageBackgrounds(width, height)
-    var backgroundColors = new Map<StyledElement, CSSStyleDeclaration>()
-    backgrounds.forEach((background) => {
-      backgroundColors.set(background.element, background.computed)
-    })
-    if (!backgroundColors.has(this.documentElement)) {
-      backgroundColors.set(
+    if (!this.preserveAuthoredColors) {
+      const elements = new Set([
+        ...backgrounds.map(({ element }) => element),
         this.documentElement,
-        this.window.getComputedStyle(this.documentElement),
-      )
-    }
-    if (!backgroundColors.has(this.content)) {
-      backgroundColors.set(
         this.content,
-        this.window.getComputedStyle(this.content),
-      )
-    }
-    backgroundColors.forEach((computed, element) => {
-      if (
-        computed.backgroundColor === 'rgb(255, 255, 255)' ||
-        computed.backgroundColor === 'rgba(255, 255, 255, 1)'
-      ) {
-        this.setPageBackgroundProperty(
-          element,
-          'background-color',
-          'transparent',
-        )
+      ])
+      for (const element of elements) {
+        const { backgroundColor } = this.window.getComputedStyle(element)
+        if (
+          backgroundColor === 'rgb(255, 255, 255)' ||
+          backgroundColor === 'rgba(255, 255, 255, 1)'
+        ) {
+          this.setPageBackgroundProperty(element, 'background-color', 'transparent')
+        }
       }
-    })
+    }
 
     var hasReadableText =
       backgrounds.length > 0 && this.hasReadableTextContent()

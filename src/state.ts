@@ -391,17 +391,6 @@ export function useTypographySettingValues() {
   return { hideEndnotes, spread, textAlign }
 }
 
-export function useColorSchemeSetting() {
-  const scheme = useAppStore((state) => state.settings.theme?.scheme)
-
-  useEffect(() => {
-    if (IS_SERVER) return
-    void loadSettings()
-  }, [])
-
-  return scheme
-}
-
 export function useSettingsReady() {
   const ready = useAppStore((state) => state.settingsReady)
 

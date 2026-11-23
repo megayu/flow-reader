@@ -37,9 +37,6 @@ export const defaultStyle = {
   html: {
     padding: '0 !important',
   },
-  body: {
-    background: 'transparent',
-  },
   [readerLinkSelector]: {
     color: '#3b82f6 !important',
     'text-decoration': 'none !important',

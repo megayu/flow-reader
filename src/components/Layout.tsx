@@ -39,7 +39,6 @@ import {
 import { SettingsDialog } from '@/settings/SettingsDialog'
 import { backgroundClassNames } from '@/styles/theme'
 
-import { useColorScheme } from '../hooks/theme/useColorScheme'
 import { useLibrary, useLibraryPins, useLibraryTags } from '../hooks/useLibrary'
 import { useLibraryTagCreation } from '../hooks/useLibraryTagCreation'
 import { useNotifyError } from '../hooks/useNotifyError'
@@ -103,12 +102,6 @@ import { TocView } from './viewlets/TocView'
 import { TypographyView } from './viewlets/TypographyView'
 
 export const Layout: React.FC<PropsWithChildren> = ({ children }) => {
-  const dark = useColorScheme()
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark)
-  }, [dark])
-
   const [settingsOpen, setSettingsOpen] = useSettingsDialogOpen()
   const [action, setAction] = useReaderActionState()
   const actionBeforeZen = useRef<ReaderPanelAction | undefined>(undefined)
