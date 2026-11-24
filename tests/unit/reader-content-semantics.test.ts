@@ -416,7 +416,6 @@ function testVisibleNestedTextDefinesTypographyBaseline() {
   assert.strictEqual(visible.getAttribute(bodyTextFontWeightOffsetAttribute), '0')
   assert.strictEqual(visible.getAttribute(bodyTextInlineFollowFontAttribute), null)
   assert.strictEqual(emphasis.getAttribute(bodyTextFontSizeRatioAttribute), '1.4')
-  assert.strictEqual(emphasis.getAttribute(bodyTextInlineSecondaryFontAttribute), null)
 }
 
 function testBookNotesShareRelativeTypographyWithoutParagraphLayout() {
@@ -622,7 +621,7 @@ function testBodyTextIncludesLeadingDifferentFontCandidates() {
   assert.deepStrictEqual(bodyIndexes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 }
 
-function testBodyTextVariantsPreserveOriginalFontFamily() {
+function testBodyTextFontVariantsUseSecondaryFont() {
   const body = new FakeElement('body')
   const mainText = '这是主正文段落，承载大部分连续叙述内容，用来确定完整字体排版的字体来源。'.repeat(4)
   const variantText = '这是另一组正文段落，使用不同字体承载正文内容，字号行高等阅读排版仍应生效。'.repeat(3)
@@ -647,9 +646,9 @@ function testBodyTextVariantsPreserveOriginalFontFamily() {
   const mainInline = new FakeElement('span', { style: { fontFamily: 'serif' } }).append('Main text.')
   const matchingInline = new FakeElement('span', { style: { fontFamily: 'monospace' } }).append('Matching text.')
   const otherMatchingInline = new FakeElement('span', { style: { fontFamily: 'cursive' } }).append('Other text.')
-  const preservedChild = new FakeElement('span', { style: { fontFamily: 'serif' } }).append('Preserved child.')
+  const matchingChild = new FakeElement('span', { style: { fontFamily: 'serif' } }).append('Matching child.')
   const returningChild = new FakeElement('span', { style: { fontFamily: 'monospace' } }).append('Returning child.')
-  mainInline.append(preservedChild, returningChild)
+  mainInline.append(matchingChild, returningChild)
   paragraphs[0]!.append(alternateInline)
   paragraphs[3]!.append(mainInline, matchingInline)
   paragraphs[4]!.append(otherMatchingInline)
@@ -672,9 +671,9 @@ function testBodyTextVariantsPreserveOriginalFontFamily() {
   })
   assert.strictEqual(matchingInline.getAttribute(bodyTextInlineSecondaryFontAttribute), 'true')
   assert.strictEqual(otherMatchingInline.getAttribute(bodyTextInlineSecondaryFontAttribute), 'true')
-  for (const inline of [alternateInline, mainInline, preservedChild, returningChild]) {
+  for (const inline of [alternateInline, mainInline, matchingChild, returningChild]) {
     assert.strictEqual(inline.getAttribute(bodyTextInlineFollowFontAttribute), null)
-    assert.strictEqual(inline.getAttribute(bodyTextInlineSecondaryFontAttribute), null)
+    assert.strictEqual(inline.getAttribute(bodyTextInlineSecondaryFontAttribute), 'true')
   }
   const primaryOnly = createBodyTextTypographyCss(contents.document, { fontFamily: 'Primary Serif' })
   const secondaryOnly = createBodyTextTypographyCss(contents.document, {}, 'Secondary Serif')
@@ -1028,7 +1027,7 @@ function testComputedTypographyIdentifiesBodyTextAcrossDomVariants() {
   testBodyTextIgnoresBlockMarginsWhenComputedStyleMatches()
   testBodyTextIncludesSameFontStyleVariants()
   testBodyTextIncludesLeadingDifferentFontCandidates()
-  testBodyTextVariantsPreserveOriginalFontFamily()
+  testBodyTextFontVariantsUseSecondaryFont()
 }
 
 for (const run of [

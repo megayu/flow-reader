@@ -252,7 +252,7 @@ function applyRelativeTypographyMarkers(
 
 function applyBodyTextInlineTypographyMarkers(contents: Contents, candidate: HTMLElement, marker: BodyTextMarker) {
   const parentStyle = contents.window.getComputedStyle(candidate)
-  const fontContext: { family: string; attribute: string | undefined } = {
+  const fontContext = {
     family: normalizeFontFamily(parentStyle.fontFamily),
     attribute: marker.preserveFont ? bodyTextInlineSecondaryFontAttribute : bodyTextInlineFollowFontAttribute,
   }
@@ -271,11 +271,11 @@ function applyBodyTextInlineTypographyMarkers(contents: Contents, candidate: HTM
     const style = contents.window.getComputedStyle(inline)
     applyRelativeTypographyMarkers(inline, getRelativeTypography(style, baselineFontSize, baselineFontWeight))
     const family = normalizeFontFamily(style.fontFamily)
-    // A different authored font starts a preserved subtree. Descendants follow
-    // their direct parent, never rejoin a paragraph or section font by name.
-    const attribute = family === parentContext.family ? parentContext.attribute : undefined
+    // A different authored font starts a secondary subtree. Descendants keep
+    // that role even if they return to the paragraph's original font.
+    const attribute = family === parentContext.family ? parentContext.attribute : bodyTextInlineSecondaryFontAttribute
     inline.setAttribute(bodyTextFontFallbackAttribute, getBodyTextFontFallback(style.fontFamily))
-    if (attribute) inline.setAttribute(attribute, 'true')
+    inline.setAttribute(attribute, 'true')
     return { family, attribute }
   })
 }
