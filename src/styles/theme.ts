@@ -620,6 +620,19 @@ export function contrastRatio(a: string, b: string) {
   return contrastBetweenLuminances(relativeLuminance(a), relativeLuminance(b))
 }
 
+const minimumShadowContrastMultiplier = 1.5
+
+export function shouldSuppressReaderTextShadow(shadow: string, text: string, background: string) {
+  const surface = relativeLuminance(background)
+  const ink = relativeLuminance(text)
+  const halo = relativeLuminance(shadow)
+  const sameDirection = (ink - surface) * (halo - surface) > 0
+  if (!sameDirection) return false
+
+  const textContrast = contrastBetweenLuminances(ink, surface)
+  return contrastBetweenLuminances(halo, surface) >= minimumShadowContrastMultiplier * textContrast
+}
+
 function contrastBetweenLuminances(a: number, b: number) {
   const lighter = Math.max(a, b)
   const darker = Math.min(a, b)

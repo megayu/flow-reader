@@ -3,11 +3,14 @@ import {
   createFlowThemeTokens,
   resolveReaderTextColorOverride,
   rgbToHex,
+  shouldSuppressReaderTextShadow,
   type ThemeConfiguration,
 } from '@/styles/theme'
 
 const htmlNamespace = 'http://www.w3.org/1999/xhtml'
 const textProperty = '--flow-epub-default-text'
+const shadowProperty = 'text-shadow'
+const minimumShadowBlurRatio = 0.1
 const transparent: Color = [0, 0, 0, 0]
 
 type Color = [red: number, green: number, blue: number, alpha: number]
@@ -21,6 +24,8 @@ type TextStyle = {
   inlineColor: string
   inlinePriority: string
   overridden: boolean
+  shadowColor?: Color
+  originalInlineShadow?: { value: string; priority: string }
 }
 type PreparedPage = {
   palette?: Palette
@@ -48,7 +53,7 @@ export function prepareEpubPageColors(contents: Contents) {
   const { document } = contents
   if (preparedPages.has(contents) || !document.body || !document.defaultView) return
 
-  // This policy owns color only. The engine still fits and paints authored images.
+  // The engine still fits and paints authored images.
   contents.backgrounds.preserveAuthoredColors = true
   preparedPages.set(contents, {})
 }
@@ -95,6 +100,20 @@ function composite(color: Color, background: Color): Color {
   ]
 }
 
+function readCenteredShadowColor(style: CSSStyleDeclaration, readColor: ReturnType<typeof parseCssColor>) {
+  const value = style.textShadow
+  if (!value || value === 'none') return
+  // Computed styles serialize absolute lengths and can put the color on either side.
+  const lengths = /^0px 0px ([\d.]+)px | 0px 0px ([\d.]+)px$/.exec(value)
+  if (!lengths) return
+  const blur = Number(lengths[1] ?? lengths[2])
+  const minimumBlur = Number.parseFloat(style.fontSize) * minimumShadowBlurRatio
+  if (!(blur >= minimumBlur)) return
+  const paint = lengths[1] ? value.slice(lengths[0].length) : value.slice(0, lengths.index)
+  const color = readColor(paint)
+  if (color?.[3]) return color
+}
+
 function readTextStyles(document: Document) {
   const { body, defaultView: view } = document
   const readColor = parseCssColor(document)
@@ -122,6 +141,7 @@ function readTextStyles(document: Document) {
   }
 
   const inherited = new Map<Element, { background: Color | null; text?: TextStyle }>()
+  let pageHasArtwork: boolean | undefined
   const result: TextStyle[] = []
   for (const element of [body, ...body.querySelectorAll<HTMLElement>('*')]) {
     if (!ancestors.has(element) || element.namespaceURI !== htmlNamespace) continue
@@ -129,6 +149,7 @@ function readTextStyles(document: Document) {
     if (!parent) continue
 
     const computed = view!.getComputedStyle(element)
+    if (element === body && computed.backgroundImage !== 'none') pageHasArtwork = true
     // Include hidden endnotes so revealing them needs no rescan or observer.
     const local = element === body ? transparent : readColor(computed.backgroundColor)
     let background = local?.[3] === 1 ? local : parent.background
@@ -147,6 +168,13 @@ function readTextStyles(document: Document) {
         inlinePriority: element.style.getPropertyPriority('color'),
         overridden: false,
       }
+      if (!pageHasArtwork && background && nearestText.color?.[3]) {
+        const shadowColor = readCenteredShadowColor(computed, readColor)
+        if (shadowColor) {
+          pageHasArtwork ??= view!.getComputedStyle(document.documentElement).backgroundImage !== 'none'
+          if (!pageHasArtwork) nearestText.shadowColor = shadowColor
+        }
+      }
       result.push(nearestText)
     }
     inherited.set(element, { background, text: nearestText })
@@ -156,6 +184,22 @@ function readTextStyles(document: Document) {
 
 function colorHex([red, green, blue]: Color) {
   return rgbToHex([red, green, blue])
+}
+
+function applyTextShadow(text: TextStyle, suppress: boolean) {
+  const { element, originalInlineShadow } = text
+  if (suppress === Boolean(originalInlineShadow)) return
+  const { style } = element
+  if (originalInlineShadow) {
+    style.setProperty(shadowProperty, originalInlineShadow.value, originalInlineShadow.priority)
+    delete text.originalInlineShadow
+  } else {
+    text.originalInlineShadow = {
+      value: style.getPropertyValue(shadowProperty),
+      priority: style.getPropertyPriority(shadowProperty),
+    }
+    style.setProperty(shadowProperty, 'none', 'important')
+  }
 }
 
 function applyPagePalette(document: Document, page: PreparedPage, palette: Palette) {
@@ -186,6 +230,11 @@ function applyPagePalette(document: Document, page: PreparedPage, palette: Palet
         mappedColors.set(key, resolveReaderTextColorOverride(source, visible, surfaceHex, defaultText))
       }
       next = mappedColors.get(key)
+      if (text.shadowColor) {
+        const ink = next ?? colorHex(composite(color, surface))
+        const shadow = colorHex(composite(text.shadowColor, surface))
+        applyTextShadow(text, shouldSuppressReaderTextShadow(shadow, ink, surfaceHex))
+      }
     }
     // Protect local text from the theme default and from adjusted ancestors.
     const usesLocalSurface = !background || background[3] > 0
