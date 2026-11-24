@@ -470,11 +470,58 @@ export function rgbToHex(rgb: RgbColor) {
     .toUpperCase()}`
 }
 
-export function adaptReaderTextContrast(color: string, background: string) {
+function readerTextContrastTarget(color: string, backgroundLuminance: number) {
+  if (backgroundLuminance >= 0.012) return 4.5
+
+  const rgb = hexToRgb(color)
+  if (!rgb) return 4.5
+  const spread = (Math.max(...rgb) - Math.min(...rgb)) / 255
+  const darkness = clamp((0.012 - backgroundLuminance) / (0.012 - 0.005), 0, 1)
+  const vividness = clamp((spread - 0.35) / (0.8 - 0.35), 0, 1)
+  return 4.5 + (7 - 4.5) * darkness * vividness
+}
+
+export function resolveReaderTextColorOverride(
+  color: string,
+  visibleColor: string,
+  background: string,
+  defaultText?: string,
+): string | undefined {
+  const backgroundLuminance = relativeLuminance(background)
+  const target = readerTextContrastTarget(color, backgroundLuminance)
+  const meetsTarget = (candidate: string) =>
+    contrastBetweenLuminances(relativeLuminance(candidate), backgroundLuminance) >= target
+
+  if (meetsTarget(visibleColor)) return undefined
+  if (defaultText && meetsTarget(defaultText)) return defaultText
+
   const black = '#000000'
   const white = '#FFFFFF'
-  const target = contrastRatio(black, background) >= contrastRatio(white, background) ? black : white
-  return ensureLayerContrastToward(color, background, 4.5, target)
+  if (target === 4.5) {
+    const endpoint =
+      contrastBetweenLuminances(0, backgroundLuminance) >= contrastBetweenLuminances(1, backgroundLuminance)
+        ? black
+        : white
+    return ensureLayerContrastToward(color, background, target, endpoint)
+  }
+
+  if (visibleColor !== color && meetsTarget(color)) return color
+
+  // On near-black surfaces, increasing the white fraction makes a failing color pass monotonically.
+  let lower = 0
+  let upper = 1
+  let adjusted = white
+  for (let step = 0; step < 20; step++) {
+    const amount = (lower + upper) / 2
+    const candidate = mixHexColor(color, white, amount)
+    if (meetsTarget(candidate)) {
+      upper = amount
+      adjusted = candidate
+    } else {
+      lower = amount
+    }
+  }
+  return adjusted
 }
 
 function mixHexColor(from: string, to: string, amount: number) {
@@ -570,8 +617,12 @@ function rgbLuminance(rgb: RgbColor) {
 }
 
 export function contrastRatio(a: string, b: string) {
-  const lighter = Math.max(relativeLuminance(a), relativeLuminance(b))
-  const darker = Math.min(relativeLuminance(a), relativeLuminance(b))
+  return contrastBetweenLuminances(relativeLuminance(a), relativeLuminance(b))
+}
+
+function contrastBetweenLuminances(a: number, b: number) {
+  const lighter = Math.max(a, b)
+  const darker = Math.min(a, b)
   return (lighter + 0.05) / (darker + 0.05)
 }
 

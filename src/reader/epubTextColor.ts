@@ -1,8 +1,7 @@
 import type { Contents } from '@flow/epub-engine'
 import {
-  adaptReaderTextContrast,
-  contrastRatio,
   createFlowThemeTokens,
+  resolveReaderTextColorOverride,
   rgbToHex,
   type ThemeConfiguration,
 } from '@/styles/theme'
@@ -172,8 +171,7 @@ function applyPagePalette(document: Document, page: PreparedPage, palette: Palet
 
   const themeBackground = parseCssColor(document)(palette.background)
   if (!themeBackground) return
-  const defaultTextFitsTheme = contrastRatio(palette.foreground, palette.background) >= 4.5
-  const mappedColors = new Map<string, string>()
+  const mappedColors = new Map<string, string | undefined>()
   for (const text of page.text) {
     const { element, color, background } = text
     let next: string | undefined
@@ -184,16 +182,10 @@ function applyPagePalette(document: Document, page: PreparedPage, palette: Palet
       if (!mappedColors.has(key)) {
         const source = colorHex(color)
         const visible = colorHex(composite(color, surface))
-        const keepSource = contrastRatio(visible, surfaceHex) >= 4.5
-        const useDefaultText = source === '#000000' && surfaceHex === palette.background && defaultTextFitsTheme
-        const adjusted = keepSource
-          ? ''
-          : useDefaultText
-            ? palette.foreground
-            : adaptReaderTextContrast(source, surfaceHex)
-        mappedColors.set(key, adjusted)
+        const defaultText = source === '#000000' && surfaceHex === palette.background ? palette.foreground : undefined
+        mappedColors.set(key, resolveReaderTextColorOverride(source, visible, surfaceHex, defaultText))
       }
-      next = mappedColors.get(key) || undefined
+      next = mappedColors.get(key)
     }
     // Protect local text from the theme default and from adjusted ancestors.
     const usesLocalSurface = !background || background[3] > 0
