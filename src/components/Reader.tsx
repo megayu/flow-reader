@@ -45,6 +45,7 @@ import { type BookTab, completeTabOpen, getBookTabFrameWindows, reader, useReade
 import { applyEpubTextPalette, createEpubTextPalette } from '../reader/epubTextColor'
 import { revealRestoredBook } from '../reader/reload'
 import { createReaderKeyDownHandler, hasKeyboardCapturingLayer } from '../reader/shortcuts'
+import { useFontSelection } from '../reader/systemFonts'
 import { getShortcutChords } from '../shortcuts'
 import { type BookImportProgress, type BookImportResult, db } from '../storage'
 import { createTypographyLayoutSignature, createTypographyStyleSignature, updateCustomStyle } from '../styles'
@@ -601,6 +602,11 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
   const ref = useRef<HTMLDivElement>(null)
   const linkHighlightRef = useRef<HTMLDivElement>(null)
   const typography = useTypography(tab)
+  const {
+    primary,
+    secondary,
+    ready: fontsReady,
+  } = useFontSelection(typography.fontFamily, typography.secondaryFontFamily, active)
   const pageAppearance = typography.pageAppearance
   const typographyStyleSignature = useMemo(() => createTypographyStyleSignature(typography), [typography])
   const settingsReady = useSettingsReady()
@@ -615,9 +621,11 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
     () =>
       createTypographyLayoutSignature({
         ...typography,
+        fontFamily: primary?.name,
+        secondaryFontFamily: secondary?.name,
         spread: currentSpread,
       }),
-    [currentSpread, typography],
+    [currentSpread, primary?.name, secondary?.name, typography],
   )
   const frameWindows = useMemo(() => [...getBookTabFrameWindows(tab)], [tab, viewVersion])
   const activeFrameWindows = useMemo(() => (active ? frameWindows : []), [active, frameWindows])
@@ -716,20 +724,20 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
   const applyCustomStyle = useCallback(
     (contents?: Contents, view?: ReaderView) => {
       if (contents) {
-        updateCustomStyle(contents, typography, tab.bodyTextCache, view)
+        updateCustomStyle(contents, typography, { primary, secondary }, tab.bodyTextCache, view)
         return
       }
 
       rendition?.session.getViews().forEach((view) => {
-        updateCustomStyle(view.contents, typography, tab.bodyTextCache, view)
+        updateCustomStyle(view.contents, typography, { primary, secondary }, tab.bodyTextCache, view)
       })
     },
-    [rendition, tab.bodyTextCache, typography],
+    [rendition, typography, primary, secondary, tab.bodyTextCache],
   )
 
   useBookRenditionLifecycle({
     active,
-    settingsReady,
+    settingsReady: settingsReady && fontsReady,
     tab,
     rendition,
     currentSpread,

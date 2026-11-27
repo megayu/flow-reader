@@ -675,12 +675,12 @@ function testBodyTextFontVariantsUseSecondaryFont() {
     assert.strictEqual(inline.getAttribute(bodyTextInlineFollowFontAttribute), null)
     assert.strictEqual(inline.getAttribute(bodyTextInlineSecondaryFontAttribute), 'true')
   }
-  const primaryOnly = createBodyTextTypographyCss(contents.document, { fontFamily: 'Primary Serif' })
-  const secondaryOnly = createBodyTextTypographyCss(contents.document, {}, 'Secondary Serif')
-  assert.match(primaryOnly, /font-family:\s*Primary Serif, serif\s*!important/)
+  const primaryOnly = createBodyTextTypographyCss(contents.document, { fontFamily: 'Primary+ Serif' })
+  const secondaryOnly = createBodyTextTypographyCss(contents.document, {}, 'Secondary+ Serif')
+  assert.match(primaryOnly, /font-family:\s*"Primary\+ Serif", serif\s*!important/)
   assert.doesNotMatch(primaryOnly, /data-flow-body-text-inline-secondary-font/)
-  assert.match(secondaryOnly, /font-family:\s*Secondary Serif, monospace\s*!important/)
-  assert.match(secondaryOnly, /font-family:\s*Secondary Serif, sans-serif\s*!important/)
+  assert.match(secondaryOnly, /font-family:\s*"Secondary\+ Serif", monospace\s*!important/)
+  assert.match(secondaryOnly, /font-family:\s*"Secondary\+ Serif", sans-serif\s*!important/)
   assert.match(secondaryOnly, /data-flow-body-text-preserve-font="true"/)
   assert.match(secondaryOnly, /data-flow-body-text-inline-secondary-font="true"/)
 }

@@ -19,6 +19,7 @@ import {
   notePopoverClass,
 } from './bodyText'
 import type { TypographyConfiguration } from './reader/configuration'
+import { cssString, fontFaceCss, renderFamily, type SystemFont } from './reader/systemFonts'
 import type { Settings } from './state'
 import { keys } from './utils'
 
@@ -95,23 +96,22 @@ export function createBodyTextTypographyCss(
   }
 
   if (typography.fontFamily) {
+    const family = cssString(typography.fontFamily)
     css += `${bodyTextFontSelector}, [${bodyTextInlineFollowFontAttribute}="true"] {
-      ${mapToCss({ fontFamily: `${typography.fontFamily}, sans-serif` })}
+      ${mapToCss({ fontFamily: `${family}, sans-serif` })}
     }`
-    css += createFontFallbackOverrides(
-      [bodyTextFontSelector, `[${bodyTextInlineFollowFontAttribute}="true"]`],
-      typography.fontFamily,
-    )
+    css += createFontFallbackOverrides([bodyTextFontSelector, `[${bodyTextInlineFollowFontAttribute}="true"]`], family)
   }
 
   if (secondaryFontFamily) {
+    const family = cssString(secondaryFontFamily)
     const inlineSecondarySelector = `:root [${bodyTextInlineSecondaryFontAttribute}="true"]`
     css += `${bodyTextSelector}[${bodyTextPreserveFontAttribute}="true"], ${inlineSecondarySelector} {
-      ${mapToCss({ fontFamily: `${secondaryFontFamily}, sans-serif` })}
+      ${mapToCss({ fontFamily: `${family}, sans-serif` })}
     }`
     css += createFontFallbackOverrides(
       [`${bodyTextSelector}[${bodyTextPreserveFontAttribute}="true"]`, inlineSecondarySelector],
-      secondaryFontFamily,
+      family,
     )
   }
 
@@ -174,15 +174,18 @@ export function createVerticalWritingCss(writingMode: string | undefined, textIn
 export function updateCustomStyle(
   contents: Contents | undefined,
   settings: ReaderStyleSettings | undefined,
+  fonts: { primary?: SystemFont; secondary?: SystemFont },
   bodyTextCache?: BodyTextDetectionCache,
   view?: ReaderView,
 ) {
   if (!contents || !settings) return
 
-  const bodyTypography = pickBodyTypography(settings)
-  const hasBodyTypography = keys(bodyTypography).length > 0 || !!settings.secondaryFontFamily
+  const secondaryFamily = fonts.secondary && renderFamily(fonts.secondary)
+  const bodyTypography = pickBodyTypography(settings, fonts.primary && renderFamily(fonts.primary))
+  const hasBodyTypography = keys(bodyTypography).length > 0 || !!secondaryFamily
   const needsTextMarkers = hasBodyTypography || settings.hideEndnotes
-  let css = ' '
+  let css = fontFaceCss(fonts.primary) || ' '
+  if (fonts.secondary !== fonts.primary) css += fontFaceCss(fonts.secondary)
   const writingMode = view?.writingMode ?? contents.writingMode()
 
   css += createVerticalWritingCss(writingMode, settings.textIndent)
@@ -204,7 +207,7 @@ export function updateCustomStyle(
       }`
     }
 
-    css += createBodyTextTypographyCss(contents.document, bodyTypography, settings.secondaryFontFamily)
+    css += createBodyTextTypographyCss(contents.document, bodyTypography, secondaryFamily)
   }
 
   if (settings.hideEndnotes) {
@@ -268,9 +271,9 @@ function shouldLogStyleDiagnostics(contents: Contents) {
   }
 }
 
-function pickBodyTypography(settings: ReaderStyleSettings) {
+function pickBodyTypography(settings: ReaderStyleSettings, fontFamily?: string) {
   return removeDefaultCssValues({
-    fontFamily: settings.fontFamily,
+    fontFamily,
     fontSize: settings.fontSize,
     fontWeight: settings.fontWeight,
     lineHeight: settings.lineHeight,

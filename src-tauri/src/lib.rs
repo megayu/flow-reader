@@ -8,7 +8,6 @@ use std::{
     },
 };
 
-use serde::Serialize;
 use tauri::{Emitter, Manager, WindowEvent};
 
 mod atomic_file;
@@ -158,16 +157,18 @@ fn begin_app_exit(app: tauri::AppHandle) {
     });
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SystemFont {
-    family: String,
-    label: String,
+#[tauri::command]
+async fn list_system_fonts() -> Result<Vec<system_fonts::SystemFont>, String> {
+    tauri::async_runtime::spawn_blocking(system_fonts::list)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn list_system_fonts() -> Vec<SystemFont> {
-    system_fonts::list()
+async fn resolve_legacy_font(value: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || system_fonts::resolve_legacy(&value))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -467,6 +468,7 @@ pub fn run() {
             storage::migration::migrate_storage,
             is_devtools_enabled,
             list_system_fonts,
+            resolve_legacy_font,
             open_external_url,
             take_pending_open_paths,
             filter_directory_paths,

@@ -42,14 +42,15 @@ png = "0.18"
 zstd = { version = "0.14", default-features = false }
 reqwest = { version = "0.13.4", default-features = false, features = ["gzip", "native-tls", "system-proxy"] }
 tokio-util = { version = "0.7.18", features = ["rt"] }
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Graphics_DirectWrite", "Win32_Graphics_Gdi"] }
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
-  "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_IO",

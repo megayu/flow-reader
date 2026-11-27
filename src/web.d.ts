@@ -9,16 +9,8 @@ interface LaunchQueue {
   setConsumer(consumer: (launchParams: LaunchParams) => any): void
 }
 
-interface LocalFont {
-  family: string
-  fullName: string
-  postscriptName: string
-  style: string
-}
-
 interface Window {
   launchQueue: LaunchQueue
-  queryLocalFonts: () => Promise<LocalFont[]>
 }
 declare const __FLOW_READER_BUILD_VERSION__: string
 declare const __FLOW_READER_COPYRIGHT__: string

@@ -1,30 +1,69 @@
-import { invoke } from '@tauri-apps/api/core'
 import { CopyIcon, MinusIcon, PlusIcon, XIcon } from 'lucide-react'
-import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'react'
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { RenditionSpread } from '@flow/epub-engine/rendition'
 import { useTranslation } from '@/hooks/useTranslation'
 import { reader, useReaderSnapshot } from '@/models/reader'
 import { resolveBookSpreadPolicy } from '@/reader/spreadPolicy'
+import {
+  cssString,
+  fontFaceCss,
+  loadSystemFontCatalog,
+  renderFamily,
+  type SystemFont,
+  useFontSelection,
+} from '@/reader/systemFonts'
 import { type PageAppearance, type TypographyConfiguration, useSettings } from '@/state'
 
 import { getBodyTypographyBaseline } from '../../styles'
 import { PaneView, type PaneViewProps } from '../base/PaneView'
 import { IconButton } from '../IconButton'
-import { Combobox, type ComboboxOption } from '../ui/combobox'
+import { Combobox } from '../ui/combobox'
 import { InputGroup, InputGroupActions, InputGroupInput } from '../ui/input-group'
 import { SegmentedControl, SegmentedControlItem } from '../ui/segmented-control'
 
 type TextAlignOption = NonNullable<TypographyConfiguration['textAlign']>
 
-interface SystemFont {
-  family: string
-  label: string
-}
-
 const ZOOM_MAX = 2
 const LINE_HEIGHT_MAX = 3
 const TEXT_INDENT_MAX = 4
+
+const pendingFontPreviews = new Set<HTMLSpanElement>()
+let fontPreviewObserver: IntersectionObserver | undefined
+let fontPreviewFrame = 0
+
+function drawFontPreview() {
+  const element = pendingFontPreviews.values().next().value
+  if (element) {
+    pendingFontPreviews.delete(element)
+    fontPreviewObserver?.unobserve(element)
+    element.style.fontFamily = element.dataset.fontPreview ?? ''
+  }
+  fontPreviewFrame = pendingFontPreviews.size ? requestAnimationFrame(drawFontPreview) : 0
+}
+
+function observeFontPreview(element: HTMLSpanElement | null) {
+  if (!element) return
+  if (typeof IntersectionObserver === 'undefined') {
+    element.style.fontFamily = element.dataset.fontPreview ?? ''
+    return
+  }
+  fontPreviewObserver ??= new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!(target instanceof HTMLSpanElement)) continue
+      if (isIntersecting && target.isConnected) pendingFontPreviews.add(target)
+      else pendingFontPreviews.delete(target)
+    }
+    // A local font lookup can stall layout. Allow the list to paint between previews.
+    if (!fontPreviewFrame && pendingFontPreviews.size) fontPreviewFrame = requestAnimationFrame(drawFontPreview)
+  })
+  const observer = fontPreviewObserver
+  observer.observe(element)
+  return () => {
+    observer.unobserve(element)
+    pendingFontPreviews.delete(element)
+  }
+}
 
 export const TypographyView: React.FC<PaneViewProps> = (props) => {
   const active = props.active ?? true
@@ -37,13 +76,15 @@ const TypographyPane: React.FC = () => {
   const [settings] = useSettings()
   const t = useTranslation()
 
-  const [localFonts, setLocalFonts] = useState<ComboboxOption[]>()
-  const localFontsRequestRef = useRef<Promise<ComboboxOption[] | undefined> | undefined>(undefined)
   const bookTypography = focusedBookTab?.book.configuration?.typography
   const typography = bookTypography ?? {}
   const isScrolledDocument = focusedBookTab?.isScrolledDocument ?? false
 
   const { fontFamily, secondaryFontFamily, fontSize, fontWeight, lineHeight, textIndent, zoom } = typography
+  const { fonts: localFonts, primary, secondary } = useFontSelection(fontFamily, secondaryFontFamily)
+  const primaryName = primary?.name ?? fontFamily ?? ''
+  const secondaryName = secondary?.name ?? secondaryFontFamily ?? ''
+  const fontPreviewCss = useMemo(() => localFonts?.map(fontFaceCss).join('\n'), [localFonts])
   const globalSpread = settings.spread ?? RenditionSpread.Auto
   const inheritedSpread = resolveBookSpreadPolicy({
     publicationSpread: focusedBookTab?.book.metadata.spread,
@@ -71,43 +112,6 @@ const TypographyPane: React.FC = () => {
     })
   }, [])
 
-  const queryBrowserFonts = useCallback(async () => {
-    if (!('queryLocalFonts' in window)) {
-      console.error('queryLocalFonts is not available')
-      return
-    }
-
-    try {
-      const fonts = await window.queryLocalFonts()
-      return createFontOptions(
-        fonts.map((font) => ({
-          family: font.family,
-          label: font.family,
-        })),
-      )
-    } catch (error) {
-      console.error('Error querying local fonts:', error)
-      return undefined
-    }
-  }, [])
-
-  const queryFonts = useCallback(async () => {
-    if (localFonts) return localFonts
-    if (localFontsRequestRef.current) return localFontsRequestRef.current
-
-    localFontsRequestRef.current = querySystemFonts()
-      .then((fonts) => fonts ?? queryBrowserFonts())
-      .then((fonts) => {
-        if (fonts) setLocalFonts(fonts)
-        return fonts
-      })
-      .finally(() => {
-        localFontsRequestRef.current = undefined
-      })
-
-    return localFontsRequestRef.current
-  }, [localFonts, queryBrowserFonts])
-
   const getCurrentBodyBaseline = useCallback(() => {
     const tab = reader.focusedBookTab
     return getBodyTypographyBaseline(tab?.view?.contents, tab?.bodyTextCache)
@@ -115,6 +119,7 @@ const TypographyPane: React.FC = () => {
 
   return (
     <div className="text-muted-foreground flex min-h-0 flex-1 flex-col text-base">
+      {fontPreviewCss && <style>{fontPreviewCss}</style>}
       <div className="scroll min-h-0 flex-1">
         <div className="flex flex-col gap-3 pt-2 pr-0 pb-4 pl-2.5" key={focusedBookTab?.id}>
           <fieldset className="m-0 min-w-0 border-0 p-0" disabled={isScrolledDocument}>
@@ -178,9 +183,9 @@ const TypographyPane: React.FC = () => {
           <FontField
             name={t('typography.primary_font')}
             tooltip={t('typography.primary_font.tooltip')}
-            value={fontFamily ?? ''}
-            options={localFonts ?? []}
-            loadOptions={queryFonts}
+            value={primaryName}
+            fonts={localFonts}
+            loadOptions={loadSystemFontCatalog}
             onChange={(value) => {
               setTypography('fontFamily', value || undefined)
             }}
@@ -188,10 +193,10 @@ const TypographyPane: React.FC = () => {
           <FontField
             name={t('typography.secondary_font')}
             tooltip={t('typography.secondary_font.tooltip')}
-            value={secondaryFontFamily ?? ''}
-            copyValue={fontFamily ?? ''}
-            options={localFonts ?? []}
-            loadOptions={queryFonts}
+            value={secondaryName}
+            copyValue={primary?.name ?? ''}
+            fonts={localFonts}
+            loadOptions={loadSystemFontCatalog}
             onChange={(value) => {
               setTypography('secondaryFontFamily', value || undefined)
             }}
@@ -241,41 +246,6 @@ const TypographyPane: React.FC = () => {
         </div>
       </div>
     </div>
-  )
-}
-
-async function querySystemFonts() {
-  try {
-    const fonts = await invoke<SystemFont[]>('list_system_fonts')
-    const options = createFontOptions(fonts)
-    return options.length ? options : undefined
-  } catch {
-    return undefined
-  }
-}
-
-function createFontOptions(fonts: SystemFont[]) {
-  const unique = new Map<string, ComboboxOption>()
-
-  fonts.forEach(({ family, label }) => {
-    const normalizedFamily = family.trim()
-    const normalizedLabel = label.trim() || normalizedFamily
-    if (!normalizedFamily) return
-
-    const key = normalizedFamily.toLowerCase()
-    if (unique.has(key)) return
-
-    unique.set(key, {
-      value: normalizedFamily,
-      label: normalizedLabel || normalizedFamily,
-    })
-  })
-
-  return [...unique.values()].sort((a, b) =>
-    a.label.localeCompare(b.label, undefined, {
-      numeric: true,
-      sensitivity: 'base',
-    }),
   )
 }
 
@@ -339,14 +309,13 @@ interface FontFieldProps {
   name: string
   tooltip: string
   value: string
-  options: ComboboxOption[]
-  loadOptions: () => Promise<ComboboxOption[] | undefined>
+  fonts?: SystemFont[]
+  loadOptions: () => Promise<void>
   onChange: (value: string) => void
 }
 
-const FontField: React.FC<FontFieldProps> = ({ copyValue, name, tooltip, value, options, loadOptions, onChange }) => {
+const FontField: React.FC<FontFieldProps> = ({ copyValue, name, tooltip, value, fonts, loadOptions, onChange }) => {
   const t = useTranslation()
-
   return (
     <div className="flex flex-col">
       <FieldLabel name={name} tooltip={tooltip} />
@@ -354,7 +323,7 @@ const FontField: React.FC<FontFieldProps> = ({ copyValue, name, tooltip, value, 
         id={name}
         name={name}
         value={value}
-        options={options}
+        options={fonts ?? []}
         placeholder={t('typography.default_value')}
         clearLabel={t('action.clear')}
         inputAction={
@@ -374,7 +343,15 @@ const FontField: React.FC<FontFieldProps> = ({ copyValue, name, tooltip, value, 
         collisionPadding={8}
         onLoadOptions={loadOptions}
         onValueChange={onChange}
-        renderOption={(option) => <span style={{ fontFamily: `"${CSS.escape(option.value)}"` }}>{option.label}</span>}
+        renderOption={(option) => (
+          <span
+            className="font-normal not-italic"
+            data-font-preview={cssString(renderFamily(option))}
+            ref={observeFontPreview}
+          >
+            {option.name}
+          </span>
+        )}
       />
     </div>
   )

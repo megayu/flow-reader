@@ -21,16 +21,11 @@ import { IconButton } from '../IconButton'
 import { InputGroup, InputGroupActions, InputGroupInput } from './input-group'
 import { Popover, PopoverAnchor, PopoverContent } from './popover'
 
-interface ComboboxOption {
-  label: string
-  value: string
+function getOptionLabel(option: { name: string }) {
+  return option.name
 }
 
-function getOptionSearchValues(option: ComboboxOption) {
-  return option.label === option.value ? option.label : [option.label, option.value]
-}
-
-interface ComboboxProps {
+interface ComboboxProps<T extends { name: string }> {
   align?: ComponentProps<typeof PopoverContent>['align']
   clearLabel: string
   collisionPadding?: ComponentProps<typeof PopoverContent>['collisionPadding']
@@ -46,15 +41,15 @@ interface ComboboxProps {
   name: string
   onLoadOptions?: () => unknown
   onValueChange: (value: string) => void
-  options: readonly ComboboxOption[]
+  options: readonly T[]
   placeholder?: string
-  renderOption?: (option: ComboboxOption) => ReactNode
+  renderOption?: (option: T) => ReactNode
   side?: ComponentProps<typeof PopoverContent>['side']
   sideOffset?: number
   value: string
 }
 
-function Combobox({
+function Combobox<T extends { name: string }>({
   align = 'center',
   clearLabel,
   collisionPadding,
@@ -67,11 +62,11 @@ function Combobox({
   onValueChange,
   options,
   placeholder,
-  renderOption = (option) => option.label,
+  renderOption = (option) => option.name,
   side = 'bottom',
   sideOffset = 4,
   value,
-}: ComboboxProps) {
+}: ComboboxProps<T>) {
   const listId = useId()
   const [inputValue, setInputValue] = useState(value)
   const [open, setOpen] = useState(false)
@@ -89,14 +84,14 @@ function Combobox({
     if (!editingRef.current) setInputValue(value)
   }, [value])
 
-  const filteredOptions = useTextSearch(options, filtering ? inputValue : '', getOptionSearchValues)
+  const filteredOptions = useTextSearch(options, filtering ? inputValue : '', getOptionLabel)
 
   const activeOption = activeIndex >= 0 ? filteredOptions[activeIndex] : undefined
 
   useEffect(() => {
     if (!open || filtering) return
 
-    const selectedIndex = value ? options.findIndex((option) => option.value === value) : -1
+    const selectedIndex = value ? options.findIndex((option) => option.name === value) : -1
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : options.length ? 0 : -1)
   }, [filtering, open, options, value])
 
@@ -124,14 +119,15 @@ function Combobox({
   }, [])
 
   const openPicker = useCallback(() => {
+    if (open) return
     setOpen(true)
     void onLoadOptions?.()
-  }, [onLoadOptions])
+  }, [onLoadOptions, open])
 
   const closePicker = useCallback(
-    (nextValue = value) => {
+    (nextInput = value) => {
       editingRef.current = false
-      setInputValue(nextValue)
+      setInputValue(nextInput)
       setFiltering(false)
       setOpen(false)
       setActiveIndex(-1)
@@ -164,7 +160,7 @@ function Combobox({
 
   const estimatedContentWidth = useMemo(() => {
     const longestLabel = filteredOptions.reduce(
-      (longest, option) => (option.label.length > longest.length ? option.label : longest),
+      (longest, option) => (option.name.length > longest.length ? option.name : longest),
       '',
     )
     const estimatedTextWidth = Array.from(longestLabel).reduce((width, character) => {
@@ -251,7 +247,7 @@ function Combobox({
                 if (event.key === 'Enter' && activeOption) {
                   event.preventDefault()
                   event.stopPropagation()
-                  selectValue(activeOption.value)
+                  selectValue(activeOption.name)
                 }
               }}
             />
@@ -314,15 +310,15 @@ function Combobox({
             const active = index === activeIndex
             return (
               <button
-                key={option.value}
+                key={option.name}
                 ref={active ? scrollActiveOptionIntoView : undefined}
                 id={`${listId}-${index}`}
                 role="option"
-                aria-selected={option.value === value}
+                aria-selected={option.name === value}
                 type="button"
                 className={clsx(
                   'hover:bg-muted block min-h-9 w-full rounded-md px-3 py-1.5 text-left text-base leading-5 whitespace-nowrap',
-                  (active || option.value === value) && 'bg-muted',
+                  (active || option.name === value) && 'bg-muted',
                 )}
                 onMouseDown={(event) => {
                   event.preventDefault()
@@ -331,7 +327,7 @@ function Combobox({
                   setActiveIndex(index)
                 }}
                 onClick={() => {
-                  selectValue(option.value)
+                  selectValue(option.name)
                 }}
               >
                 {renderOption(option)}
@@ -345,8 +341,4 @@ function Combobox({
   )
 }
 
-export {
-  Combobox,
-  // biome-ignore lint/style/useComponentExportOnlyModules: Type exports do not exist at runtime and cannot invalidate Fast Refresh.
-  type ComboboxOption,
-}
+export { Combobox }
