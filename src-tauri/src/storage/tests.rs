@@ -2898,7 +2898,7 @@ fn keeps_volume_intro_in_group_section() {
 fn generates_valid_text_import_opf_metadata() {
     let mut document = parse_text_import_document("第1章 开始\n正文。", "测试书", None);
     document.creator = "作者".to_string();
-    let opf = text_content_opf(&document, "GB18030");
+    let opf = text_content_opf(&document, "GB18030", Some("zh"));
 
     assert!(opf.contains(r#"<dc:title>测试书</dc:title>"#));
     assert!(opf.contains(r#"<dc:creator>作者</dc:creator>"#));
@@ -2910,6 +2910,54 @@ fn generates_valid_text_import_opf_metadata() {
     ));
     assert!(!opf.contains("cover.xhtml"));
     assert!(!opf.contains("flow:source"));
+}
+
+#[test]
+fn materialized_txt_uses_source_encoding_for_language_tags() {
+    let root = temp_root("flow-reader-text-language-test");
+    fs::create_dir_all(&root).unwrap();
+    let tasks = TaskService::default();
+    for (encoding, language) in [
+        ("gb18030", Some("zh")),
+        ("big5", Some("zh-Hant")),
+        ("shift_jis", Some("ja")),
+        ("euc-kr", Some("ko")),
+        ("utf-8", None),
+        ("utf-16le", None),
+        ("windows-1252", None),
+    ] {
+        let mut book = test_library_book_with_id(encoding, BookSourceFormat::Txt);
+        book.source_storage = SourceStorage::Referenced;
+        book.source_path = root.join(format!("{encoding}.txt"));
+        book.metadata = json!({"title": "Sample book", "sourceEncodingId": encoding});
+        let source =
+            super::encode_text_bytes("Chapter 1\nSample paragraph.\n", encoding, encoding == "utf-16le").unwrap();
+        fs::write(&book.source_path, source).unwrap();
+        let storage = test_storage_with_book(&root, book.clone());
+        let opf_path = super::ensure_book_package_path(&storage, &tasks, &book).unwrap();
+        let opf = fs::read_to_string(&opf_path).unwrap();
+        let opf = roxmltree::Document::parse(&opf).unwrap();
+        let opf_language = opf.descendants().find(|node| node.has_tag_name("language"));
+        assert_eq!(
+            opf_language.and_then(|node| node.text()),
+            Some(language.unwrap_or("und")),
+            "{encoding}"
+        );
+
+        for path in ["Text/part0001.xhtml", "nav.xhtml"] {
+            let xhtml = fs::read_to_string(opf_path.parent().unwrap().join(path)).unwrap();
+            let xhtml = roxmltree::Document::parse_with_options(
+                &xhtml,
+                roxmltree::ParsingOptions {
+                    allow_dtd: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(xhtml.root_element().attribute("lang"), language, "{encoding}: {path}");
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -2986,7 +3034,7 @@ fn txt_entity_edits_preserve_source_positions_and_rendered_text() {
             };
             let source_text = format!("Chapter 1 &#x1F440;\n{raw}");
             let original = parse_text_import_document(&source_text, "Book", None);
-            fs::write(root.join("nav.xhtml"), text_nav_xhtml(&original)).unwrap();
+            fs::write(root.join("nav.xhtml"), text_nav_xhtml(&original, None)).unwrap();
             fs::write(
                 text_dir.join("part0001.xhtml"),
                 text_section_xhtml(&original.sections[0]),
@@ -3073,11 +3121,11 @@ fn creates_standalone_centered_group_section_before_its_first_chapter() {
 
     assert_eq!(document.sections.len(), 2);
 
-    let group = text_section_xhtml_for_volume(&document.sections[0], Some(1));
-    let chapter = text_section_xhtml_for_volume(&document.sections[1], Some(1));
+    let group = text_section_xhtml_for_volume(&document.sections[0], Some(1), None);
+    let chapter = text_section_xhtml_for_volume(&document.sections[1], Some(1), None);
     let css = super::text_import::text_import_css();
-    let nav = text_nav_xhtml(&document);
-    let opf = text_content_opf(&document, "UTF-8");
+    let nav = text_nav_xhtml(&document, None);
+    let opf = text_content_opf(&document, "UTF-8", None);
 
     assert!(document.sections[0].paragraphs.is_empty());
     assert_eq!(document.sections[1].paragraphs, vec!["示例正文。".to_string()]);
@@ -3160,7 +3208,7 @@ fn resolves_text_import_filename_templates_as_ordered_full_matches() {
 fn generated_text_nav_groups_have_stable_ids() {
     let text = "第一卷 起始\n第001章 开端\n第一段正文。";
     let document = parse_text_import_document(text, "测试书", None);
-    let nav = text_nav_xhtml(&document);
+    let nav = text_nav_xhtml(&document, None);
 
     assert!(nav.contains(r#"<li id="txt-group-0001"><a href="Text/part0001.xhtml">第一卷 起始</a><ol>"#));
 }

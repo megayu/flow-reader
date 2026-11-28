@@ -292,6 +292,16 @@ pub(super) fn source_encoding_id_from_metadata(metadata: &Value) -> Option<Strin
         .map(str::to_string)
 }
 
+fn text_language_from_encoding(encoding: &str) -> Option<&'static str> {
+    match encoding {
+        "gb18030" => Some("zh"),
+        "big5" => Some("zh-Hant"),
+        "shift_jis" => Some("ja"),
+        "euc-kr" => Some("ko"),
+        _ => None,
+    }
+}
+
 pub(super) fn decode_text_bytes(bytes: &[u8], encoding: Option<&str>) -> DecodedText {
     if let Some(encoding) = encoding.filter(|encoding| *encoding != "auto")
         && let Some((id, label, encoding)) = text_encoding_by_id(encoding)
@@ -1328,6 +1338,7 @@ fn materialize_text_publication(
     let title = metadata.get("title").and_then(Value::as_str).unwrap_or_default();
     let creator = metadata.get("creator").and_then(Value::as_str).unwrap_or_default();
     let document = parse_text_import_document(&prepared.decoded.text, title, rules);
+    let language = text_language_from_encoding(&prepared.decoded.encoding);
     let unpacked_dir = storage.book_dir(id).join(UNPACKED_DIR);
     if unpacked_dir.exists() {
         fs::remove_dir_all(&unpacked_dir).map_err(|error| error.to_string())?;
@@ -1371,16 +1382,22 @@ fn materialize_text_publication(
         }
         fs::write(
             text_dir.join(format!("part{:04}.xhtml", index + 1)),
-            text_section_xhtml_for_volume(section, volume_number),
+            text_section_xhtml_for_volume(section, volume_number, language),
         )
         .map_err(|error| error.to_string())?;
     }
 
-    fs::write(oebps.join("nav.xhtml"), text_nav_xhtml(&document)).map_err(|error| error.to_string())?;
+    fs::write(oebps.join("nav.xhtml"), text_nav_xhtml(&document, language)).map_err(|error| error.to_string())?;
     let opf = if creator == document.creator {
-        text_content_opf(&document, &prepared.decoded.encoding_label)
+        text_content_opf(&document, &prepared.decoded.encoding_label, language)
     } else {
-        text_content_opf_with_metadata(&document, &document.title, creator, &prepared.decoded.encoding_label)
+        text_content_opf_with_metadata(
+            &document,
+            &document.title,
+            creator,
+            &prepared.decoded.encoding_label,
+            language,
+        )
     };
     fs::write(oebps.join("content.opf"), opf).map_err(|error| error.to_string())?;
 
@@ -1573,12 +1590,23 @@ fn text_heading_xhtml(section: &TextImportSection) -> String {
 
 #[cfg(test)]
 pub(super) fn text_section_xhtml(section: &TextImportSection) -> String {
-    text_section_xhtml_for_volume(section, None)
+    text_section_xhtml_for_volume(section, None, None)
 }
 
-pub(super) fn text_section_xhtml_for_volume(section: &TextImportSection, volume_number: Option<usize>) -> String {
+fn text_xhtml_lang_attribute(language: Option<&str>) -> String {
+    language
+        .map(|tag| format!(" lang=\"{}\"", escape_xml(tag)))
+        .unwrap_or_default()
+}
+
+pub(super) fn text_section_xhtml_for_volume(
+    section: &TextImportSection,
+    volume_number: Option<usize>,
+    language: Option<&str>,
+) -> String {
     let heading = section.title.clone();
     let mut body = text_heading_xhtml(section);
+    let lang = text_xhtml_lang_attribute(language);
 
     if !section.paragraphs.is_empty() {
         body.push_str("  <div class=\"flow-txt-body\" data-flow-body-text=\"true\">\n");
@@ -1591,7 +1619,7 @@ pub(super) fn text_section_xhtml_for_volume(section: &TextImportSection, volume_
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
+<html xmlns="http://www.w3.org/1999/xhtml"{lang}>
 <head>
   <title>{}</title>
   <link rel="stylesheet" type="text/css" href="../Styles/txt.css"/>{}
@@ -1620,10 +1648,11 @@ pub(super) fn text_section_xhtml_for_volume(section: &TextImportSection, volume_
     )
 }
 
-pub(super) fn text_nav_xhtml(document: &TextImportDocument) -> String {
+pub(super) fn text_nav_xhtml(document: &TextImportDocument, language: Option<&str>) -> String {
     let mut nav = String::new();
     let mut group_open = false;
     let mut group_index = 0usize;
+    let lang = text_xhtml_lang_attribute(language);
 
     for (index, section) in document.sections.iter().enumerate() {
         if section.is_group {
@@ -1659,7 +1688,7 @@ pub(super) fn text_nav_xhtml(document: &TextImportDocument) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="zh-CN">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"{lang}>
 <head>
   <title>{}</title>
 </head>
@@ -1676,8 +1705,8 @@ pub(super) fn text_nav_xhtml(document: &TextImportDocument) -> String {
     )
 }
 
-pub(super) fn text_content_opf(document: &TextImportDocument, encoding_label: &str) -> String {
-    text_content_opf_with_metadata(document, &document.title, &document.creator, encoding_label)
+pub(super) fn text_content_opf(document: &TextImportDocument, encoding_label: &str, language: Option<&str>) -> String {
+    text_content_opf_with_metadata(document, &document.title, &document.creator, encoding_label, language)
 }
 
 fn text_content_opf_with_metadata(
@@ -1685,7 +1714,9 @@ fn text_content_opf_with_metadata(
     title: &str,
     creator: &str,
     encoding_label: &str,
+    language: Option<&str>,
 ) -> String {
+    let language = escape_xml(language.unwrap_or("und"));
     let manifest_items = document
         .sections
         .iter()
@@ -1713,7 +1744,7 @@ fn text_content_opf_with_metadata(
     <dc:identifier id="book-id">{}</dc:identifier>
     <dc:title>{}</dc:title>
     <dc:creator>{}</dc:creator>
-    <dc:language>zh-CN</dc:language>
+    <dc:language>{language}</dc:language>
     <meta name="cover" content="cover-image"/>
     <meta property="source-format">txt</meta>
     <meta property="source-encoding">{}</meta>
