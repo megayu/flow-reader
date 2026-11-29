@@ -100,7 +100,7 @@ export const Pane = forwardRef<HTMLDivElement, PaneProps>(function Pane(
         </div>
         {actions && (
           <ul
-            className="text-muted-foreground invisible ml-auto flex shrink-0 items-center gap-1 pr-0.5 group-hover:visible group-focus-within:visible"
+            className="text-muted-foreground invisible ml-auto flex shrink-0 items-center gap-0.5 pr-0.5 group-hover:visible group-focus-within:visible"
             onClick={(event) => event.stopPropagation()}
           >
             {actions.map((action) => (

@@ -416,7 +416,7 @@ const NumberField: React.FC<NumberFieldProps> = ({ value, baseValue, onChange, .
         />
         <InputGroupActions>
           <IconButton
-            className="text-muted-foreground flex size-6 items-center justify-center"
+            className="text-muted-foreground"
             disabled={stepDownDisabled}
             title={t('action.step_down')}
             Icon={MinusIcon}
@@ -425,7 +425,7 @@ const NumberField: React.FC<NumberFieldProps> = ({ value, baseValue, onChange, .
             }}
           />
           <IconButton
-            className="text-muted-foreground flex size-6 items-center justify-center"
+            className="text-muted-foreground"
             disabled={stepUpDisabled}
             title={t('action.step_up')}
             Icon={PlusIcon}
@@ -433,9 +433,9 @@ const NumberField: React.FC<NumberFieldProps> = ({ value, baseValue, onChange, .
               step(1)
             }}
           />
-          <span aria-hidden={value === undefined} className="flex size-6 items-center justify-center">
+          <span aria-hidden={value === undefined} className="flex">
             <IconButton
-              className="text-muted-foreground flex size-6 items-center justify-center"
+              className="text-muted-foreground"
               disabled={value === undefined}
               tabIndex={value === undefined ? -1 : undefined}
               title={t('action.clear')}
