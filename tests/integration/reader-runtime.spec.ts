@@ -3346,6 +3346,22 @@ verticalBookTest('reuses chapter find after returning focus to the book', async 
   await expect(page.getByText('1/3', { exact: true })).toBeVisible()
 })
 
+test('closes chapter find when switching to the library', async ({ page }) => {
+  await openFixtureBook(page, 0)
+  await waitForStableReaderLayout(page, { header: false })
+  await page.keyboard.press(findShortcut)
+
+  const input = page.getByRole('textbox', { name: msg('reader.find_current_chapter') })
+  await expect(input).toBeVisible()
+
+  await page.getByRole('button', { name: msg('mode.back_to_library') }).click()
+  await expect(input).toBeHidden()
+
+  await page.getByRole('button', { name: msg('mode.resume_reading') }).click()
+  await waitForStableReaderLayout(page, { header: false })
+  await expect(input).toBeHidden()
+})
+
 verticalBookTest('advances chapter find within the visible page before turning', async ({ page }) => {
   await openVerticalFixtureBook(page)
   const initial = await readVerticalReadingState(page)

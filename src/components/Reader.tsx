@@ -677,6 +677,10 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
   })
 
   useEffect(() => {
+    if (viewMode === 'library' && chapterFind.open) closeChapterFind()
+  }, [chapterFind.open, closeChapterFind, viewMode])
+
+  useEffect(() => {
     if (!zenMode) return
 
     closeChapterFind()
@@ -811,7 +815,7 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
         onClose={closeImagePreview}
       />
       {!zenMode && <ReaderPaneHeader tab={tab} />}
-      {!zenMode && chapterFind.open && active && (
+      {!zenMode && chapterFind.open && active && viewMode === 'reader' && (
         <ChapterFindOverlay anchorRef={ref}>
           <ChapterFindBar
             find={chapterFind}
