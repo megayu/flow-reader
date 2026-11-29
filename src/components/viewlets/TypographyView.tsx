@@ -376,19 +376,21 @@ const NumberField: React.FC<NumberFieldProps> = ({ value, baseValue, onChange, .
   }, [value])
 
   const step = (direction: -1 | 1) => {
-    if (!ref.current) return
-    if (direction < 0 && stepDownDisabled) return
-    if (direction > 0 && stepUpDisabled) return
+    const input = ref.current
+    if (!input) return
+    const currentValue = input.valueAsNumber
+    if (direction < 0 && min !== undefined && currentValue <= min) return
+    if (direction > 0 && max !== undefined && currentValue >= max) return
 
-    if (ref.current.value === '') {
+    if (input.value === '') {
       const base = baseValue?.()
       if (base !== undefined) {
-        ref.current.value = String(base)
+        input.value = String(base)
       }
     }
 
-    direction < 0 ? ref.current.stepDown() : ref.current.stepUp()
-    onChange(Number(ref.current.value))
+    direction < 0 ? input.stepDown() : input.stepUp()
+    onChange(Number(input.value))
   }
 
   return (
@@ -413,6 +415,11 @@ const NumberField: React.FC<NumberFieldProps> = ({ value, baseValue, onChange, .
             onChange(normalized)
           }}
           {...props}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+            event.preventDefault()
+            step(event.key === 'ArrowUp' ? 1 : -1)
+          }}
         />
         <InputGroupActions>
           <IconButton
