@@ -1984,7 +1984,13 @@ fn importing_open_external_epub_promotes_metadata_and_state_in_place() {
 fn importing_persisted_external_epub_promotes_disk_metadata_and_state() {
     let root = temp_root("flow-reader-external-promote-disk-test");
     let source = root.join("promote-disk.epub");
-    write_minimal_epub_file(&source, "Promote Disk", "promote body");
+    write_minimal_epub_with_xhtml_cover_image(
+        &source,
+        r#"<img src="../Images/real-cover.png"/>"#,
+        "real-cover.png",
+        "image/png",
+        &synthetic_non_square_pixel_png(),
+    );
     let storage = test_storage_with_books(&root, Vec::new());
     let external = open_external_epub_path_impl(&storage, &source).unwrap();
     {
@@ -2008,6 +2014,9 @@ fn importing_persisted_external_epub_promotes_disk_metadata_and_state() {
     let imported = import_single_epub_for_test(&reloaded, &source).unwrap();
 
     assert_external_promoted(&reloaded, &imported, &external.id, &source);
+    let cover = fs::read(read_cover(&reloaded, &imported.id).unwrap().unwrap()).unwrap();
+    let thumbnail = webp::Decoder::new(&cover).decode().unwrap();
+    assert_eq!((thumbnail.width(), thumbnail.height()), (2, 2));
 
     let _ = fs::remove_dir_all(root);
 }

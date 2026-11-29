@@ -353,6 +353,11 @@ fn commit_prepared_epub_import_locked(
             } else {
                 remove_epub_import_temp(&temp_path);
             }
+            if let Some((parsed, BookContentMode::Normal)) = inspection.as_mut()
+                && normalize_epub_cover_png(&mut parsed.cover).is_some()
+            {
+                write_cover(storage, &id, parsed.cover.take().map(|cover| cover.input))?;
+            }
         } else if adopt_source_only {
             storage.remove_derived_memory_cache_data(&id);
             remove_book_derived_cache_files(storage, &id)?;
