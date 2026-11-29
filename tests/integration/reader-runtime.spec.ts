@@ -1490,6 +1490,9 @@ test('[scriptless-svg] blocks scripts in an SVG spine document', async ({ page }
 })
 
 test('adapts EPUB text to solid reading themes and preserves authored artwork', async ({ page }) => {
+  const stripeColors = ['#e1e1e1', '#e2e2e2', '#e3e3e3', '#e4e4e4', '#e5e5e5', '#e6e6e6']
+  const stripeRow = (color: string) => `<tr style="background-color:${color}"><td style="height:1px"></td></tr>`
+  const stripes = stripeColors.map(stripeRow).join('')
   await page.route('**/test-assets/epub/OPS/chapter_001.xhtml*', (route) =>
     route.fulfill({
       contentType: 'application/xhtml+xml',
@@ -1499,8 +1502,10 @@ test('adapts EPUB text to solid reading themes and preserves authored artwork', 
   h1 { color: #1a1a1a; }
   .citation { color: #193e74; }
   .badge { color: white; background: #18315d; }
-  .card { background: #f0f4f8; }
   .card span { color: #1c385c; }
+  .near-page { background: #212326; }
+  .near-light-page { background: #d4c5ae; }
+  .painted-title { background-color: white; background-clip: text; color: transparent; }
 </style></head>
 <body bgcolor="#000000">
   <h1>Color fixture</h1>
@@ -1509,7 +1514,23 @@ test('adapts EPUB text to solid reading themes and preserves authored artwork', 
   <p class="citation">Blue source text</p>
   <aside hidden=""><p style="color:#111">Endnote</p></aside>
   <span class="badge">Badge</span>
-  <div class="card"><span>Card</span></div>
+  <div class="card" style="--paper:#f0f4f8;background:var(--paper)"><span>Card</span></div>
+  <div class="near-page">Unbordered region</div>
+  <div class="near-light-page">Parchment region</div>
+  <h2 class="painted-title">Painted title</h2>
+  <table id="striped"><tbody style="background-color:#e1e1e1">
+    ${stripeRow('transparent')}${stripeColors.slice(1).map(stripeRow).join('')}
+  </tbody><tbody>
+    ${stripes}
+    ${stripeRow('#e6e6e6')}
+  </tbody></table>
+  <table id="uniform"><tbody>
+    <tr style="background-color:#eaeaea"><td>First entry</td></tr>
+    <tr style="background-color:#eaeaea"><td>Second entry</td></tr>
+  </tbody></table>
+  <table id="inherited"><tbody style="background-color:#e1e1e1">
+    ${stripeRow('transparent')}${stripeRow('#eaeaea')}
+  </tbody></table>
 </body></html>`,
     }),
   )
@@ -1531,6 +1552,9 @@ test('adapts EPUB text to solid reading themes and preserves authored artwork', 
   await expect(frame.locator('#body-text')).not.toHaveCSS('color', 'rgb(255, 255, 255)')
   await expect(frame.locator('#near-black')).toHaveCSS('color', 'rgb(17, 17, 17)')
   await expect(frame.locator('.badge')).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(frame.locator('.card')).toHaveCSS('background-color', 'rgb(240, 244, 248)')
+  await expect(frame.locator('.near-page')).toHaveCSS('background-color', 'rgb(33, 35, 38)')
+  await expect(frame.locator('.near-light-page')).toHaveCSS('background-color', 'rgb(212, 197, 174)')
 
   await page.getByRole('button', { name: msg('theme.title') }).click()
   await page.getByRole('button', { name: msg('theme.preset.charcoal') }).click()
@@ -1541,8 +1565,36 @@ test('adapts EPUB text to solid reading themes and preserves authored artwork', 
   await frame.locator('aside').evaluate((note) => note.removeAttribute('hidden'))
   await expect(frame.locator('aside p')).toBeVisible()
   await expect(frame.locator('aside p')).not.toHaveCSS('color', 'rgb(17, 17, 17)')
-  await expect(frame.locator('.card span')).toHaveCSS('color', 'rgb(28, 56, 92)')
+  await expect(frame.locator('.card')).not.toHaveCSS('background-color', 'rgb(240, 244, 248)')
+  await expect(frame.locator('.card span')).not.toHaveCSS('color', 'rgb(28, 56, 92)')
+  await expect
+    .poll(async () => {
+      const color = await frame.locator('.near-page').evaluate((element) => getComputedStyle(element).backgroundColor)
+      const channels = color.match(/\d+/g)?.map(Number) ?? []
+      return Math.hypot(channels[0]! - 32, channels[1]! - 34, channels[2]! - 37)
+    })
+    .toBeGreaterThan(4)
   await expect(frame.locator('.badge')).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect.soft(frame.locator('.painted-title')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect.soft
+    .poll(async () =>
+      frame.locator('#striped, #uniform, #inherited').evaluateAll((tables) =>
+        tables.map((table) => {
+          const ids = new Map<string, number>()
+          return Array.from(table.querySelectorAll('tr'), (row) => {
+            const fill = getComputedStyle(row).backgroundColor
+            const color = fill === 'rgba(0, 0, 0, 0)' ? getComputedStyle(row.parentElement!).backgroundColor : fill
+            if (!ids.has(color)) ids.set(color, ids.size)
+            return ids.get(color)
+          })
+        }),
+      ),
+    )
+    .toEqual([
+      [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 5],
+      [0, 0],
+      [0, 1],
+    ])
 
   if (!(await page.locator('[data-flow-theme-panel]').isVisible())) {
     await page.getByRole('button', { name: msg('theme.title') }).click()
@@ -1552,7 +1604,11 @@ test('adapts EPUB text to solid reading themes and preserves authored artwork', 
   await page.getByRole('button', { name: msg('color_picker.apply') }).click()
   await expect(frame.locator('#body-text')).not.toHaveCSS('color', 'rgb(255, 255, 255)')
   await expect(frame.locator('#near-black')).toHaveCSS('color', 'rgb(17, 17, 17)')
+  await expect.soft(frame.locator('.card')).toHaveCSS('background-color', 'rgb(240, 244, 248)')
+  await expect(frame.locator('.card span')).toHaveCSS('color', 'rgb(28, 56, 92)')
+  await expect(frame.locator('.near-page')).toHaveCSS('background-color', 'rgb(33, 35, 38)')
   await expect(page.locator('html')).toHaveCSS('--flow-bg-content', '#D3C4AD')
+  await expect(frame.locator('.near-light-page')).not.toHaveCSS('background-color', 'rgb(212, 197, 174)')
   await page.keyboard.press('Escape')
 
   await page.evaluate(async () => {
