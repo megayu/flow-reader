@@ -6,9 +6,7 @@ type Background = {
   element: StyledElement
   computed: CSSStyleDeclaration
   isRoot: boolean
-  hasAuthoredConstraints?: boolean
 }
-type NestedCssRule = CSSRule & Partial<CSSStyleRule & CSSMediaRule>
 type ResolvedSize = Size & {
   overflow: boolean
   usesPagePercent?: boolean
@@ -16,15 +14,6 @@ type ResolvedSize = Size & {
 }
 
 import { isNumber } from './utils/core'
-
-const PAGE_BACKGROUND_CONSTRAINT_PROPERTIES = [
-  'background-size',
-  'background-repeat',
-  'background-position',
-  'background-position-x',
-  'background-position-y',
-  'background-attachment',
-]
 
 /** Owns background adaptation, original styles and pending image loads for one document. */
 export default class PageBackgrounds {
@@ -35,14 +24,10 @@ export default class PageBackgrounds {
   declare pendingImages: Set<HTMLImageElement>
   preserveAuthoredColors = false
   pageBackgroundPaint?: { stylesheet?: CSSStyleSheet }
-  declare _readablePageBackgrounds:
-    | {
-        element: StyledElement
-        backgroundImage: string
-        hasAuthoredConstraints: boolean
-        pageStyle: string
-      }[]
-    | undefined
+  private readablePageBackground?: {
+    element: StyledElement
+    pageStyle: string
+  }
   declare _pageBackgroundVersion: number | undefined
   declare _pageBackgroundOverrides:
     | Map<StyledElement, Map<string, { value: string; priority: string }>>
@@ -67,14 +52,13 @@ export default class PageBackgrounds {
   normalizePageBackgrounds(
     width: number,
     height: number,
-    direction?: string | null,
   ) {
     const effect = this.pageBackgroundPaint?.stylesheet
-    if (!effect || effect.disabled) return this.normalizeBackgrounds(width, height, direction)
+    if (!effect || effect.disabled) return this.normalizeBackgrounds(width, height)
     // Capture the author's paint sizes before applying the reader's visual effect.
     effect.disabled = true
     try {
-      return this.normalizeBackgrounds(width, height, direction)
+      return this.normalizeBackgrounds(width, height)
     } finally {
       effect.disabled = false
     }
@@ -83,7 +67,6 @@ export default class PageBackgrounds {
   private normalizeBackgrounds(
     width: number,
     height: number,
-    direction?: string | null,
   ) {
     if (
       !this.document ||
@@ -101,7 +84,7 @@ export default class PageBackgrounds {
     this.clearPagePaint()
     this.restorePageBackgroundOverrides()
 
-    var backgrounds = this.findPageBackgrounds(width, height)
+    const backgrounds = this.findPageBackgrounds(width, height)
     if (!this.preserveAuthoredColors) {
       const elements = new Set([
         ...backgrounds.map(({ element }) => element),
@@ -119,8 +102,9 @@ export default class PageBackgrounds {
       }
     }
 
-    var hasReadableText =
+    const hasReadableText =
       backgrounds.length > 0 && this.hasReadableTextContent()
+    this.readablePageBackground = undefined
     if (hasReadableText) {
       // Only the canvas background can be painted outside the body without
       // changing the stacking of an ordinary element's color/border/content.
@@ -131,7 +115,7 @@ export default class PageBackgrounds {
           rootStyle.backgroundColor === 'rgba(0, 0, 0, 0)')
           ? this.content
           : this.documentElement
-      backgrounds = backgrounds.filter(
+      const background = backgrounds.find(
         (background) =>
           background.element === canvas &&
           !!this.backgroundImageUrl(background.computed.backgroundImage) &&
@@ -140,41 +124,21 @@ export default class PageBackgrounds {
           ) &&
           background.computed.backgroundBlendMode === 'normal',
       )
-      backgrounds.forEach((background) => {
-        background.hasAuthoredConstraints =
-          background.computed.backgroundRepeat === 'no-repeat' ||
-          this.hasAuthoredPageBackgroundConstraints(background.element)
-      })
+      if (background) {
+        this.readablePageBackground = {
+          element: background.element,
+          pageStyle: this.pageStyle(background.computed),
+        }
+      }
     }
 
-    this._readablePageBackgrounds = hasReadableText
-      ? backgrounds
-          .filter(
-            (background) =>
-              !background.hasAuthoredConstraints ||
-              background.computed.backgroundRepeat === 'no-repeat',
-          )
-          .map((background) => ({
-            element: background.element,
-            backgroundImage: background.computed.backgroundImage,
-            hasAuthoredConstraints: Boolean(background.hasAuthoredConstraints),
-            pageStyle: background.hasAuthoredConstraints
-              ? this.pageStyle(background.computed)
-              : '',
-          }))
-      : undefined
     this._pageBackgroundVersion = (this._pageBackgroundVersion || 0) + 1
-    var version = this._pageBackgroundVersion
-
-    backgrounds.forEach((background) => {
-      if (hasReadableText) {
-        if (background.isRoot && !background.hasAuthoredConstraints) {
-          this.fillPageBackground(background, width, height, width, direction)
-        }
-      } else {
-        this.fitOversizedPageBackground(background, width, height, version)
-      }
-    })
+    if (!hasReadableText) {
+      const version = this._pageBackgroundVersion
+      backgrounds.forEach((background) =>
+        this.fitOversizedPageBackground(background, width, height, version),
+      )
+    }
 
     return true
   }
@@ -186,7 +150,7 @@ export default class PageBackgrounds {
     this.restorePageBackgroundOverrides()
     this._pageBackgroundVersion = (this._pageBackgroundVersion || 0) + 1
 
-    this._readablePageBackgrounds = undefined!
+    this.readablePageBackground = undefined
 
     return true
   }
@@ -365,40 +329,15 @@ export default class PageBackgrounds {
     })
   }
 
-  fillPageBackground(
-    background: Background,
-    width: number,
-    height: number,
-    totalWidth: number,
-    direction?: string | null,
-  ) {
-    var computed = background.computed
-    if (
-      !computed ||
-      !this.backgroundImageUrl(computed.backgroundImage) ||
-      this.hasMultipleBackgroundImages(computed.backgroundImage)
-    ) {
-      return
-    }
-
-    this.setPageBackgroundLayers(
-      background.element,
-      computed.backgroundImage,
-      width,
-      height,
-      totalWidth,
-      direction,
-    )
-  }
-
   fillReadablePageBackgrounds(
     width: number,
     height: number,
     totalWidth: number,
     direction?: string | null,
   ) {
+    const background = this.readablePageBackground
     if (
-      !this._readablePageBackgrounds?.length ||
+      !background ||
       !isNumber(width) ||
       !isNumber(height) ||
       !isNumber(totalWidth) ||
@@ -413,22 +352,7 @@ export default class PageBackgrounds {
     if (this.pageBackgroundSignature === signature) return true
     this.clearPagePaint()
     this.pageBackgroundSignature = signature
-    if (totalWidth > width) {
-      this.paintAuthoredPageBackgrounds(width, height, totalWidth, direction)
-    }
-
-    this._readablePageBackgrounds.forEach((background) => {
-      if (background.hasAuthoredConstraints) return
-
-      this.setPageBackgroundLayers(
-        background.element,
-        background.backgroundImage,
-        width,
-        height,
-        totalWidth,
-        direction,
-      )
-    })
+    this.paintPageBackground(background, width, height, totalWidth, direction)
 
     return true
   }
@@ -451,17 +375,13 @@ export default class PageBackgrounds {
     return style.cssText
   }
 
-  private paintAuthoredPageBackgrounds(
+  private paintPageBackground(
+    background: NonNullable<PageBackgrounds['readablePageBackground']>,
     width: number,
     height: number,
     totalWidth: number,
     direction?: string | null,
   ) {
-    const background = this._readablePageBackgrounds?.find(
-      (background) => background.hasAuthoredConstraints,
-    )
-    if (!background) return
-
     // Sibling paint boxes keep percentages/cover/contain native to each page.
     // They are outside the body range, so pagination and CFIs do not include
     // decoration. Shadow DOM isolates them from publisher selectors.
@@ -506,59 +426,6 @@ export default class PageBackgrounds {
       else background.element.style.removeProperty('background-image')
       this.paintedBackground = undefined
     }
-  }
-
-  setPageBackgroundLayers(
-    element: StyledElement,
-    backgroundImage: string,
-    width: number,
-    height: number,
-    totalWidth: number,
-    direction?: string | null,
-  ) {
-    if (!element || !backgroundImage) return
-
-    var pageCount = Math.max(1, Math.ceil(totalWidth / width))
-    var pageSize = `${Math.round(width)}px ${Math.round(height)}px`
-    var images = []
-    var sizes = []
-    var repeats = []
-    var positions = []
-    var attachments = []
-
-    for (var i = 0; i < pageCount; i++) {
-      images.push(backgroundImage)
-      sizes.push(pageSize)
-      repeats.push('no-repeat')
-      attachments.push('scroll')
-      positions.push(
-        direction === 'rtl'
-          ? `right ${Math.round(i * width)}px top 0px`
-          : `${Math.round(i * width)}px top`,
-      )
-    }
-
-    this.setPageBackgroundProperty(
-      element,
-      'background-image',
-      images.join(', '),
-    )
-    this.setPageBackgroundProperty(element, 'background-size', sizes.join(', '))
-    this.setPageBackgroundProperty(
-      element,
-      'background-repeat',
-      repeats.join(', '),
-    )
-    this.setPageBackgroundProperty(
-      element,
-      'background-position',
-      positions.join(', '),
-    )
-    this.setPageBackgroundProperty(
-      element,
-      'background-attachment',
-      attachments.join(', '),
-    )
   }
 
   nextPageBackgroundSize(
@@ -756,102 +623,6 @@ export default class PageBackgrounds {
     if (!value) return false
     var first = this.firstBackgroundLayer(value)
     return first.length < value.length
-  }
-
-  hasAuthoredPageBackgroundConstraints(element: StyledElement) {
-    if (!element) return false
-
-    if (this.styleDeclaresPageBackgroundConstraints(element.style)) {
-      return true
-    }
-
-    var styleSheets = this.document && this.document.styleSheets
-    if (!styleSheets) return false
-
-    for (var i = 0; i < styleSheets.length; i++) {
-      if (
-        this.styleSheetDeclaresPageBackgroundConstraints(
-          styleSheets[i]!,
-          element,
-        )
-      ) {
-        return true
-      }
-    }
-
-    return false
-  }
-
-  styleSheetDeclaresPageBackgroundConstraints(
-    styleSheet: CSSStyleSheet,
-    element: StyledElement,
-  ) {
-    var rules
-    try {
-      rules = styleSheet.cssRules
-    } catch (_error) {
-      return false
-    }
-
-    return this.cssRulesDeclarePageBackgroundConstraints(rules, element)
-  }
-
-  cssRulesDeclarePageBackgroundConstraints(
-    rules: CSSRuleList | undefined,
-    element: StyledElement,
-  ): boolean {
-    if (!rules) return false
-
-    for (var i = 0; i < rules.length; i++) {
-      var rule = rules[i] as NestedCssRule
-
-      if (
-        rule.type === 1 &&
-        rule.selectorText &&
-        this.elementMatchesPageBackgroundRule(element, rule.selectorText) &&
-        this.styleDeclaresPageBackgroundConstraints(rule.style)
-      ) {
-        return true
-      }
-
-      if (rule.cssRules) {
-        var condition = rule.conditionText || rule.media?.mediaText
-        if (
-          condition &&
-          this.window &&
-          this.window.matchMedia &&
-          !this.window.matchMedia(condition).matches
-        ) {
-          continue
-        }
-
-        if (
-          this.cssRulesDeclarePageBackgroundConstraints(rule.cssRules, element)
-        ) {
-          return true
-        }
-      }
-    }
-
-    return false
-  }
-
-  elementMatchesPageBackgroundRule(element: Element, selectorText: string) {
-    try {
-      return element.matches(selectorText)
-    } catch (_error) {
-      return false
-    }
-  }
-
-  styleDeclaresPageBackgroundConstraints(
-    style: CSSStyleDeclaration | undefined,
-  ) {
-    if (!style) return false
-
-    return PAGE_BACKGROUND_CONSTRAINT_PROPERTIES.some(
-      (property) => !!style.getPropertyValue(property),
-    )
   }
 
   backgroundImageSize(url: string, callback: (size: Size | undefined) => void) {

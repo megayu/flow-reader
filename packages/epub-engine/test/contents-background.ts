@@ -335,7 +335,7 @@ describe('Contents page backgrounds', function () {
       doc.body.style.backgroundColor = authored
 
       try {
-        contents.backgrounds.normalizePageBackgrounds(400, 600, 'ltr')
+        contents.backgrounds.normalizePageBackgrounds(400, 600)
         assert.equal(
           doc.defaultView!.getComputedStyle(doc.body).backgroundColor,
           normalized,
@@ -375,7 +375,7 @@ describe('Contents page backgrounds', function () {
 
       try {
         assert.equal(
-          contents.backgrounds.normalizePageBackgrounds(400, 600, 'ltr'),
+          contents.backgrounds.normalizePageBackgrounds(400, 600),
           true,
         )
         assert.equal(doc.body.style.backgroundSize, authoredSize)
@@ -417,8 +417,10 @@ describe('Contents page backgrounds', function () {
         assert.strictEqual(doc.querySelector('flow-page-backgrounds'), host)
 
         contents.backgrounds.fillReadablePageBackgrounds(400, 600, 400, 'ltr')
-        assert.isNull(doc.querySelector('flow-page-backgrounds'))
-        assert.notEqual(doc.body.style.backgroundImage, 'none')
+        const singlePage = doc.querySelector('flow-page-backgrounds')?.shadowRoot
+          ?.firstElementChild
+        assert.equal(singlePage?.getBoundingClientRect().width, 400)
+        assert.equal(singlePage?.nextElementSibling, null)
 
         contents.backgrounds.clearPageBackgroundNormalization()
         assert.equal(doc.body.style.backgroundSize, authoredSize)
@@ -432,48 +434,43 @@ describe('Contents page backgrounds', function () {
     }
   })
 
-  it('does not paginate local, layered, or repeating authored backgrounds', function () {
+  it('paints single canvas images per page regardless of their repeat mode', function () {
     const { contents, doc, cleanup } = createContents(
       '<div style="width:400px;height:600px">Readable body</div>',
     )
     const local = doc.body.firstElementChild as HTMLElement
     local.style.background = 'url("local.png") no-repeat center / contain'
     try {
-      for (const image of [
-        'url("one.png"), url("two.png")',
-        'url("texture.png")',
-      ]) {
+      for (const [image, repeat, size, expectedPages] of [
+        ['url("one.png"), url("two.png")', 'no-repeat', 'contain', 0],
+        ['url("texture.png")', 'repeat-y', 'contain', 3],
+        ['url("texture.png")', 'repeat-x', 'contain', 3],
+        ['url("texture.png")', 'repeat', 'contain', 3],
+        ['url("texture.png")', '', '', 3],
+      ] as const) {
         doc.body.style.backgroundImage = image
-        doc.body.style.backgroundRepeat = image.includes('two')
-          ? 'no-repeat'
-          : 'repeat'
+        doc.body.style.backgroundRepeat = repeat
+        doc.body.style.backgroundSize = size
         const before = doc.body.style.cssText
         const localBefore = local.style.cssText
-        contents.backgrounds.normalizePageBackgrounds(400, 600, 'ltr')
+        contents.backgrounds.normalizePageBackgrounds(400, 600)
         contents.backgrounds.fillReadablePageBackgrounds(400, 600, 1200, 'ltr')
-        assert.equal(doc.body.style.cssText, before)
+        const pages = doc.querySelector('flow-page-backgrounds')?.shadowRoot
+          ?.querySelectorAll('div') ?? []
+        assert.lengthOf(pages, expectedPages)
+        for (const [index, page] of Array.from(pages).entries()) {
+          const rect = page.getBoundingClientRect()
+          const style = doc.defaultView!.getComputedStyle(page)
+          assert.equal(rect.left, index * 400)
+          assert.equal(rect.width, 400)
+          assert.equal(style.backgroundSize, size || 'auto')
+          assert.equal(style.backgroundRepeat, repeat || 'repeat')
+        }
         assert.equal(local.style.cssText, localBefore)
-        assert.isNull(doc.querySelector('flow-page-backgrounds'))
         contents.backgrounds.clearPageBackgroundNormalization()
+        assert.equal(doc.body.style.cssText, before)
+        assert.isNull(doc.querySelector('flow-page-backgrounds'))
       }
-    } finally {
-      cleanup()
-    }
-  })
-
-  it('fills readable section backgrounds when css has no layout constraints', function () {
-    const { contents, doc, cleanup } = createContents('<p>Readable body</p>')
-    doc.body.style.backgroundImage = 'url("data:image/png;base64,iVBORw0KGgo=")'
-
-    try {
-      assert.equal(
-        contents.backgrounds.normalizePageBackgrounds(400, 600, 'ltr'),
-        true,
-      )
-      assert.equal(doc.body.style.backgroundSize, '400px 600px')
-      assert.equal(doc.body.style.backgroundRepeat, 'no-repeat')
-      assert.equal(doc.body.style.backgroundPosition, '0px top')
-      assert.equal(doc.body.style.backgroundAttachment, 'scroll')
     } finally {
       cleanup()
     }
@@ -494,7 +491,7 @@ describe('Contents page backgrounds', function () {
 
     try {
       assert.equal(
-        contents.backgrounds.normalizePageBackgrounds(400, 600, 'ltr'),
+        contents.backgrounds.normalizePageBackgrounds(400, 600),
         true,
       )
       const computed = doc.defaultView!.getComputedStyle(doc.body)
@@ -504,55 +501,6 @@ describe('Contents page backgrounds', function () {
       assert.equal(doc.body.style.backgroundSize, '')
       assert.equal(doc.body.style.backgroundRepeat, '')
       assert.equal(doc.body.style.backgroundPosition, '')
-    } finally {
-      cleanup()
-    }
-  })
-
-  it('uses one stretched no-repeat background layer per text page', function () {
-    const { contents, doc, cleanup } = createContents('<p>Readable body</p>')
-    doc.body.style.backgroundImage = 'url("data:image/png;base64,iVBORw0KGgo=")'
-
-    try {
-      assert.equal(
-        contents.backgrounds.normalizePageBackgrounds(400, 600, 'ltr'),
-        true,
-      )
-      assert.equal(
-        contents.backgrounds.fillReadablePageBackgrounds(400, 600, 1200, 'ltr'),
-        true,
-      )
-      assert.equal(
-        doc.body.style.backgroundSize,
-        '400px 600px, 400px 600px, 400px 600px',
-      )
-      assert.equal(
-        doc.body.style.backgroundRepeat,
-        'no-repeat, no-repeat, no-repeat',
-      )
-      assert.equal(
-        doc.body.style.backgroundPosition,
-        '0px top, 400px top, 800px top',
-      )
-      assert.equal(
-        doc.body.style.backgroundAttachment,
-        'scroll, scroll, scroll',
-      )
-      assert.equal(doc.body.style.backgroundImage.split('url(').length - 1, 3)
-    } finally {
-      cleanup()
-    }
-  })
-
-  it('uses the layout page width for paginated readable backgrounds', function () {
-    const { contents, doc, cleanup } = createContents('<p>Readable body</p>')
-    doc.body.style.backgroundImage = 'url("data:image/png;base64,iVBORw0KGgo=")'
-
-    try {
-      contents.columns(1000, 600, 460, 40, 'ltr')
-      assert.equal(doc.body.style.backgroundSize, '500px 600px')
-      assert.equal(doc.body.style.backgroundRepeat, 'no-repeat')
-      assert.equal(doc.body.style.backgroundPosition, '0px top')
     } finally {
       cleanup()
     }
@@ -616,7 +564,7 @@ describe('Contents page backgrounds', function () {
     }
 
     try {
-      contents.backgrounds.normalizePageBackgrounds(400, 600, 'ltr')
+      contents.backgrounds.normalizePageBackgrounds(400, 600)
       assert.equal(doc.body.style.backgroundSize, '400px 400px')
       assert.equal(doc.body.style.backgroundRepeat, 'no-repeat')
       assert.equal(doc.body.style.backgroundPosition, 'center center')

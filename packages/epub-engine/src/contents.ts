@@ -1417,7 +1417,7 @@ class Contents extends EventEmitter<ContentsEvents> {
 
     var pageBackgroundWidth =
       width > columnWidth + gap ? columnWidth + gap : columnWidth
-    this.backgrounds.normalizePageBackgrounds(pageBackgroundWidth, height, dir)
+    this.backgrounds.normalizePageBackgrounds(pageBackgroundWidth, height)
 
     // Fix glyph clipping in WebKit
     // https://github.com/futurepress/epub.js/issues/983
