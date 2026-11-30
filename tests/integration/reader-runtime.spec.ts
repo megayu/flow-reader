@@ -1489,6 +1489,45 @@ test('[scriptless-svg] blocks scripts in an SVG spine document', async ({ page }
   await expect(page.locator('html')).not.toHaveAttribute('data-epub-svg-script-executed', 'true')
 })
 
+test('preserves text on EPUB backdrops and adapts text below decorative artwork', async ({ page }) => {
+  const backdrops = ['cover no-repeat', '100% 100% no-repeat', 'auto repeat']
+    .map(
+      (size) =>
+        `<div style="color:#273b34; background:url(heading-art.svg) center / ${size}"><p class="on-backdrop">On a backdrop</p></div>`,
+    )
+    .join('')
+  await page.route('**/test-assets/epub/OPS/chapter_001.xhtml*', (route) =>
+    route.fulfill({
+      contentType: 'application/xhtml+xml',
+      body: `<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Decorated heading</title></head>
+<body>
+  <h2 id="decoration" style="color:#273b34; padding-top:120px; background:#fff url(heading-art.svg) center top / 240px auto no-repeat">
+    <span id="below-decoration" style="display:block">Below a decoration</span>
+  </h2>
+  <p id="on-label" style="color:#273b34; background:url(heading-art.svg) center / contain no-repeat">On a label</p>
+  ${backdrops}
+</body></html>`,
+    }),
+  )
+  await page.route('**/test-assets/epub/OPS/heading-art.svg', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="100"><path fill="#fff" d="M0 0h240v100H0z"/></svg>',
+    }),
+  )
+  await openFixtureBook(page, 0)
+  const frame = page.locator('[data-flow-reader-pane][aria-hidden="false"] iframe').first().contentFrame()
+  await page.getByRole('button', { name: msg('theme.title') }).click()
+  await page.getByRole('button', { name: msg('theme.preset.tarn') }).click()
+  await expect(frame.locator('#decoration')).not.toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(frame.locator('#below-decoration')).not.toHaveCSS('color', 'rgb(39, 59, 52)')
+  await expect(frame.locator('#on-label')).toHaveCSS('color', 'rgb(39, 59, 52)')
+  for (const text of await frame.locator('.on-backdrop').all()) {
+    await expect(text).toHaveCSS('color', 'rgb(39, 59, 52)')
+  }
+})
+
 test('adapts EPUB text to solid reading themes and preserves authored artwork', async ({ page }) => {
   const stripeColors = ['#e1e1e1', '#e2e2e2', '#e3e3e3', '#e4e4e4', '#e5e5e5', '#e6e6e6']
   const stripeRow = (color: string) => `<tr style="background-color:${color}"><td style="height:1px"></td></tr>`
@@ -1498,7 +1537,7 @@ test('adapts EPUB text to solid reading themes and preserves authored artwork', 
       contentType: 'application/xhtml+xml',
       body: `<html xmlns="http://www.w3.org/1999/xhtml">
 <head><title>Color fixture</title><style>
-  body { color: #fff; background: image-set(url(missing.png) 1x) #000; }
+  body { color: #fff; background: #000; }
   h1 { color: #1a1a1a; }
   .citation { color: #193e74; }
   .badge { color: white; background: #18315d; }
@@ -1534,7 +1573,6 @@ test('adapts EPUB text to solid reading themes and preserves authored artwork', 
 </body></html>`,
     }),
   )
-  await page.route('**/test-assets/epub/OPS/missing.png', (route) => route.fulfill({ status: 404 }))
   await page.route('**/test-assets/epub/OPS/chapter_002.xhtml*', (route) =>
     route.fulfill({
       contentType: 'application/xhtml+xml',
@@ -1615,7 +1653,7 @@ test('adapts EPUB text to solid reading themes and preserves authored artwork', 
     await (window as any).reader.focusedBookTab.displayBookLink('chapter_002.xhtml')
   })
   const artwork = pane.locator('iframe').filter({ visible: true }).last().contentFrame()
-  await expect(artwork.locator('#artwork-text')).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(artwork.locator('#artwork-text')).toHaveCSS('color', 'rgb(255, 255, 255)')
   await expect(artwork.locator('body')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await expect(artwork.locator('body')).toHaveCSS('background-image', /cover_th\.jpg/)
 })

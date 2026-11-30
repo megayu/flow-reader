@@ -75,6 +75,7 @@ type TextStyle = {
   element: HTMLElement
   parent?: TextStyle
   background: Background | undefined
+  hasTextBackdrop: boolean
   color: Color | undefined
   authored: string
   inlineColor: string
@@ -230,29 +231,42 @@ function readPageStyles(document: Document) {
   }
   const rootStyle = view!.getComputedStyle(document.documentElement)
   const bodyStyle = view!.getComputedStyle(body)
-  const pageHasArtwork = rootStyle.backgroundImage !== 'none' || bodyStyle.backgroundImage !== 'none'
+  const pageHasTextBackdrop = rootStyle.backgroundImage !== 'none' || bodyStyle.backgroundImage !== 'none'
   const rootColor = readColor(rootStyle.backgroundColor) ?? transparent
   const bodyColor = readColor(bodyStyle.backgroundColor) ?? transparent
-  const originalPage = pageHasArtwork ? null : composite(bodyColor, rootColor)
+  const originalPage = pageHasTextBackdrop ? null : composite(bodyColor, rootColor)
 
   const inherited = new Map<
     Element,
-    { background?: Background; authored?: Color | null; table?: Background; text?: TextStyle }
+    { background?: Background; authored?: Color | null; table?: Background; text?: TextStyle; hasTextBackdrop: boolean }
   >()
   for (const element of [body, ...elements]) {
     if (!ancestors.has(element) || element.namespaceURI !== htmlNamespace) continue
-    const parent = element === body ? { authored: originalPage } : inherited.get(element.parentElement!)
+    const parent =
+      element === body
+        ? { authored: originalPage, hasTextBackdrop: pageHasTextBackdrop }
+        : inherited.get(element.parentElement!)
     if (!parent) continue
 
     const computed = element === body ? bodyStyle : view!.getComputedStyle(element)
     // Include hidden endnotes so revealing them needs no rescan or observer.
-    let { background, table } = parent
-    let authored = parent.authored
+    let { background, authored, table } = parent
     const layoutPaint = element !== body && !computed.backgroundClip.includes('text')
+    const { backgroundImage } = computed
+    const hasImageResource = layoutPaint && /^url\("(?:[^"\\]|\\.)*"\)$/.test(backgroundImage)
     let local: Color | null = transparent
     if (layoutPaint) {
-      local = computed.backgroundImage === 'none' ? (readColor(computed.backgroundColor) ?? transparent) : null
+      local =
+        backgroundImage === 'none' || hasImageResource ? (readColor(computed.backgroundColor) ?? transparent) : null
     }
+    const hasTextBackdrop =
+      parent.hasTextBackdrop ||
+      (hasImageResource &&
+        (computed.backgroundSize === 'cover' ||
+          computed.backgroundSize === '100% 100%' ||
+          computed.backgroundRepeat === 'repeat' ||
+          computed.backgroundRepeat === 'repeat repeat' ||
+          (computed.backgroundSize === 'contain' && textElements.has(element))))
     const isTable = element.localName === 'table'
     const preservesColumnPaint = isTable && hasPaintedColumns(element, view!, readColor)
     const rowTable = layoutPaint && element.localName === 'tr' ? table : undefined
@@ -264,7 +278,7 @@ function readPageStyles(document: Document) {
     const rowSource = rowTable && local?.[3] === 0 ? authored : local
     const source = preservesColumnPaint ? authoredPaper : rowSource
     const hasOwnBackground = !local || local[3] > 0
-    const canRecolor = source?.[3] === 1 && layoutBackgroundTags.has(element.localName)
+    const canRecolor = !hasTextBackdrop && source?.[3] === 1 && layoutBackgroundTags.has(element.localName)
     if (hasOwnBackground || canRecolor || isTable) {
       // Column paint lies outside the cell's ancestor chain. Preserve it as authored artwork.
       const next: Background = { parent: background, local: preservesColumnPaint ? null : local, rendered: null }
@@ -302,17 +316,18 @@ function readPageStyles(document: Document) {
         element,
         parent: parent.text,
         background,
+        hasTextBackdrop,
         color: readColor(computed.color),
         authored: computed.color,
         inlineColor: element.style.getPropertyValue('color'),
         inlinePriority: element.style.getPropertyPriority('color'),
       }
-      if (!pageHasArtwork && (!background || background.local) && nearestText.color?.[3]) {
+      if (!hasTextBackdrop && (!background || background.local) && nearestText.color?.[3]) {
         nearestText.shadowColor = readCenteredShadowColor(computed, readColor)
       }
       styles.text.push(nearestText)
     }
-    inherited.set(element, { background, authored, table, text: nearestText })
+    inherited.set(element, { background, authored, table, text: nearestText, hasTextBackdrop })
   }
   return styles
 }
@@ -438,10 +453,10 @@ function applyPagePalette(document: Document, page: PreparedPage, palette: Palet
 
   const mappedColors = new Map<string, string | undefined>()
   for (const text of page.styles.text) {
-    const { element, color, background } = text
+    const { element, color, background, hasTextBackdrop } = text
     let next: string | undefined
     const surface = background ? background.rendered : themeBackground
-    if (color?.[3] && surface) {
+    if (!hasTextBackdrop && color?.[3] && surface) {
       const surfaceHex = colorHex(surface)
       const key = `${text.authored}|${surfaceHex}`
       if (!mappedColors.has(key)) {
@@ -458,7 +473,7 @@ function applyPagePalette(document: Document, page: PreparedPage, palette: Palet
       }
     }
     // Protect local text from the theme default and from adjusted ancestors.
-    const usesLocalSurface = background !== undefined
+    const usesLocalSurface = hasTextBackdrop || background !== undefined
     const inheritsDefaultInk = text.authored === 'rgb(0, 0, 0)'
     if (!next && (text.parent?.appliedColor || (usesLocalSurface && inheritsDefaultInk))) next = text.authored
     if (next === text.appliedColor) continue
