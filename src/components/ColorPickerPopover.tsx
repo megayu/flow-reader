@@ -84,7 +84,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         <Input
           value={input}
           focusBehavior="select-all"
-          className="textfield text-muted-foreground h-8 min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 font-mono text-base focus-visible:ring-1 focus-visible:ring-inset"
+          className="textfield text-muted-foreground h-8 min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 font-mono text-base"
           onValueChange={(next) => {
             setInput(next)
 

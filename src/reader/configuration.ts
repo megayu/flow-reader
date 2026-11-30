@@ -1,5 +1,7 @@
 import type { RenditionSpread } from '@flow/epub-engine/rendition'
 
+import { resolveBookSpreadPolicy } from './spreadPolicy'
+
 export type PageAppearance = 'cards' | 'book' | 'divider'
 
 export interface TypographyConfiguration {
@@ -13,4 +15,44 @@ export interface TypographyConfiguration {
   spread?: RenditionSpread
   zoom?: number
   pageAppearance?: PageAppearance
+}
+
+export type TypographyDefaults = Omit<TypographyConfiguration, 'spread' | 'textAlign'>
+
+// Missing overrides inherit settings. Null opts out of inheritance for a field.
+export type BookTypographyOverrides = {
+  [Key in keyof TypographyDefaults | 'textAlign']?: TypographyConfiguration[Key] | null
+} & Pick<TypographyConfiguration, 'spread'>
+
+export function resolveTypographyValue<T>(
+  bookValue: NoInfer<T> | null | undefined,
+  globalValue: T | undefined,
+): T | undefined {
+  return bookValue === null ? undefined : (bookValue ?? globalValue)
+}
+
+export function resolveBookTypography(
+  overrides: BookTypographyOverrides | undefined,
+  defaults: TypographyConfiguration,
+  publicationSpread: string | null | undefined,
+  temporaryOverride?: TypographyConfiguration,
+): TypographyConfiguration {
+  return {
+    textAlign: resolveTypographyValue(overrides?.textAlign, defaults.textAlign),
+    fontSize: resolveTypographyValue(overrides?.fontSize, defaults.fontSize),
+    fontFamily: resolveTypographyValue(overrides?.fontFamily, defaults.fontFamily),
+    secondaryFontFamily: resolveTypographyValue(overrides?.secondaryFontFamily, defaults.secondaryFontFamily),
+    fontWeight: resolveTypographyValue(overrides?.fontWeight, defaults.fontWeight),
+    lineHeight: resolveTypographyValue(overrides?.lineHeight, defaults.lineHeight),
+    textIndent: resolveTypographyValue(overrides?.textIndent, defaults.textIndent),
+    zoom: resolveTypographyValue(overrides?.zoom, defaults.zoom),
+    pageAppearance: resolveTypographyValue(overrides?.pageAppearance, defaults.pageAppearance),
+    ...Object.fromEntries(Object.entries(temporaryOverride ?? {}).filter(([, value]) => value !== undefined)),
+    spread: resolveBookSpreadPolicy({
+      temporaryOverride: temporaryOverride?.spread,
+      perBookOverride: overrides?.spread,
+      publicationSpread,
+      applicationDefault: defaults.spread,
+    }),
+  }
 }

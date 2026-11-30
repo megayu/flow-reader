@@ -75,7 +75,7 @@ export function EditLibraryTagDialog({ onClose, tag }: LibraryTagDialogProps) {
               value={name}
               focusBehavior="select-all"
               onValueChange={setName}
-              className="focus-visible:border-input text-base focus-visible:ring-0"
+              className="text-base"
             />
           </label>
           <DialogFooter>

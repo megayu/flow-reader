@@ -8,6 +8,7 @@ import * as stylesModule from '../../src/styles.ts'
 
 const {
   bodyTextAttribute,
+  bodyTextIndentSelector,
   bodyTextInlineFollowFontAttribute,
   bodyTextInlineSecondaryFontAttribute,
   bodyTextFontWeightOffsetAttribute,
@@ -544,6 +545,33 @@ function testBodyTextIgnoresBlockMarginsWhenComputedStyleMatches() {
   assert.deepStrictEqual(bodyIndexes, [0, 1, 2, 3, 4, 5, 6, 7])
 }
 
+function testIndentUsesFirstRankedProseInsteadOfMostCommonIndent() {
+  const body = new FakeElement('body')
+  const prose = 'A normal body paragraph with enough continuous prose to define the section. '.repeat(6)
+  body.append(
+    new FakeElement('h2').append('Section title'),
+    paragraph('opening', 'An unindented opening.'),
+    styledParagraph('inset', 'A separated text block.', { marginInlineStart: '48px', textIndent: '32px' }),
+    styledParagraph('main-1', prose, { textIndent: '32px' }),
+    styledParagraph('main-2', prose, { textIndent: '32px' }),
+    styledParagraph('font-variant', 'A differently styled body paragraph.', {
+      fontSize: '24px',
+      fontWeight: '700',
+      textIndent: '48px',
+    }),
+    paragraph('unindented-1', 'An intentional unindented paragraph.'),
+    paragraph('unindented-2', 'Another intentional unindented paragraph.'),
+    paragraph('unindented-3', 'A final unindented paragraph.'),
+  )
+
+  const contents = createContents(body)
+  ensureBodyTextMarkers(contents)
+  assert.deepStrictEqual(
+    body.querySelectorAll(bodyTextIndentSelector).map((element) => element.className),
+    ['main-1', 'main-2', 'font-variant'],
+  )
+}
+
 function testBodyTextIncludesSameFontStyleVariants() {
   const body = new FakeElement('body')
   const normalParagraphs = [
@@ -1036,6 +1064,7 @@ for (const run of [
   testVisibleNestedTextDefinesTypographyBaseline,
   testBookNotesShareRelativeTypographyWithoutParagraphLayout,
   testComputedTypographyIdentifiesBodyTextAcrossDomVariants,
+  testIndentUsesFirstRankedProseInsteadOfMostCommonIndent,
   testReciprocalNoteContentIsMarkedStructurally,
   testSemanticNoteFallbackMarksNamedNoteContent,
   testLinkedNoteResolutionUsesHashTargetItem,

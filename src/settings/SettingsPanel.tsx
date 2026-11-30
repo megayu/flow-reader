@@ -3,7 +3,6 @@ import { ChevronDownIcon, ChevronUpIcon, RotateCcwIcon } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
-import { RenditionSpread } from '@flow/epub-engine/rendition'
 import { annotationHighlightOpacity, annotationOverlayColor } from '@/annotation'
 import { AppTooltip } from '@/components/AppTooltip'
 import { ColorPickerPopover } from '@/components/ColorPickerPopover'
@@ -12,11 +11,12 @@ import { ShortcutChord } from '@/components/ShortcutChord'
 import { Button as UiButton } from '@/components/ui/button'
 import { Checkbox as UiCheckbox } from '@/components/ui/checkbox'
 import { DialogTitle } from '@/components/ui/dialog'
-import { InputGroup, InputGroupInput } from '@/components/ui/input-group'
+import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { TypographySettings } from '@/components/viewlets/TypographyView'
 import { openSupportedExternalUrl } from '@/externalLink'
 import { useAccentColor } from '@/hooks/theme/useSourceColor'
 import { useLocale } from '@/hooks/useLocale'
@@ -44,6 +44,7 @@ import { TagSettings } from './TagSettings'
 type SettingsTab =
   | 'basic'
   | 'reading'
+  | 'typography'
   | 'storage'
   | 'tags'
   | 'dictionary'
@@ -54,6 +55,7 @@ type SettingsTab =
 const SETTINGS_TABS: SettingsTab[] = [
   'basic',
   'reading',
+  'typography',
   'storage',
   'tags',
   'dictionary',
@@ -72,6 +74,7 @@ const SETTINGS_TAB_MESSAGE_KEYS = {
   tags: 'tag.title',
   translation: 'settings.tabs.translation',
   txt: 'settings.tabs.txt',
+  typography: 'typography.title',
 } satisfies Record<SettingsTab, MessageKey>
 const TEXTAREA_SIZE_STYLE = {
   fieldSizing: 'fixed',
@@ -210,48 +213,6 @@ export const SettingsPanel: React.FC = () => {
           )}
           {activeTab === 'reading' && (
             <div data-flow-settings-panel className="m-0 space-y-5">
-              <Item title={t('settings.default_page_view')} description={t('settings.default_page_view.description')}>
-                <SegmentedField
-                  value={settings.spread ?? RenditionSpread.Auto}
-                  options={[
-                    {
-                      label: t('typography.page_view.single_page'),
-                      value: RenditionSpread.None,
-                    },
-                    {
-                      label: t('typography.page_view.double_page'),
-                      value: RenditionSpread.Auto,
-                    },
-                  ]}
-                  onChange={(spread) => {
-                    setSettings((prev) => ({
-                      ...prev,
-                      spread,
-                    }))
-                  }}
-                />
-              </Item>
-              <Item title={t('settings.default_text_align')} description={t('settings.default_text_align.description')}>
-                <SegmentedField
-                  value={settings.textAlign ?? 'default'}
-                  options={[
-                    {
-                      label: t('typography.text_align.default'),
-                      value: 'default',
-                    },
-                    {
-                      label: t('typography.text_align.justify'),
-                      value: 'justify',
-                    },
-                  ]}
-                  onChange={(textAlign) => {
-                    setSettings((prev) => ({
-                      ...prev,
-                      textAlign,
-                    }))
-                  }}
-                />
-              </Item>
               <AnnotationHighlightOpacitySetting
                 value={settings.annotationHighlightOpacity}
                 onChange={(annotationHighlightOpacity) =>
@@ -311,6 +272,7 @@ export const SettingsPanel: React.FC = () => {
               </Item>
             </div>
           )}
+          {activeTab === 'typography' && <TypographySettings settings={settings} setSettings={setSettings} />}
           {activeTab === 'storage' && (
             <div data-flow-settings-panel className="m-0 space-y-5">
               <div className="space-y-3">
@@ -415,7 +377,7 @@ export const SettingsPanel: React.FC = () => {
                 title={t('settings.txt_import.group_rules')}
                 titleAction={textImportRuleRestoreButton('groupPatterns')}
                 description={<RegexDescription descriptionKey="settings.txt_import.group_rules.description" />}
-                wideControl
+                controlWidth="wide"
               >
                 <PatternTextarea
                   label={t('settings.txt_import.group_rules')}
@@ -427,7 +389,7 @@ export const SettingsPanel: React.FC = () => {
                 title={t('settings.txt_import.chapter_rules')}
                 titleAction={textImportRuleRestoreButton('chapterPatterns')}
                 description={<RegexDescription descriptionKey="settings.txt_import.chapter_rules.description" />}
-                wideControl
+                controlWidth="wide"
               >
                 <PatternTextarea
                   label={t('settings.txt_import.chapter_rules')}
@@ -439,7 +401,7 @@ export const SettingsPanel: React.FC = () => {
                 title={t('settings.txt_import.filename_rules')}
                 titleAction={textImportRuleRestoreButton('filenamePatterns')}
                 description={<RegexDescription descriptionKey="settings.txt_import.filename_rules.description" />}
-                wideControl
+                controlWidth="wide"
               >
                 <PatternTextarea
                   label={t('settings.txt_import.filename_rules')}
@@ -747,43 +709,45 @@ const UiFontSizeSetting: React.FC = () => {
 
   return (
     <Item title={t('settings.ui_font_size')} description={t('settings.ui_font_size.description')}>
-      <InputGroup className="w-24 overflow-hidden bg-transparent focus-within:ring-1">
-        <InputGroupInput
-          type="text"
-          aria-label={t('settings.ui_font_size')}
-          readOnly
-          value={uiFontSize}
-          onKeyDown={(event) => {
-            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-            event.preventDefault()
-            event.stopPropagation()
-            setUiFontSize(uiFontSize + (event.key === 'ArrowUp' ? 1 : -1))
-          }}
-          escapeBehavior="none"
-          focusBehavior="select-all"
-          className="text-muted-foreground text-base outline-none"
-        />
-        <div className="border-input grid h-full w-7 shrink-0 grid-rows-2 border-l">
-          <button
-            type="button"
-            aria-label={`${t('settings.ui_font_size')} +`}
-            className="flex min-h-0 w-full cursor-pointer items-center justify-center text-muted-foreground transition-colors enabled:hover:bg-(--flow-bg-control-hover) enabled:active:bg-(--flow-bg-control-active) disabled:cursor-default disabled:opacity-35"
-            disabled={uiFontSize >= maxUiFontSize}
-            onClick={() => setUiFontSize(uiFontSize + 1)}
-          >
-            <ChevronUpIcon className="size-3" />
-          </button>
-          <button
-            type="button"
-            aria-label={`${t('settings.ui_font_size')} -`}
-            className="border-input flex min-h-0 w-full cursor-pointer items-center justify-center border-t text-muted-foreground transition-colors enabled:hover:bg-(--flow-bg-control-hover) enabled:active:bg-(--flow-bg-control-active) disabled:cursor-default disabled:opacity-35"
-            disabled={uiFontSize <= minUiFontSize}
-            onClick={() => setUiFontSize(uiFontSize - 1)}
-          >
-            <ChevronDownIcon className="size-3" />
-          </button>
-        </div>
-      </InputGroup>
+      <Input
+        containerClassName="w-24 overflow-hidden bg-transparent"
+        afterClassName="border-input grid h-full w-7 grid-rows-2 items-stretch gap-0 border-l pr-0"
+        type="text"
+        aria-label={t('settings.ui_font_size')}
+        readOnly
+        value={uiFontSize}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+          event.preventDefault()
+          event.stopPropagation()
+          setUiFontSize(uiFontSize + (event.key === 'ArrowUp' ? 1 : -1))
+        }}
+        escapeBehavior="none"
+        focusBehavior="select-all"
+        className="text-muted-foreground text-base outline-none"
+        after={
+          <>
+            <button
+              type="button"
+              aria-label={`${t('settings.ui_font_size')} +`}
+              className="flex min-h-0 w-full cursor-pointer items-center justify-center text-muted-foreground transition-colors enabled:hover:bg-(--flow-bg-control-hover) enabled:active:bg-(--flow-bg-control-active) disabled:cursor-default disabled:opacity-35"
+              disabled={uiFontSize >= maxUiFontSize}
+              onClick={() => setUiFontSize(uiFontSize + 1)}
+            >
+              <ChevronUpIcon className="size-3" />
+            </button>
+            <button
+              type="button"
+              aria-label={`${t('settings.ui_font_size')} -`}
+              className="border-input flex min-h-0 w-full cursor-pointer items-center justify-center border-t text-muted-foreground transition-colors enabled:hover:bg-(--flow-bg-control-hover) enabled:active:bg-(--flow-bg-control-active) disabled:cursor-default disabled:opacity-35"
+              disabled={uiFontSize <= minUiFontSize}
+              onClick={() => setUiFontSize(uiFontSize - 1)}
+            >
+              <ChevronDownIcon className="size-3" />
+            </button>
+          </>
+        }
+      />
     </Item>
   )
 }

@@ -20,7 +20,7 @@ import { readerPageTooltipContentStyle } from '../appTooltipStyles'
 import { OverlayScroll, PaneView, type PaneViewProps } from '../base/PaneView'
 import { IconButton } from '../IconButton'
 import { Row } from '../Row'
-import { InputGroup, InputGroupActions, InputGroupInput } from '../ui/input-group'
+import { Input } from '../ui/input'
 
 // When inputting with IME and storing state in `valtio`,
 // unexpected rendering with `e.target.value === ''` occurs,
@@ -76,44 +76,45 @@ const SearchPane: React.FC = () => {
   return (
     <div className="scroll-parent h-full flex-1">
       <div className="px-px py-px">
-        <InputGroup variant="ghost">
-          <InputGroupInput
-            ref={inputRef}
-            name="keyword"
-            autoFocus
-            aria-label={t('search.title')}
-            value={keyword}
-            placeholder={t('search.title')}
-            escapeBehavior="exit"
-            onValueChange={setKeyword}
-          />
-          <InputGroupActions>
-            <IconButton
-              className="text-muted-foreground"
-              title={t('action.locate_current')}
-              Icon={LocateFixedIcon}
-              onClick={() => {
-                const sectionIndex = reader.focusedBookTab?.currentSection?.index
-                if (sectionIndex === undefined) return
+        <Input
+          containerVariant="ghost"
+          ref={inputRef}
+          name="keyword"
+          autoFocus
+          aria-label={t('search.title')}
+          value={keyword}
+          placeholder={t('search.title')}
+          escapeBehavior="exit"
+          onValueChange={setKeyword}
+          after={
+            <>
+              <IconButton
+                className="text-muted-foreground"
+                title={t('action.locate_current')}
+                Icon={LocateFixedIcon}
+                onClick={() => {
+                  const sectionIndex = reader.focusedBookTab?.currentSection?.index
+                  if (sectionIndex === undefined) return
 
-                resultListRef.current?.locateSection(sectionIndex)
-              }}
-            />
-            <IconButton
-              className="text-muted-foreground"
-              title={t(expanded ? 'action.collapse_all' : 'action.expand_all')}
-              Icon={expanded ? FoldVerticalIcon : UnfoldVerticalIcon}
-              onClick={toggleResults}
-            />
-            <IconButton
-              className="text-muted-foreground"
-              title={t('action.clear')}
-              Icon={XIcon}
-              disabled={!keyword}
-              onClick={() => setKeyword('')}
-            />
-          </InputGroupActions>
-        </InputGroup>
+                  resultListRef.current?.locateSection(sectionIndex)
+                }}
+              />
+              <IconButton
+                className="text-muted-foreground"
+                title={t(expanded ? 'action.collapse_all' : 'action.expand_all')}
+                Icon={expanded ? FoldVerticalIcon : UnfoldVerticalIcon}
+                onClick={toggleResults}
+              />
+              <IconButton
+                className="text-muted-foreground"
+                title={t('action.clear')}
+                Icon={XIcon}
+                disabled={!keyword}
+                onClick={() => setKeyword('')}
+              />
+            </>
+          }
+        />
       </div>
       {keyword && focusedBookTab?.searchFailed && (
         <div className="text-destructive inline-flex items-center gap-1 px-3 py-2 text-base">

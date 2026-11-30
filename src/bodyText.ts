@@ -7,6 +7,8 @@ export const notePopoverClass = 'flow-note-popover'
 
 export const bodyTextAttribute = 'data-flow-body-text'
 export const bodyTextSelector = `[${bodyTextAttribute}="true"]`
+const bodyTextIndentAttribute = 'data-flow-body-text-indent'
+export const bodyTextIndentSelector = `[${bodyTextIndentAttribute}="true"]`
 export const bodyTextPreserveFontAttribute = 'data-flow-body-text-preserve-font'
 export const bodyTextFontSizeRatioAttribute = 'data-flow-body-text-font-size-ratio'
 export const bodyTextFontFallbackAttribute = 'data-flow-body-text-font-fallback'
@@ -22,20 +24,26 @@ export const noteTextSelector = `[${noteTextAttribute}="true"]`
 export const noteContentAttribute = 'data-flow-note-content'
 export const noteContentSelector = `[${noteContentAttribute}="true"]`
 const noteTextDetectedAttribute = 'data-flow-note-text-detected'
+const originalTextIndents = new WeakMap<Document, number>()
 
 export function createHiddenNoteContentSelector(excludedClass: string) {
   return [`body > ${noteContentSelector}`, `body > :not(.${excludedClass}) ${noteContentSelector}`].join(',\n')
 }
 
-export interface BodyTextDetectionCacheEntry {
-  candidateCount: number
+interface BodyTextDetection {
   bodyMarkers: BodyTextMarker[]
+  textIndent?: number
+}
+
+export interface BodyTextDetectionCacheEntry extends BodyTextDetection {
+  candidateCount: number
 }
 
 export type BodyTextDetectionCache = Map<string, BodyTextDetectionCacheEntry>
 
 export interface BodyTextMarker {
   index: number
+  indent: boolean
   preserveFont: boolean
   primaryFontFamily?: string
   fontFallback: BodyTextFontFallback
@@ -51,14 +59,11 @@ export interface BodyTypographyBaseline {
   lineHeight?: number
 }
 
-export function getBodyTypographyBaseline(
-  contents: Contents | undefined,
-  _bodyTextCache?: BodyTextDetectionCache,
-): BodyTypographyBaseline {
+export function getBodyTypographyBaseline(contents: Contents | undefined): BodyTypographyBaseline {
   if (!contents) return {}
 
   const candidates = getBodyTextCandidates(contents.document)
-  const bodyMarkers = detectBodyTextMarkers(contents, candidates)
+  const { bodyMarkers } = detectBodyText(contents, candidates)
   const marker = bodyMarkers.find((marker) => !marker.preserveFont) ?? bodyMarkers[0]
   const el = (marker ? candidates[marker.index] : undefined) ?? contents.document.body
   if (!el) return {}
@@ -76,6 +81,12 @@ export function getBodyTypographyBaseline(
     fontWeight,
     lineHeight,
   }
+}
+
+export function getBodyTextIndentBaseline(contents: Contents | undefined, bodyTextCache?: BodyTextDetectionCache) {
+  if (!contents) return undefined
+  ensureBodyTextMarkers(contents, bodyTextCache)
+  return originalTextIndents.get(contents.document)
 }
 
 export function ensureBodyTextMarkers(contents: Contents, bodyTextCache?: BodyTextDetectionCache) {
@@ -99,21 +110,15 @@ export function ensureBodyTextMarkers(contents: Contents, bodyTextCache?: BodyTe
 
     clearBodyTextMarkers(candidates)
 
-    if (cached && cached.candidateCount === candidates.length && cached.bodyMarkers.length) {
-      applyBodyTextMarkers(contents, candidates, cached.bodyMarkers)
-      body.setAttribute(bodyTextDetectedAttribute, 'true')
-    } else {
-      const bodyMarkers = detectBodyTextMarkers(contents, candidates)
-      applyBodyTextMarkers(contents, candidates, bodyMarkers)
-      body.setAttribute(bodyTextDetectedAttribute, 'true')
-      if (bodyMarkers.length) {
-        if (cacheKey) {
-          bodyTextCache?.set(cacheKey, {
-            candidateCount: candidates.length,
-            bodyMarkers,
-          })
-        }
-      }
+    const detection =
+      cached && cached.candidateCount === candidates.length && cached.bodyMarkers.length
+        ? cached
+        : detectBodyText(contents, candidates)
+    applyBodyTextMarkers(contents, candidates, detection.bodyMarkers)
+    body.setAttribute(bodyTextDetectedAttribute, 'true')
+    if (detection.textIndent !== undefined) originalTextIndents.set(document, detection.textIndent)
+    if (detection !== cached && cacheKey && detection.bodyMarkers.length) {
+      bodyTextCache?.set(cacheKey, { candidateCount: candidates.length, ...detection })
     }
   }
 }
@@ -123,10 +128,10 @@ export function getBodyTextCandidates(document: Document) {
 }
 
 export function detectBodyTextIndexes(contents: Contents, candidates: HTMLElement[]) {
-  return detectBodyTextMarkers(contents, candidates).map((marker) => marker.index)
+  return detectBodyText(contents, candidates).bodyMarkers.map((marker) => marker.index)
 }
 
-function detectBodyTextMarkers(contents: Contents, candidates: HTMLElement[]) {
+function detectBodyText(contents: Contents, candidates: HTMLElement[]): BodyTextDetection {
   const window = contents.window
   const bodyTextCandidates = candidates.flatMap((el, index) => {
     if (isFactuallyExcludedElement(el)) return []
@@ -145,28 +150,36 @@ function detectBodyTextMarkers(contents: Contents, candidates: HTMLElement[]) {
         fontSize: style.fontSize,
         fontWeight: style.fontWeight,
         rootStyle,
+        indentLayout: getIndentLayout(el, rootStyle),
         textLength,
         signature: createBodyTextSignature(el, style),
       },
     ]
   })
 
-  if (!bodyTextCandidates.length) return []
+  if (!bodyTextCandidates.length) return { bodyMarkers: [] }
 
-  const clusters = createBodyTextClusters(bodyTextCandidates)
-  // Statistics choose this section's baseline, not which readable paragraphs
-  // receive typography. Short and uncommon styles retain their relative sizes.
-  const winner = selectBodyTextWinner(clusters)
+  let winner: BodyTextCluster | undefined
+  let indentBaseline: IndentLayout | undefined
+  for (const cluster of rankBodyTextClusters(createBodyTextClusters(bodyTextCandidates))) {
+    winner ??= cluster
+    if (cluster.firstIndentLayout) {
+      indentBaseline = cluster.firstIndentLayout
+      break
+    }
+  }
   const baselineFontSize = parseCssPixel(winner?.fontSize ?? '')
   const baselineFontWeight = parseCssFontWeight(winner?.fontWeight ?? '')
 
-  return bodyTextCandidates.map((candidate) => ({
+  const bodyMarkers = bodyTextCandidates.map((candidate) => ({
     fontFallback: candidate.fontFallback,
     index: candidate.index,
+    indent: matchesBodyIndent(candidate.indentLayout, indentBaseline),
     preserveFont: !!winner && createBodyTextFontSignature(candidate.rootStyle) !== winner.fontSignature,
     primaryFontFamily: winner?.fontSignature,
     ...getRelativeTypography(candidate.rootStyle, baselineFontSize, baselineFontWeight),
   }))
+  return { bodyMarkers, textIndent: indentBaseline?.indent?.inEm }
 }
 
 function getBodyTextCacheKey(contents: Contents) {
@@ -177,6 +190,7 @@ function getBodyTextCacheKey(contents: Contents) {
 function clearBodyTextMarkers(candidates: HTMLElement[]) {
   candidates.forEach((el) => {
     el.removeAttribute(bodyTextAttribute)
+    el.removeAttribute(bodyTextIndentAttribute)
     el.removeAttribute(bodyTextPreserveFontAttribute)
     el.removeAttribute(bodyTextFontSizeRatioAttribute)
     el.removeAttribute(bodyTextFontFallbackAttribute)
@@ -203,6 +217,7 @@ function applyBodyTextMarkers(contents: Contents, candidates: HTMLElement[], bod
     if (!candidate) return
 
     candidate.setAttribute(bodyTextAttribute, 'true')
+    if (marker.indent) candidate.setAttribute(bodyTextIndentAttribute, 'true')
     candidate.setAttribute(bodyTextFontFallbackAttribute, marker.fontFallback)
     if (marker.preserveFont) {
       candidate.setAttribute(bodyTextPreserveFontAttribute, 'true')
@@ -390,6 +405,7 @@ interface BodyTextCandidate {
   fontFallback: BodyTextFontFallback
   fontSignature: string
   index: number
+  indentLayout?: IndentLayout
   fontSize: string
   fontWeight: string
   textLength: number
@@ -397,12 +413,18 @@ interface BodyTextCandidate {
 }
 
 interface BodyTextCluster {
+  firstIndentLayout?: IndentLayout
   fontSignature: string
   count: number
   totalText: number
   fontSize: string
   fontWeight: string
   score: number
+}
+
+interface IndentLayout {
+  margins: readonly number[]
+  indent?: { absolute: string; relative: string; inEm?: number }
 }
 
 function isFactuallyExcludedElement(el: HTMLElement) {
@@ -529,6 +551,64 @@ function createBodyTextFontSignature(style: CSSStyleDeclaration) {
   return normalizeFontFamily(style.fontFamily)
 }
 
+const nonProseIndentSelector = [
+  'header',
+  'footer',
+  'hgroup',
+  'center',
+  'blockquote',
+  'address',
+  '[role~="heading"]',
+  '[role~="doc-subtitle"]',
+  '[role~="doc-epigraph"]',
+  '[role~="doc-credit"]',
+  '[role~="doc-dedication"]',
+  ...['title', 'subtitle', 'bridgehead', 'epigraph', 'credit', 'dedication', 'titlepage'].flatMap((type) => [
+    `[epub\\:type~="${type}"]`,
+    `[*|type~="${type}"]`,
+  ]),
+].join(',')
+
+function getIndentLayout(el: HTMLElement, style: CSSStyleDeclaration): IndentLayout | undefined {
+  if (
+    style.textAlign.endsWith('center') ||
+    el.closest(nonProseIndentSelector) ||
+    el.querySelector(nonProseIndentSelector)
+  ) {
+    return
+  }
+
+  const margins = [style.marginInlineStart, style.marginInlineEnd].map((value) => parseCssPixel(value) ?? 0)
+  // Preserve specialized indents, including hanging indents and each-line values.
+  const indent = /^(\d+(?:\.\d+)?)(px|%)$/.exec(style.textIndent)
+  if (!indent) return { margins }
+
+  const size = Number(indent[1])
+  const unit = indent[2]
+  const absolute = size === 0 ? '0' : `${size}${unit}`
+  const fontSize = parseCssPixel(style.fontSize)
+  const inlineSize = unit === '%' && style.inlineSize?.endsWith('px') ? parseCssPixel(style.inlineSize) : undefined
+  const pixels = unit === 'px' ? size : inlineSize === undefined ? undefined : (size * inlineSize) / 100
+  const inEm = size === 0 ? 0 : pixels !== undefined && fontSize ? pixels / fontSize : undefined
+  const relative = size > 0 && unit === 'px' && inEm !== undefined ? `${inEm.toFixed(3)}em` : absolute
+  return { margins, indent: { absolute, relative, inEm } }
+}
+
+function matchesBodyIndent(layout: IndentLayout | undefined, baseline: IndentLayout | undefined) {
+  if (!layout?.indent || !baseline?.indent) return false
+  return (
+    !hasDistinctInlineMargins(layout, baseline) &&
+    (layout.indent.absolute === baseline.indent.absolute || layout.indent.relative === baseline.indent.relative)
+  )
+}
+
+function hasDistinctInlineMargins(layout: IndentLayout, baseline: IndentLayout) {
+  return layout.margins.some((margin, index) => {
+    const bodyMargin = baseline.margins[index] ?? 0
+    return margin - bodyMargin >= 16 && margin >= bodyMargin * 2
+  })
+}
+
 function getReadableParagraphStyle(contents: Contents, root: HTMLElement, rootStyle: CSSStyleDeclaration) {
   const groups = new Map<string, { style: CSSStyleDeclaration; textLength: number }>()
   let textLength = 0
@@ -560,7 +640,9 @@ function createBodyTextClusters(candidates: BodyTextCandidate[]) {
   const clusters = new Map<string, BodyTextCluster>()
 
   candidates.forEach((candidate) => {
-    const cluster = clusters.get(candidate.signature) ?? {
+    const { signature } = candidate
+    const cluster = clusters.get(signature) ?? {
+      firstIndentLayout: undefined,
       fontSignature: candidate.fontSignature,
       count: 0,
       totalText: 0,
@@ -569,37 +651,45 @@ function createBodyTextClusters(candidates: BodyTextCandidate[]) {
       score: 0,
     }
 
+    if (
+      candidate.indentLayout &&
+      (!cluster.firstIndentLayout || hasDistinctInlineMargins(cluster.firstIndentLayout, candidate.indentLayout))
+    ) {
+      cluster.firstIndentLayout = candidate.indentLayout
+    }
     cluster.count += 1
     cluster.totalText += candidate.textLength
     cluster.score = cluster.totalText + cluster.count * 80
-    clusters.set(candidate.signature, cluster)
+    clusters.set(signature, cluster)
   })
 
   return [...clusters.values()]
 }
 
-function selectBodyTextWinner(clusters: BodyTextCluster[]) {
-  if (!clusters.length) return
-  if (clusters.length === 1) return clusters[0]
+function* rankBodyTextClusters(clusters: BodyTextCluster[]) {
+  if (clusters.length < 2) {
+    yield* clusters
+    return
+  }
 
+  let preferred: BodyTextCluster | undefined
   const byTotalText = [...clusters].sort((a, b) => b.totalText - a.totalText)
   const totalTextWinner = byTotalText[0]!
   const totalTextRunnerUp = byTotalText[1]!
   if (totalTextWinner.totalText >= totalTextRunnerUp.totalText * 2 && totalTextWinner.count >= 2) {
-    return totalTextWinner
+    preferred = totalTextWinner
+  } else {
+    const byCount = [...clusters].sort((a, b) => b.count - a.count)
+    const countWinner = byCount[0]!
+    const countRunnerUp = byCount[1]!
+    if (countWinner.count >= countRunnerUp.count * 2 && countWinner.totalText >= 200) preferred = countWinner
   }
 
-  const byCount = [...clusters].sort((a, b) => b.count - a.count)
-  const countWinner = byCount[0]!
-  const countRunnerUp = byCount[1]!
-  if (countWinner.count >= countRunnerUp.count * 2 && countWinner.totalText >= 200) {
-    return countWinner
-  }
-
+  if (preferred) yield preferred
   const byScore = [...clusters].sort((a, b) => b.score - a.score)
-  const scoreWinner = byScore[0]!
-
-  return scoreWinner
+  for (const cluster of byScore) {
+    if (cluster !== preferred) yield cluster
+  }
 }
 
 function isElementWithTag(node: Node, tagName: string) {

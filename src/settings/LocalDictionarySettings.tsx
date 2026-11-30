@@ -330,7 +330,7 @@ export function LocalDictionarySettings({ settings, setSettings }: LocalDictiona
             <Input
               autoFocus
               type={showMerriamWebsterKey ? 'text' : 'password'}
-              className="focus-visible:border-input w-full max-w-full pr-9 focus-visible:ring-0"
+              className="w-full max-w-full pr-9"
               data-dictionary-inline-editor
               value={merriamWebsterKey}
               onValueChange={setMerriamWebsterKey}
@@ -654,7 +654,7 @@ function LocalDictionaryEditor({
     <div className="border-border mt-3 w-full max-w-full min-w-0 space-y-2 overflow-hidden border-t pt-3 pl-7">
       <Input
         autoFocus
-        className="focus-visible:border-input w-full max-w-full focus-visible:ring-0"
+        className="w-full max-w-full"
         data-dictionary-inline-editor
         data-local-dictionary-name-editor
         value={name}

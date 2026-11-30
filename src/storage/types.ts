@@ -1,7 +1,7 @@
 import type { PackagingMetadataObject } from '@flow/epub-engine/packaging'
 
 import type { Annotation } from '../annotation'
-import type { TypographyConfiguration } from '../reader/configuration'
+import type { BookTypographyOverrides } from '../reader/configuration'
 
 export interface CoverRecord {
   id: string
@@ -137,7 +137,7 @@ export interface BookRecord {
   annotations: Annotation[]
   configuration?: {
     showTocChapterCount?: boolean
-    typography?: TypographyConfiguration
+    typography?: BookTypographyOverrides
     spread?: ReadingSpreadRecord
   }
   sourceHash: string

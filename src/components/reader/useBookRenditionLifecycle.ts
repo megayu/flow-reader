@@ -89,6 +89,7 @@ export function useBookRenditionLifecycle({
     const { beforeLayout, spread, layoutSignature, styleSignature } = inputs
 
     prevSize.current = size.key
+    previousSpread.current = spread
     previousTypographyLayoutSignature.current = layoutSignature
     previousTypographyStyleSignature.current = styleSignature
     const container = containerRef.current
@@ -177,26 +178,15 @@ export function useBookRenditionLifecycle({
   useEffect(() => {
     if (!active || !rendition) return
 
-    if (previousSpread.current === undefined) {
+    if (previousSpread.current !== currentSpread) {
       previousSpread.current = currentSpread
-      return
+      rendition.spread(currentSpread)
     }
-    if (previousSpread.current === currentSpread) return
-
-    previousSpread.current = currentSpread
-    rendition.spread(currentSpread)
-    void tab.relayoutCurrentView()
-  }, [active, currentSpread, rendition, tab])
-
-  useEffect(() => {
-    if (!active || !rendition) return
-    tab.setBeforeLayout(applyCustomStyle, typographyLayoutSignature)
-
     if (previousTypographyLayoutSignature.current === typographyLayoutSignature) return
     previousTypographyLayoutSignature.current = typographyLayoutSignature
 
     void tab.relayoutCurrentView()
-  }, [active, applyCustomStyle, rendition, tab, typographyLayoutSignature])
+  }, [active, currentSpread, rendition, tab, typographyLayoutSignature])
 
   useEffect(() => {
     if (!active || !rendition) return

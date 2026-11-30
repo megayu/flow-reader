@@ -12,21 +12,26 @@ export interface NotificationInput {
   autoCloseMs?: number | false
   description?: string
   items?: string[]
+  replaceKey?: string
   title: string
   type: NotificationType
 }
 
 export interface NotificationContextValue {
-  dismiss: (id: number) => void
+  dismiss: (idOrReplaceKey: number | string) => void
   notify: (notification: NotificationInput) => number
 }
 
 export const NotificationContext = createContext<NotificationContextValue | undefined>(undefined)
 
-export function useNotify() {
+export function useNotifications() {
   const context = useContext(NotificationContext)
   if (!context) {
-    throw new Error('useNotify must be used within NotificationProvider')
+    throw new Error('Notification hooks must be used within NotificationProvider')
   }
-  return context.notify
+  return context
+}
+
+export function useNotify() {
+  return useNotifications().notify
 }

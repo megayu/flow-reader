@@ -37,7 +37,7 @@ import { TextImportDialog } from '../components/TextImportDialog'
 import { TooltipButton } from '../components/TooltipButton'
 import { Button as UiButton } from '../components/ui/button'
 import { Checkbox as UiCheckbox } from '../components/ui/checkbox'
-import { InputGroup, InputGroupActions, InputGroupInput } from '../components/ui/input-group'
+import { Input } from '../components/ui/input'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/menu'
 import { useNotify } from '../components/ui/notificationContext'
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover'
@@ -202,33 +202,32 @@ const LibraryTitleSearch: React.FC<LibraryTitleSearchProps> = ({
   const clearQuery = () => updateQuery('')
 
   return (
-    <InputGroup className="min-w-30 max-w-60 flex-[1_1_120px] bg-transparent focus-within:ring-0 dark:bg-transparent">
-      <SearchIcon aria-hidden className="text-muted-foreground ml-2.5 size-4 shrink-0" />
-      <InputGroupInput
-        ref={inputRef}
-        value={query}
-        escapeBehavior="none"
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onValueChange={updateQuery}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
+    <Input
+      containerClassName="min-w-30 max-w-60 flex-[1_1_120px] bg-transparent dark:bg-transparent"
+      before={<SearchIcon aria-hidden className="text-muted-foreground ml-2.5 size-4 shrink-0" />}
+      ref={inputRef}
+      value={query}
+      escapeBehavior="none"
+      placeholder={placeholder}
+      aria-label={placeholder}
+      onValueChange={updateQuery}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return
 
-          if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === 'f') {
-            event.preventDefault()
-            event.stopPropagation()
-            event.currentTarget.select()
-            return
-          }
-
-          if (event.key !== 'Escape') return
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === 'f') {
           event.preventDefault()
           event.stopPropagation()
-          clearQuery()
-          event.currentTarget.blur()
-        }}
-      />
-      <InputGroupActions>
+          event.currentTarget.select()
+          return
+        }
+
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        clearQuery()
+        event.currentTarget.blur()
+      }}
+      after={
         <IconButton
           Icon={XIcon}
           title={clearLabel}
@@ -240,8 +239,8 @@ const LibraryTitleSearch: React.FC<LibraryTitleSearchProps> = ({
             inputRef.current?.focus()
           }}
         />
-      </InputGroupActions>
-    </InputGroup>
+      }
+    />
   )
 }
 

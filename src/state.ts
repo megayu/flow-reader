@@ -316,17 +316,13 @@ export function useSetZenMode() {
   return useAppStore((state) => state.setZenMode)
 }
 
-export function useZenTypographyOverrides() {
-  return useAppStore((state) => state.zenTypographyOverrides)
-}
-
 export function useSetZenTypographyOverrides() {
   return useAppStore((state) => state.setZenTypographyOverrides)
 }
 
 let settingsLoadPromise: Promise<void> | undefined
 
-function loadSettings() {
+export function loadSettings() {
   settingsLoadPromise ??= getSettingsFromStorage()
     .then((bootstrap) => {
       useAppStore.setState({
@@ -378,19 +374,6 @@ export function useSettingsLocale() {
   return [locale, setSettings] as const
 }
 
-export function useTypographySettingValues() {
-  const hideEndnotes = useAppStore((state) => state.settings.hideEndnotes)
-  const spread = useAppStore((state) => state.settings.spread)
-  const textAlign = useAppStore((state) => state.settings.textAlign)
-
-  useEffect(() => {
-    if (IS_SERVER) return
-    void loadSettings()
-  }, [])
-
-  return { hideEndnotes, spread, textAlign }
-}
-
 export function useSettingsReady() {
   const ready = useAppStore((state) => state.settingsReady)
 
@@ -400,6 +383,10 @@ export function useSettingsReady() {
   }, [ready])
 
   return ready
+}
+
+export function getTypographyDefaults({ typography, spread, textAlign } = useAppStore.getState().settings) {
+  return { ...typography, spread, textAlign }
 }
 
 export function useTextImportRuleDefaults() {

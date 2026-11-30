@@ -10,6 +10,7 @@ import {
   bodyTextFontSelector,
   bodyTextFontSizeRatioAttribute,
   bodyTextFontWeightOffsetAttribute,
+  bodyTextIndentSelector,
   bodyTextInlineFollowFontAttribute,
   bodyTextInlineSecondaryFontAttribute,
   bodyTextPreserveFontAttribute,
@@ -153,21 +154,16 @@ export function createTypographyStyleSignature(settings: ReaderStyleSettings) {
   return [settings.textAlign].map((value) => value ?? '').join('|')
 }
 
-export function createVerticalWritingCss(writingMode: string | undefined, textIndent?: number) {
+export function createVerticalWritingCss(writingMode: string | undefined) {
   if (writingMode !== 'vertical-rl') return ''
 
-  const indentVariable = textIndent === undefined ? '' : `:root { --flow-text-indent: ${textIndent}em; }`
-
-  return `${indentVariable}
+  return `
   html, body {
     writing-mode: vertical-rl !important;
     text-orientation: mixed !important;
   }
   html:root body * {
     text-orientation: mixed !important;
-  }
-  ${bodyTextSelector} {
-    text-indent: var(--flow-text-indent) !important;
   }`
 }
 
@@ -188,7 +184,7 @@ export function updateCustomStyle(
   if (fonts.secondary !== fonts.primary) css += fontFaceCss(fonts.secondary)
   const writingMode = view?.writingMode ?? contents.writingMode()
 
-  css += createVerticalWritingCss(writingMode, settings.textIndent)
+  css += createVerticalWritingCss(writingMode)
 
   if (needsTextMarkers) {
     ensureBodyTextMarkers(contents, bodyTextCache)
@@ -199,11 +195,18 @@ export function updateCustomStyle(
       fontFamily: _fontFamily,
       fontSize: _fontSize,
       fontWeight: _fontWeight,
+      textIndent,
       ...bodyParagraphTypography
     } = bodyTypography
     if (keys(bodyParagraphTypography).length) {
       css += `${bodyTextSelector} {
         ${mapToCss(bodyParagraphTypography)}
+      }`
+    }
+
+    if (textIndent !== undefined) {
+      css += `${bodyTextIndentSelector} {
+        ${mapToCss({ textIndent })}
       }`
     }
 

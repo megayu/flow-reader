@@ -199,7 +199,7 @@ function testVerticalTypographyCssOverridesAuthorPunctuation() {
   const css = styles.createVerticalWritingCss('vertical-rl')
   assert.match(css, /writing-mode:\s*vertical-rl\s*!important/)
   assert.match(css, /text-orientation:\s*mixed\s*!important/)
-  assert.match(css, /text-indent:\s*var\(--flow-text-indent\)/)
+  assert.doesNotMatch(css, /text-indent:/, 'Unconfigured indentation must preserve the publisher stylesheet')
 }
 
 for (const run of [

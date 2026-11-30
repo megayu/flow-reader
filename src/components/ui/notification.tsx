@@ -1,5 +1,5 @@
 import { CheckCircleIcon, CircleXIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { cn } from '@/utils'
 
@@ -12,15 +12,24 @@ interface NotificationRecord extends NotificationInput {
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<NotificationRecord[]>([])
+  const nextId = useRef(0)
 
-  const dismiss = useCallback((id: number) => {
-    setNotifications((current) => current.filter((notification) => notification.id !== id))
+  const dismiss = useCallback((idOrReplaceKey: number | string) => {
+    setNotifications((current) => {
+      const remaining = current.filter((notification) =>
+        typeof idOrReplaceKey === 'number'
+          ? notification.id !== idOrReplaceKey
+          : notification.replaceKey !== idOrReplaceKey,
+      )
+      return remaining.length === current.length ? current : remaining
+    })
   }, [])
 
   const notify = useCallback((notification: NotificationInput) => {
-    const id = Date.now() + Math.floor(Math.random() * 1000)
+    const id = ++nextId.current
+    const { replaceKey } = notification
     setNotifications((current) => [
-      ...current,
+      ...(replaceKey === undefined ? current : current.filter((existing) => existing.replaceKey !== replaceKey)),
       {
         ...notification,
         autoCloseMs:

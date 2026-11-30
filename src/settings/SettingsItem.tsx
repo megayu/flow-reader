@@ -1,13 +1,19 @@
 import clsx from 'clsx'
 import type { ReactNode } from 'react'
 
+const controlColumns = {
+  auto: '[--settings-control-column:auto]',
+  field: '[--settings-control-column:min(16rem,50%)]',
+  wide: '[--settings-control-column:minmax(14rem,28rem)]',
+}
+
 interface SettingsItemProps {
   children?: ReactNode
   controlId?: string
+  controlWidth?: keyof typeof controlColumns
   description?: ReactNode
   title: string
   titleAction?: ReactNode
-  wideControl?: boolean
 }
 
 export function SettingsItem({
@@ -15,8 +21,8 @@ export function SettingsItem({
   titleAction,
   children,
   controlId,
+  controlWidth = 'auto',
   description,
-  wideControl = false,
 }: SettingsItemProps) {
   const heading = <h3 className="text-base leading-tight font-semibold text-(--flow-text)">{title}</h3>
   const information = (
@@ -36,8 +42,8 @@ export function SettingsItem({
   return (
     <div
       className={clsx(
-        'grid min-h-8 items-center gap-x-6',
-        wideControl ? 'grid-cols-[minmax(0,1fr)_minmax(14rem,28rem)]' : 'grid-cols-[minmax(0,1fr)_auto]',
+        'grid min-h-8 grid-cols-[minmax(0,1fr)_var(--settings-control-column)] items-center gap-x-6',
+        controlColumns[controlWidth],
       )}
     >
       {controlId ? (
@@ -47,7 +53,7 @@ export function SettingsItem({
       ) : (
         <div className="min-w-0">{information}</div>
       )}
-      <div className="flex min-h-8 min-w-0 items-center justify-end">{children}</div>
+      <div className="grid min-h-8 min-w-0 grid-cols-[minmax(0,1fr)] items-center">{children}</div>
     </div>
   )
 }

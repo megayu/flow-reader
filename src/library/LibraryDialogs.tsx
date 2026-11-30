@@ -103,7 +103,7 @@ const TagSelectionEditor: React.FC<TagSelectionEditorProps> = ({
               e.preventDefault()
               addTag()
             }}
-            className="focus-visible:border-input text-base focus-visible:ring-0"
+            className="text-base"
           />
         </label>
         <UiButton
@@ -386,22 +386,11 @@ export const EditBookDialog: React.FC<BookDialogProps> = ({ book, onClose }) => 
           <div className="space-y-3">
             <label className="block">
               <span className="text-muted-foreground mb-1.5 block leading-none font-medium">{t('book.title')}</span>
-              <Input
-                ref={titleRef}
-                value={title}
-                onValueChange={setTitle}
-                focusBehavior="end"
-                className="focus-visible:border-input text-base focus-visible:ring-0"
-              />
+              <Input ref={titleRef} value={title} onValueChange={setTitle} focusBehavior="end" className="text-base" />
             </label>
             <label className="block">
               <span className="text-muted-foreground mb-1.5 block leading-none font-medium">{t('book.author')}</span>
-              <Input
-                value={creator}
-                onValueChange={setCreator}
-                focusBehavior="end"
-                className="focus-visible:border-input text-base focus-visible:ring-0"
-              />
+              <Input value={creator} onValueChange={setCreator} focusBehavior="end" className="text-base" />
             </label>
           </div>
           <DialogFooter>

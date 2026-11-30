@@ -1,6 +1,6 @@
 import { annotationHighlightOpacity } from '../annotation'
 import type { AppLocale } from '../locales'
-import type { PageAppearance, TypographyConfiguration } from '../reader/configuration'
+import type { PageAppearance, TypographyConfiguration, TypographyDefaults } from '../reader/configuration'
 import type { ImportSourceStorage } from '../storage/types'
 import type { ThemeConfiguration } from '../styles/theme'
 import { defaultUiFontSize } from '../styles/ui'
@@ -17,6 +17,7 @@ export type LibrarySortDirection = 'asc' | 'desc'
 export type EpubContentMode = 'archive' | 'unpacked'
 
 export interface Settings extends Pick<TypographyConfiguration, 'spread' | 'textAlign'> {
+  typography?: TypographyDefaults
   dictionary?: DictionarySettingsConfiguration
   translation?: TranslationSettingsConfiguration
   theme?: ThemeConfiguration

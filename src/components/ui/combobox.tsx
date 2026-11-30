@@ -18,7 +18,7 @@ import { useTextSearch } from '@/search/useTextSearch'
 
 import { IconButton } from '../IconButton'
 
-import { InputGroup, InputGroupActions, InputGroupInput } from './input-group'
+import { Input } from './input'
 import { Popover, PopoverAnchor, PopoverContent } from './popover'
 
 function getOptionLabel(option: { name: string }) {
@@ -73,7 +73,6 @@ function Combobox<T extends { name: string }>({
   const [contentWidth, setContentWidth] = useState<number>()
   const [activeIndex, setActiveIndex] = useState(-1)
   const [filtering, setFiltering] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
   const anchorRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -197,91 +196,89 @@ function Combobox<T extends { name: string }>({
         else closePicker()
       }}
     >
-      <div ref={rootRef}>
-        <PopoverAnchor asChild>
-          <InputGroup ref={anchorRef}>
-            <InputGroupInput
-              ref={inputRef}
-              name={name}
-              aria-label={name}
-              id={id}
-              role="combobox"
-              aria-autocomplete="list"
-              aria-controls={listId}
-              aria-expanded={open}
-              aria-activedescendant={activeOption ? `${listId}-${activeIndex}` : undefined}
-              value={inputValue}
-              placeholder={placeholder}
-              onFocus={() => {
-                editingRef.current = true
-                setFiltering(false)
-                openPicker()
-              }}
-              onClick={() => {
-                openPicker()
-                const selectedOption = contentRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
-                if (selectedOption) scrollActiveOptionIntoView(selectedOption)
-              }}
-              onValueChange={(nextValue) => {
-                setInputValue(nextValue)
-                setFiltering(nextValue !== value)
-                setActiveIndex(-1)
-                openPicker()
-              }}
-              onBlur={(event) => {
-                if (event.relatedTarget instanceof Node && contentRef.current?.contains(event.relatedTarget)) return
-                if (!editingRef.current) return
-                closePicker()
-              }}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return
+      <PopoverAnchor virtualRef={anchorRef} />
+      <Input
+        containerRef={anchorRef}
+        ref={inputRef}
+        name={name}
+        aria-label={name}
+        id={id}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-controls={listId}
+        aria-expanded={open}
+        aria-activedescendant={activeOption ? `${listId}-${activeIndex}` : undefined}
+        value={inputValue}
+        placeholder={placeholder}
+        onFocus={() => {
+          editingRef.current = true
+          setFiltering(false)
+          openPicker()
+        }}
+        onClick={() => {
+          openPicker()
+          const selectedOption = contentRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+          if (selectedOption) scrollActiveOptionIntoView(selectedOption)
+        }}
+        onValueChange={(nextValue) => {
+          setInputValue(nextValue)
+          setFiltering(nextValue !== value)
+          setActiveIndex(-1)
+          openPicker()
+        }}
+        onBlur={(event) => {
+          if (event.relatedTarget instanceof Node && contentRef.current?.contains(event.relatedTarget)) return
+          if (!editingRef.current) return
+          closePicker()
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
 
-                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  openPicker()
-                  moveActiveOption(event.key === 'ArrowDown' ? 1 : -1)
-                  return
-                }
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            event.stopPropagation()
+            openPicker()
+            moveActiveOption(event.key === 'ArrowDown' ? 1 : -1)
+            return
+          }
 
-                if (event.key === 'Enter' && activeOption) {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  selectValue(activeOption.name)
-                }
-              }}
-            />
-            <InputGroupActions>
-              {inputAction && (
-                <IconButton
-                  className="text-muted-foreground"
-                  title={inputAction.label}
-                  Icon={inputAction.Icon}
-                  disabled={inputAction.disabled}
-                  onMouseDown={(event) => {
-                    event.preventDefault()
-                  }}
-                  onClick={() => {
-                    selectValue(inputAction.value)
-                  }}
-                />
-              )}
+          if (event.key === 'Enter' && activeOption) {
+            event.preventDefault()
+            event.stopPropagation()
+            selectValue(activeOption.name)
+          }
+        }}
+        after={
+          <>
+            {inputAction && (
               <IconButton
                 className="text-muted-foreground"
-                title={clearLabel}
-                Icon={XIcon}
-                disabled={!inputValue}
+                title={inputAction.label}
+                Icon={inputAction.Icon}
+                disabled={inputAction.disabled}
                 onMouseDown={(event) => {
                   event.preventDefault()
                 }}
                 onClick={() => {
-                  selectValue('')
+                  selectValue(inputAction.value)
                 }}
               />
-            </InputGroupActions>
-          </InputGroup>
-        </PopoverAnchor>
-      </div>
+            )}
+            <IconButton
+              className="text-muted-foreground"
+              title={clearLabel}
+              Icon={XIcon}
+              disabled={!inputValue}
+              onMouseDown={(event) => {
+                event.preventDefault()
+              }}
+              onClick={() => {
+                selectValue('')
+              }}
+            />
+          </>
+        }
+      />
       {contentWidth && (
         <PopoverContent
           ref={contentRef}
@@ -300,7 +297,7 @@ function Combobox<T extends { name: string }>({
           style={{ width: contentWidth }}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => {
-            if (rootRef.current?.contains(event.target as Node)) event.preventDefault()
+            if (anchorRef.current?.contains(event.target as Node)) event.preventDefault()
           }}
           onEscapeKeyDown={(event) => {
             if (event.target === inputRef.current) event.preventDefault()

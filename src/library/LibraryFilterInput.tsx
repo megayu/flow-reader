@@ -2,9 +2,9 @@ import { type LucideIcon, XIcon } from 'lucide-react'
 import type { ComponentProps, RefObject } from 'react'
 
 import { Button as UiButton } from '../components/ui/button'
-import { InputGroup, InputGroupActions, InputGroupInput } from '../components/ui/input-group'
+import { Input } from '../components/ui/input'
 
-interface LibraryFilterInputProps extends Omit<ComponentProps<typeof InputGroupInput>, 'className' | 'ref'> {
+interface LibraryFilterInputProps extends Omit<ComponentProps<typeof Input>, 'className' | 'ref'> {
   clearLabel?: string
   Icon: LucideIcon
   inputRef?: RefObject<HTMLInputElement | null>
@@ -13,15 +13,15 @@ interface LibraryFilterInputProps extends Omit<ComponentProps<typeof InputGroupI
 
 export function LibraryFilterInput({ clearLabel, Icon, inputRef, onClear, ...props }: LibraryFilterInputProps) {
   return (
-    <InputGroup className="h-7 min-w-0 flex-1 gap-1 rounded-md bg-transparent px-1.5 focus-within:ring-0 dark:bg-transparent">
-      <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-      <InputGroupInput
-        ref={inputRef}
-        {...props}
-        className="h-6 min-w-0 flex-1 border-0 bg-transparent px-1 py-0 text-sm transition-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
-      />
-      {onClear && (
-        <InputGroupActions className="-mr-1 pr-0">
+    <Input
+      {...props}
+      ref={inputRef}
+      className="h-6 px-1 text-sm transition-none"
+      containerClassName="h-7 min-w-0 flex-1 gap-1 rounded-md bg-transparent px-1.5 dark:bg-transparent"
+      before={<Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />}
+      afterClassName="-mr-1 pr-0"
+      after={
+        onClear && (
           <UiButton
             type="button"
             variant="ghost"
@@ -35,8 +35,8 @@ export function LibraryFilterInput({ clearLabel, Icon, inputRef, onClear, ...pro
           >
             <XIcon aria-hidden className="size-4.5" />
           </UiButton>
-        </InputGroupActions>
-      )}
-    </InputGroup>
+        )
+      }
+    />
   )
 }

@@ -274,7 +274,7 @@ function MergeTagsDialog({ onClose, onMerged, tags }: MergeTagsDialogProps) {
               setName(value)
               setTargetId(undefined)
             }}
-            className="focus-visible:border-input text-base focus-visible:ring-0"
+            className="text-base"
           />
         </label>
         <DialogFooter>

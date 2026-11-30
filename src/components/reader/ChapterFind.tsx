@@ -101,7 +101,7 @@ export const ChapterFindBar: React.FC<ChapterFindBarProps> = ({
       <Input
         ref={inputRef}
         aria-label={t('reader.find_current_chapter')}
-        className="text-foreground h-auto w-40 rounded-none border-0 bg-transparent px-1 py-0.5 text-base shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
+        className="text-foreground h-auto w-40 rounded-none border-0 bg-transparent px-1 py-0.5 text-base dark:bg-transparent"
         escapeBehavior="none"
         focusBehavior="select-all"
         value={find.query}

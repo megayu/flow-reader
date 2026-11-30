@@ -12,9 +12,10 @@ import { getBookDisplayTitle } from '@/book'
 import { IS_SERVER } from '@/env'
 import { openSupportedExternalUrl } from '@/externalLink'
 import { normalizeHrefPath, safeDecodeHref, sameHref } from '@/noteLinks'
+import type { TypographyConfiguration } from '@/reader/configuration'
 import { applyEpubTextPalette, createEpubTextPalette, prepareEpubPageColors } from '@/reader/epubTextColor'
 import { emitReaderOpenError, type ReaderOpenErrorStage } from '@/reader/errorEvents'
-import { isRecentReadingEnabled, useAppStore } from '@/state'
+import { getTypographyDefaults, isRecentReadingEnabled, loadSettings, useAppStore } from '@/state'
 import {
   type BookModeSwitchResolution,
   type BookModeSwitchResult,
@@ -287,6 +288,8 @@ export class BookTab {
     definitions: [],
   }
   typographyConfiguration: BookTypographyConfiguration
+  // Captured at open and refreshed only when this tab explicitly applies global defaults.
+  typographyDefaults: Readonly<TypographyConfiguration>
   paginationSnapshot?: PaginationSnapshot
   rendered = false
   turning = false
@@ -2291,6 +2294,7 @@ export class BookTab {
 
   constructor(public book: BookRecord) {
     this.id = book.id
+    this.typographyDefaults = getTypographyDefaults()
     Object.defineProperty(this, frameRuntimeIdentity, {
       value: ref({}),
     })
@@ -2507,8 +2511,15 @@ export class Reader {
   }
 
   addTab(book: BookRecord, options?: { activate?: boolean }): BookTab | Promise<BookTab> {
-    const bookId = book.id
     const activate = options?.activate !== false
+    if (!IS_SERVER && !useAppStore.getState().settingsReady) {
+      return loadSettings().then(() => this.addTabWithSettings(book, activate))
+    }
+    return this.addTabWithSettings(book, activate)
+  }
+
+  private addTabWithSettings(book: BookRecord, activate: boolean): BookTab | Promise<BookTab> {
+    const bookId = book.id
     const switching = this.switchingBooks.get(bookId)
     if (switching)
       return this.loadAndAddBookTab(

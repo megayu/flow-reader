@@ -398,6 +398,7 @@ select {
 }
 
 .textfield:focus-within,
+:where([data-slot="input-container"], input[data-slot="input"]:not([data-slot="input-container"] > input)):focus-within,
 select:focus-visible,
 button:focus-visible,
 a:focus-visible {

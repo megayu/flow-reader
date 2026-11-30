@@ -4,6 +4,8 @@ import { type BookTab, reader } from '../models/reader'
 import type { SetterOrUpdater, TypographyConfiguration, ViewMode } from '../state'
 import { getBodyTypographyBaseline, notePopoverClass } from '../styles'
 
+import { resolveTypographyValue } from './configuration'
+
 const FONT_SIZE_MIN = 14
 const FONT_SIZE_MAX = 28
 const FONT_SIZE_DEFAULT = 16
@@ -339,8 +341,7 @@ function isFontSizeResetShortcut(event: KeyboardEvent) {
 }
 
 function updateBookFontSize(tab: BookTab, delta: number) {
-  const fontSize =
-    parseFontSize(tab.book.configuration?.typography?.fontSize) ?? getCurrentBodyFontSize(tab) ?? FONT_SIZE_DEFAULT
+  const fontSize = getConfiguredBookFontSize(tab) ?? getCurrentBodyFontSize(tab) ?? FONT_SIZE_DEFAULT
   const next = clamp(fontSize + delta, FONT_SIZE_MIN, FONT_SIZE_MAX)
 
   tab.updateConfiguration({
@@ -368,7 +369,7 @@ function updateZenBookFontSize(tab: BookTab, delta: number, setZenTypographyOver
     const typography = overrides[bookId] ?? {}
     const fontSize =
       parseFontSize(typography.fontSize) ??
-      parseFontSize(tab.book.configuration?.typography?.fontSize) ??
+      getConfiguredBookFontSize(tab) ??
       getCurrentBodyFontSize(tab) ??
       FONT_SIZE_DEFAULT
     const next = clamp(fontSize + delta, FONT_SIZE_MIN, FONT_SIZE_MAX)
@@ -399,7 +400,13 @@ function clearZenBookFontSize(tab: BookTab, setZenTypographyOverrides: ZenTypogr
 }
 
 function getCurrentBodyFontSize(tab: BookTab) {
-  return getBodyTypographyBaseline(tab.view?.contents, tab.bodyTextCache).fontSize
+  return getBodyTypographyBaseline(tab.view?.contents).fontSize
+}
+
+function getConfiguredBookFontSize(tab: BookTab) {
+  return parseFontSize(
+    resolveTypographyValue(tab.book.configuration?.typography?.fontSize, tab.typographyDefaults.fontSize),
+  )
 }
 
 function parseFontSize(value: string | undefined) {
