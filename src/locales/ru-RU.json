@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "Автоопределение",
 
+  "typography.background_images": "Фоновые изображения",
+  "typography.background_images.description": "Если скрыть их, страница примет цвет темы фона. Иллюстрации останутся видимыми.",
+  "typography.background_images.hide": "Скрыть",
+  "typography.background_images.show": "Показать",
   "typography.copy_primary_font": "Копировать основной шрифт",
   "typography.decrease_font_size": "Уменьшить шрифт",
   "typography.default_value": "По умолчанию",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "Выберите стиль оформления страницы.",
   "typography.page_appearance.divider": "Разделитель",
   "typography.page_view": "Режим отображения",
-  "typography.page_view.description": "Применяется при открытии книги без собственной настройки вида.",
+  "typography.page_view.description": "Выберите вид с одной или двумя страницами.",
   "typography.page_view.double_page": "Две страницы",
   "typography.page_view.single_page": "Одна страница",
   "typography.primary_font": "Основной шрифт",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "Замените остальные шрифты главы.",
   "typography.text_align": "Выравнивание",
   "typography.text_align.default": "По умолчанию",
-  "typography.text_align.description": "Применяется при открытии книги без собственной настройки выравнивания. Вариант по умолчанию сохраняет выравнивание книги.",
+  "typography.text_align.description": "Сохраните исходное выравнивание книги или выровняйте текст по ширине.",
   "typography.text_align.justify": "По ширине",
   "typography.text_indent": "Отступ первой строки",
   "typography.text_indent.description": "Задайте отступ первой строки в долях размера шрифта.",

@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "自動検出",
 
+  "typography.background_images": "背景画像",
+  "typography.background_images.description": "非表示にするとページに背景テーマの色が使われます。挿絵はそのまま表示されます。",
+  "typography.background_images.hide": "非表示",
+  "typography.background_images.show": "表示",
   "typography.copy_primary_font": "主フォントをコピー",
   "typography.decrease_font_size": "文字サイズを縮小",
   "typography.default_value": "デフォルト",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "ページの装飾スタイルを選びます。",
   "typography.page_appearance.divider": "区切り線",
   "typography.page_view": "ページ表示",
-  "typography.page_view.description": "独自の表示設定がない書籍を開くときに適用されます。",
+  "typography.page_view.description": "単ページ表示か見開き表示を選びます。",
   "typography.page_view.double_page": "見開き",
   "typography.page_view.single_page": "単ページ",
   "typography.primary_font": "主フォント",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "章のほかのフォントを置き換えます。",
   "typography.text_align": "配置",
   "typography.text_align.default": "デフォルト",
-  "typography.text_align.description": "独自の配置設定がない書籍を開くときに適用されます。「デフォルト」では本来の配置を維持します。",
+  "typography.text_align.description": "本来の配置を維持するか、両端揃えにします。",
   "typography.text_align.justify": "両端揃え",
   "typography.text_indent": "字下げ",
   "typography.text_indent.description": "先頭行の字下げを文字サイズの倍数で設定します。",

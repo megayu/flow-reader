@@ -352,6 +352,19 @@ function TypographyFields({
       <SegmentedField
         isGlobal={isGlobal}
         options={[
+          { label: t('typography.background_images.show'), value: 'show' },
+          { label: t('typography.background_images.hide'), value: 'hide' },
+        ]}
+        name={t('typography.background_images')}
+        description={t('typography.background_images.description')}
+        value={isGlobal ? (selected.backgroundImages ?? 'show') : (selected.backgroundImages ?? undefined)}
+        inheritedValue={defaults.backgroundImages ?? 'show'}
+        unsetOnSelected={!isGlobal}
+        onChange={(value) => setTypography('backgroundImages', value)}
+      />
+      <SegmentedField
+        isGlobal={isGlobal}
+        options={[
           { label: t('typography.text_align.default'), value: 'default' },
           { label: t('typography.text_align.justify'), value: 'justify' },
         ]}

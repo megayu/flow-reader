@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "Rilevamento automatico",
 
+  "typography.background_images": "Immagini di sfondo",
+  "typography.background_images.description": "Quando le nascondi, la pagina usa il colore del tema di sfondo. Le illustrazioni rimangono visibili.",
+  "typography.background_images.hide": "Nascondi",
+  "typography.background_images.show": "Mostra",
   "typography.copy_primary_font": "Copia font principale",
   "typography.decrease_font_size": "Riduci dimensione carattere",
   "typography.default_value": "Predefinito",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "Scegli lo stile decorativo della pagina.",
   "typography.page_appearance.divider": "Separatore",
   "typography.page_view": "Vista pagina",
-  "typography.page_view.description": "Si applica all’apertura di un libro senza un’impostazione di visualizzazione propria.",
+  "typography.page_view.description": "Scegli una visualizzazione a pagina singola o doppia.",
   "typography.page_view.double_page": "Doppia pagina",
   "typography.page_view.single_page": "Pagina singola",
   "typography.primary_font": "Font principale",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "Sostituisci gli altri caratteri del capitolo.",
   "typography.text_align": "Allineamento",
   "typography.text_align.default": "Predefinito",
-  "typography.text_align.description": "Si applica all’apertura di un libro senza un’impostazione di allineamento propria. L’opzione predefinita mantiene l’allineamento del libro.",
+  "typography.text_align.description": "Mantieni l’allineamento originale del libro o usa il testo giustificato.",
   "typography.text_align.justify": "Giustificato",
   "typography.text_indent": "Rientro prima riga",
   "typography.text_indent.description": "Imposta il rientro della prima riga come multiplo della dimensione del carattere.",

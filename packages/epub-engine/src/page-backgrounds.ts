@@ -34,6 +34,7 @@ export default class PageBackgrounds {
   declare window: LegacyWindow
   declare pendingImages: Set<HTMLImageElement>
   preserveAuthoredColors = false
+  pageBackgroundPaint?: { stylesheet?: CSSStyleSheet }
   declare _readablePageBackgrounds:
     | {
         element: StyledElement
@@ -64,6 +65,22 @@ export default class PageBackgrounds {
   }
 
   normalizePageBackgrounds(
+    width: number,
+    height: number,
+    direction?: string | null,
+  ) {
+    const effect = this.pageBackgroundPaint?.stylesheet
+    if (!effect || effect.disabled) return this.normalizeBackgrounds(width, height, direction)
+    // Capture the author's paint sizes before applying the reader's visual effect.
+    effect.disabled = true
+    try {
+      return this.normalizeBackgrounds(width, height, direction)
+    } finally {
+      effect.disabled = false
+    }
+  }
+
+  private normalizeBackgrounds(
     width: number,
     height: number,
     direction?: string | null,
@@ -307,6 +324,8 @@ export default class PageBackgrounds {
       return
     }
 
+    // The reader may hide the paint while the image metadata is loading.
+    const authoredSize = this.pageBackgroundPaint ? computed.backgroundSize : undefined
     this.setPageBackgroundProperty(
       background.element,
       'background-repeat',
@@ -337,6 +356,7 @@ export default class PageBackgrounds {
         imageSize,
         width,
         height,
+        authoredSize,
       )
 
       if (!nextSize) return
@@ -448,7 +468,7 @@ export default class PageBackgrounds {
     const host = this.document.createElement('flow-page-backgrounds')
     host.setAttribute('aria-hidden', 'true')
     host.setAttribute('inert', '')
-    host.style.cssText = `all: initial !important; position: absolute !important; top: 0 !important; ${direction === 'rtl' ? 'right' : 'left'}: 0 !important; width: ${totalWidth}px !important; height: ${height}px !important; pointer-events: none !important; z-index: -1 !important; contain: strict !important;`
+    host.style.cssText = `all: initial !important; position: absolute !important; top: 0 !important; ${direction === 'rtl' ? 'right' : 'left'}: 0 !important; width: ${totalWidth}px !important; height: ${height}px !important; pointer-events: none !important; z-index: -1 !important; contain: strict !important; opacity: var(--flow-page-background-opacity, 1) !important;`
     const shadow = host.attachShadow({ mode: 'open' })
     for (let index = 0; index < Math.ceil(totalWidth / width); index++) {
       const page = this.document.createElement('div')
@@ -546,9 +566,9 @@ export default class PageBackgrounds {
     imageSize: Size,
     width: number,
     height: number,
+    authoredSize?: string,
   ) {
     var element = background.element
-    var computed = this.window.getComputedStyle(element)
     var rect = element.getBoundingClientRect()
     var boxWidth = background.isRoot
       ? width
@@ -560,7 +580,7 @@ export default class PageBackgrounds {
     if (boxWidth <= 0 || boxHeight <= 0) return undefined
 
     var size = this.resolveBackgroundSize(
-      computed.backgroundSize,
+      authoredSize ?? this.window.getComputedStyle(element).backgroundSize,
       imageSize,
       boxWidth,
       boxHeight,
@@ -885,11 +905,15 @@ export default class PageBackgrounds {
       })
     }
 
+    if (this.pageBackgroundPaint && property === 'background-size') {
+      value = `var(--flow-page-background-size, ${value})`
+    }
     element.style.setProperty(property, value, 'important')
   }
 
   destroy() {
     this.clearPageBackgroundNormalization()
+    this.pageBackgroundPaint = undefined
     for (const image of this.pendingImages) {
       image.onload = null
       image.onerror = null

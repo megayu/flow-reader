@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "Détection automatique",
 
+  "typography.background_images": "Images d’arrière-plan",
+  "typography.background_images.description": "Une fois les images masquées, la page prend la couleur du thème d’arrière-plan. Les illustrations restent visibles.",
+  "typography.background_images.hide": "Masquer",
+  "typography.background_images.show": "Afficher",
   "typography.copy_primary_font": "Copier la police principale",
   "typography.decrease_font_size": "Diminuer la taille de police",
   "typography.default_value": "Par défaut",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "Choisissez le style décoratif de la page.",
   "typography.page_appearance.divider": "Séparateur",
   "typography.page_view": "Vue de page",
-  "typography.page_view.description": "S’applique à l’ouverture d’un livre sans réglage d’affichage propre.",
+  "typography.page_view.description": "Choisissez un affichage sur une ou deux pages.",
   "typography.page_view.double_page": "Double page",
   "typography.page_view.single_page": "Page simple",
   "typography.primary_font": "Police principale",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "Remplacez les autres polices du chapitre.",
   "typography.text_align": "Alignement",
   "typography.text_align.default": "Par défaut",
-  "typography.text_align.description": "S’applique à l’ouverture d’un livre sans réglage d’alignement propre. « Par défaut » conserve l’alignement du livre.",
+  "typography.text_align.description": "Conservez l’alignement d’origine du livre ou justifiez le texte.",
   "typography.text_align.justify": "Justifié",
   "typography.text_indent": "Retrait de 1re ligne",
   "typography.text_indent.description": "Réglez le retrait de première ligne en multiples de la taille de police.",

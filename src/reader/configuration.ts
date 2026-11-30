@@ -3,6 +3,7 @@ import type { RenditionSpread } from '@flow/epub-engine/rendition'
 import { resolveBookSpreadPolicy } from './spreadPolicy'
 
 export type PageAppearance = 'cards' | 'book' | 'divider'
+export type BackgroundImages = 'show' | 'hide'
 
 export interface TypographyConfiguration {
   fontSize?: string
@@ -13,6 +14,7 @@ export interface TypographyConfiguration {
   textIndent?: number
   textAlign?: 'default' | 'justify'
   spread?: RenditionSpread
+  backgroundImages?: BackgroundImages
   zoom?: number
   pageAppearance?: PageAppearance
 }
@@ -39,6 +41,7 @@ export function resolveBookTypography(
 ): TypographyConfiguration {
   return {
     textAlign: resolveTypographyValue(overrides?.textAlign, defaults.textAlign),
+    backgroundImages: overrides?.backgroundImages ?? defaults.backgroundImages ?? 'show',
     fontSize: resolveTypographyValue(overrides?.fontSize, defaults.fontSize),
     fontFamily: resolveTypographyValue(overrides?.fontFamily, defaults.fontFamily),
     secondaryFontFamily: resolveTypographyValue(overrides?.secondaryFontFamily, defaults.secondaryFontFamily),

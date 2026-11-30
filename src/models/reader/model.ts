@@ -1971,9 +1971,25 @@ export class BookTab {
     if (!session) return
 
     session.setBeforeLayout((contents, view) => {
+      if (contents) contents.backgrounds.pageBackgroundPaint ??= {}
       this.onBeforeLayout?.(contents, view)
       if (contents && view?.layout.name !== 'pre-paginated') prepareEpubPageColors(contents)
     }, this.layoutStyleSignature)
+  }
+
+  updateReaderAppearance(contents?: Contents) {
+    const { settings, zenTypographyOverrides } = useAppStore.getState()
+    const backgroundImages =
+      zenTypographyOverrides[this.id]?.backgroundImages ??
+      this.typographyConfiguration?.backgroundImages ??
+      this.typographyDefaults.backgroundImages
+    const hide = backgroundImages === 'hide'
+    const palette = createEpubTextPalette(settings.theme, hide)
+    if (contents) {
+      applyEpubTextPalette(contents, palette)
+      return
+    }
+    for (const frame of this.rendition?.getContents() ?? []) applyEpubTextPalette(frame, palette)
   }
 
   resetLayoutPageState() {
@@ -2212,10 +2228,7 @@ export class BookTab {
     }
     this.setBeforeLayout()
     this.rendition.themes.setDefaultRules(defaultStyle)
-    this.rendition.hooks.content.register((contents) => {
-      const theme = useAppStore.getState().settings.theme
-      return applyEpubTextPalette(contents, createEpubTextPalette(theme))
-    })
+    this.rendition.hooks.content.register((contents) => this.updateReaderAppearance(contents))
     this.rendition.hooks.render.register(() => {
       this.syncFrames()
     })

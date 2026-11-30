@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "Automatisch erkennen",
 
+  "typography.background_images": "Hintergrundbilder",
+  "typography.background_images.description": "Beim Ausblenden erscheint die Hintergrundfarbe des Farbschemas. Illustrationen bleiben sichtbar.",
+  "typography.background_images.hide": "Ausblenden",
+  "typography.background_images.show": "Anzeigen",
   "typography.copy_primary_font": "Primärschrift übernehmen",
   "typography.decrease_font_size": "Schrift verkleinern",
   "typography.default_value": "Standard",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "Wählen Sie den dekorativen Stil der Seite.",
   "typography.page_appearance.divider": "Trennlinie",
   "typography.page_view": "Seitenansicht",
-  "typography.page_view.description": "Gilt beim Öffnen eines Buchs ohne eigene Ansichtseinstellung.",
+  "typography.page_view.description": "Wählen Sie die Einzel- oder Doppelseitenansicht.",
   "typography.page_view.double_page": "Doppelseite",
   "typography.page_view.single_page": "Einzelseite",
   "typography.primary_font": "Hauptschrift",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "Ersetzen Sie die übrigen Schriften des Kapitels.",
   "typography.text_align": "Ausrichtung",
   "typography.text_align.default": "Standard",
-  "typography.text_align.description": "Gilt beim Öffnen eines Buchs ohne eigene Ausrichtungseinstellung. „Standard“ übernimmt die Ausrichtung des Buchs.",
+  "typography.text_align.description": "Behalten Sie die Ausrichtung des Buchs bei oder verwenden Sie Blocksatz.",
   "typography.text_align.justify": "Blocksatz",
   "typography.text_indent": "Erstzeileneinzug",
   "typography.text_indent.description": "Erstzeileneinzug als Vielfaches der Schriftgröße einstellen.",

@@ -163,8 +163,11 @@ export function useBookRenditionLifecycle({
   }, [containerRef, scheduleVisibleSizeSync])
 
   useEffect(() => {
-    tab.setBeforeLayout(applyCustomStyle, typographyLayoutSignature)
-  }, [applyCustomStyle, rendition, tab, typographyLayoutSignature])
+    tab.setBeforeLayout(
+      (contents, view) => committedRenderInputs.current?.beforeLayout(contents, view),
+      typographyLayoutSignature,
+    )
+  }, [rendition, tab, typographyLayoutSignature])
 
   useEffect(() => {
     renderIfReady()

@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "Auto-detect",
 
+  "typography.background_images": "Background images",
+  "typography.background_images.description": "Hiding background images reveals the theme's background color. Illustrations stay visible.",
+  "typography.background_images.hide": "Hide",
+  "typography.background_images.show": "Show",
   "typography.copy_primary_font": "Copy primary font",
   "typography.decrease_font_size": "Decrease font size",
   "typography.default_value": "Default",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "Choose a decorative style for the page.",
   "typography.page_appearance.divider": "Divider",
   "typography.page_view": "Page view",
-  "typography.page_view.description": "Used when opening a book with no view preference of its own.",
+  "typography.page_view.description": "Choose a single-page or double-page view.",
   "typography.page_view.double_page": "Double page",
   "typography.page_view.single_page": "Single page",
   "typography.primary_font": "Primary font",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "Replace the chapter’s other fonts.",
   "typography.text_align": "Alignment",
   "typography.text_align.default": "Default",
-  "typography.text_align.description": "Used when opening a book with no alignment override. Default keeps the book's original alignment.",
+  "typography.text_align.description": "Keep the book's original alignment or justify the text.",
   "typography.text_align.justify": "Justify",
   "typography.text_indent": "First line indent",
   "typography.text_indent.description": "Set first-line indentation as a multiple of the font size.",

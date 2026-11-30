@@ -42,7 +42,6 @@ import { useTranslation } from '../hooks/useTranslation'
 import { useTypography } from '../hooks/useTypography'
 import { isEditableKeyboardTarget } from '../keyboard'
 import { type BookTab, completeTabOpen, getBookTabFrameWindows, reader, useReaderSnapshot } from '../models/reader'
-import { applyEpubTextPalette, createEpubTextPalette } from '../reader/epubTextColor'
 import { revealRestoredBook } from '../reader/reload'
 import { createReaderKeyDownHandler, hasKeyboardCapturingLayer } from '../reader/shortcuts'
 import { useFontSelection } from '../reader/systemFonts'
@@ -602,6 +601,7 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
   const ref = useRef<HTMLDivElement>(null)
   const linkHighlightRef = useRef<HTMLDivElement>(null)
   const typography = useTypography(tab)
+  const hideBackgroundImages = typography.backgroundImages === 'hide'
   const {
     primary,
     secondary,
@@ -771,9 +771,8 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
 
   useLayoutEffect(() => {
     if (!rendition) return
-    const palette = createEpubTextPalette(theme)
-    for (const contents of rendition.getContents()) applyEpubTextPalette(contents, palette)
-  }, [rendition, theme])
+    tab.updateReaderAppearance()
+  }, [tab, rendition, theme, hideBackgroundImages])
 
   useBookPaneWheelNavigation({
     active,

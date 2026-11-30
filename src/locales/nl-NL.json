@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "Automatisch detecteren",
 
+  "typography.background_images": "Achtergrondafbeeldingen",
+  "typography.background_images.description": "Als je deze verbergt, krijgt de pagina de kleur van het achtergrondthema. Illustraties blijven zichtbaar.",
+  "typography.background_images.hide": "Verbergen",
+  "typography.background_images.show": "Tonen",
   "typography.copy_primary_font": "Primair lettertype kopiëren",
   "typography.decrease_font_size": "Lettergrootte verkleinen",
   "typography.default_value": "Standaard",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "Kies de decoratieve stijl van de pagina.",
   "typography.page_appearance.divider": "Scheidingslijn",
   "typography.page_view": "Paginaweergave",
-  "typography.page_view.description": "Geldt bij het openen van een boek zonder eigen weergave-instelling.",
+  "typography.page_view.description": "Kies een weergave van één of twee pagina’s.",
   "typography.page_view.double_page": "Dubbele pagina",
   "typography.page_view.single_page": "Enkele pagina",
   "typography.primary_font": "Hoofdlettertype",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "Vervang de overige lettertypen van het hoofdstuk.",
   "typography.text_align": "Uitlijning",
   "typography.text_align.default": "Standaard",
-  "typography.text_align.description": "Geldt bij het openen van een boek zonder eigen uitlijning. ‘Standaard’ behoudt de uitlijning van het boek.",
+  "typography.text_align.description": "Behoud de oorspronkelijke uitlijning of vul de tekst uit.",
   "typography.text_align.justify": "Uitvullen",
   "typography.text_indent": "Eerste regel inspringen",
   "typography.text_indent.description": "Stel de inspringing van de eerste regel in als veelvoud van de lettergrootte.",

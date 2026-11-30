@@ -1489,6 +1489,174 @@ test('[scriptless-svg] blocks scripts in an SVG spine document', async ({ page }
   await expect(page.locator('html')).not.toHaveAttribute('data-epub-svg-script-executed', 'true')
 })
 
+test('hides page and element backgrounds without changing layout or illustrations', async ({ page }) => {
+  await page.route('**/test-assets/epub/OPS/chapter_001.xhtml*', (route) =>
+    route.fulfill({
+      contentType: 'application/xhtml+xml',
+      body: `<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Background display</title><style>
+  body { background-image: url(images/cover_th.jpg); color: white; }
+  #panel { background-image: url(images/cover_th.jpg) !important; }
+  #panel:not([style]) { padding-top: 30px; }
+  p:not([style]) { padding-top: 20px; }
+</style></head>
+<body><section>
+  <div id="panel"><p>Text over a background</p></div>
+  <img src="images/cover_th.jpg" alt="Illustration" width="60" height="60" />
+</section></body></html>`,
+    }),
+  )
+  await openFixtureBook(page, 0)
+  await page
+    .locator('.ActivityBar')
+    .getByRole('button', { name: msg('typography.title'), exact: true })
+    .click()
+  const pane = page.locator('[data-flow-reader-pane][aria-hidden="false"]')
+  const frame = pane.locator('iframe').first().contentFrame()
+  const background = frame.locator('body')
+  const panel = frame.locator('#panel')
+  const text = frame.getByText('Text over a background')
+  const footer = pane.locator('[data-flow-reader-footer]')
+  const sidebar = page.locator('.SideBar')
+  const field = sidebar.getByRole('group', { name: msg('typography.background_images'), exact: true })
+  const hide = field.getByRole('button', { name: msg('typography.background_images.hide'), exact: true })
+
+  await expect(background).toHaveCSS('background-image', /cover_th\.jpg/)
+  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(footer).toContainText(/\d/)
+  const location = (await footer.textContent()) ?? ''
+  const bounds = await text.boundingBox()
+  await expect(panel).toHaveCSS('padding-top', '30px')
+  await expect(text).toHaveCSS('padding-top', '20px')
+  await hide.click()
+  await expect(background).toHaveCSS('background-size', '0px 0px')
+  await expect(background).toHaveCSS('background-image', /cover_th\.jpg/)
+  await expect(panel).toHaveCSS('background-image', /cover_th\.jpg/)
+  await expect(panel).toHaveCSS('background-size', '0px 0px')
+  await expect(panel).toHaveCSS('padding-top', '30px')
+  await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(text).toHaveCSS('padding-top', '20px')
+  await expect(frame.getByRole('img', { name: 'Illustration' })).toBeVisible()
+  await expect(footer).toHaveText(location)
+  expect(await text.boundingBox()).toEqual(bounds)
+
+  await sidebar.getByRole('button', { name: msg('typography.original'), exact: true }).click()
+  await expect(background).toHaveCSS('background-size', '0px 0px')
+  const iframe = pane.locator('iframe').first()
+  const initialWidth = (await iframe.boundingBox())?.width
+  await page.setViewportSize({ width: 1000, height: 720 })
+  await expect.poll(async () => (await iframe.boundingBox())?.width).not.toBe(initialWidth)
+  await expect(background).toHaveCSS('background-size', '0px 0px')
+  await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+
+  await hide.click()
+  await expect(background).not.toHaveCSS('background-size', '0px 0px')
+  await expect(background).toHaveCSS('background-image', /cover_th\.jpg/)
+  await expect(panel).toHaveCSS('background-image', /cover_th\.jpg/)
+  await expect(panel).not.toHaveCSS('background-size', '0px 0px')
+  await expect(panel).toHaveCSS('padding-top', '30px')
+  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(text).toHaveCSS('padding-top', '20px')
+})
+
+test('hides root pseudo-element page backgrounds while preserving image-filled text', async ({ page }) => {
+  await page.route('**/test-assets/epub/OPS/chapter_001.xhtml*', (route) =>
+    route.fulfill({
+      contentType: 'application/xhtml+xml',
+      body: `<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Page backdrop</title><style>
+  body { color: white; }
+  body::before, body::after { position: fixed; inset: 0; background-image: linear-gradient(black, black); }
+  body::before { content: ''; z-index: -1; }
+  body::after { content: 'Badge'; background-clip: text; color: transparent; pointer-events: none; }
+  html::after { content: ''; position: fixed; inset: 0; width: 1em; height: 1em; background-image: linear-gradient(red, red); }
+</style></head><body><p>Text over a page backdrop</p></body></html>`,
+    }),
+  )
+  await openFixtureBook(page, 0)
+  await page
+    .locator('.ActivityBar')
+    .getByRole('button', { name: msg('typography.title'), exact: true })
+    .click()
+  const frame = page.locator('[data-flow-reader-pane][aria-hidden="false"] iframe').first().contentFrame()
+  const text = frame.getByText('Text over a page backdrop')
+  const size = (element: 'body' | 'html', pseudo: '::before' | '::after') =>
+    frame.locator(element).evaluate((root, selector) => getComputedStyle(root, selector).backgroundSize, pseudo)
+  const hide = page
+    .locator('.SideBar')
+    .getByRole('button', { name: msg('typography.background_images.hide'), exact: true })
+
+  await expect.poll(() => size('body', '::before')).not.toBe('0px 0px')
+  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await hide.click()
+  await expect.poll(() => size('body', '::before')).toBe('0px 0px')
+  await expect.poll(() => size('body', '::after')).not.toBe('0px 0px')
+  await expect.poll(() => size('html', '::after')).not.toBe('0px 0px')
+  await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+  await hide.click()
+  await expect.poll(() => size('body', '::before')).not.toBe('0px 0px')
+  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
+})
+
+test('restores fixed-page colors when a resized page no longer has a background image', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 1000 })
+  await page.route('**/test-assets/epub/OPS/package.opf*', (route) =>
+    route.fulfill({
+      contentType: 'application/oebps-package+xml',
+      body: `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="pub-id">fixed-backdrop</dc:identifier><dc:title>Fixed backdrop</dc:title><dc:language>en</dc:language>
+    <meta property="rendition:layout">pre-paginated</meta>
+  </metadata>
+  <manifest><item id="page" href="chapter_001.xhtml" media-type="application/xhtml+xml" /></manifest>
+  <spine><itemref idref="page" /></spine>
+</package>`,
+    }),
+  )
+  await page.route('**/test-assets/epub/OPS/chapter_001.xhtml*', (route) =>
+    route.fulfill({
+      contentType: 'application/xhtml+xml',
+      body: `<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Fixed backdrop</title><meta name="viewport" content="width=800,height=850" /><style>
+  body { background-color: rgb(20,40,60) !important; color: white; }
+  @media (min-height: 650px) {
+    body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: black linear-gradient(black, black); }
+  }
+</style></head><body><p>Fixed page text</p></body></html>`,
+    }),
+  )
+  await openFixtureBook(page, 0)
+  await page
+    .locator('.ActivityBar')
+    .getByRole('button', { name: msg('typography.title'), exact: true })
+    .click()
+  const frame = page.locator('[data-flow-reader-pane][aria-hidden="false"] iframe').first().contentFrame()
+  const body = frame.locator('body')
+  const text = frame.getByText('Fixed page text')
+  const image = () => body.evaluate((root) => getComputedStyle(root, '::before').backgroundImage)
+
+  await expect.poll(image).toContain('linear-gradient')
+  await expect(body).toHaveCSS('background-color', 'rgb(20, 40, 60)')
+  await page
+    .locator('.SideBar')
+    .getByRole('button', { name: msg('typography.background_images.hide'), exact: true })
+    .click()
+  await expect
+    .poll(() =>
+      body.evaluate((root) => {
+        const { backgroundSize, backgroundColor } = getComputedStyle(root, '::before')
+        return { backgroundSize, backgroundColor }
+      }),
+    )
+    .toEqual({ backgroundSize: '0px 0px', backgroundColor: 'rgba(0, 0, 0, 0)' })
+  await expect(body).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+
+  await page.setViewportSize({ width: 1000, height: 520 })
+  await expect(body).toHaveCSS('background-color', 'rgb(20, 40, 60)')
+  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
+})
+
 test('preserves text on EPUB backdrops and adapts text below decorative artwork', async ({ page }) => {
   const backdrops = ['cover no-repeat', '100% 100% no-repeat', 'auto repeat']
     .map(

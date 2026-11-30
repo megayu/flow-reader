@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "Wykryj automatycznie",
 
+  "typography.background_images": "Obrazy tła",
+  "typography.background_images.description": "Po ich ukryciu strona przyjmuje kolor motywu tła. Ilustracje pozostają widoczne.",
+  "typography.background_images.hide": "Ukryj",
+  "typography.background_images.show": "Pokaż",
   "typography.copy_primary_font": "Kopiuj czcionkę główną",
   "typography.decrease_font_size": "Zmniejsz czcionkę",
   "typography.default_value": "Domyślna",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "Wybierz styl dekoracji strony.",
   "typography.page_appearance.divider": "Linia podziału",
   "typography.page_view": "Widok stron",
-  "typography.page_view.description": "Stosowane przy otwieraniu książki bez własnego ustawienia widoku.",
+  "typography.page_view.description": "Wybierz widok jednej lub dwóch stron.",
   "typography.page_view.double_page": "Dwie strony",
   "typography.page_view.single_page": "Jedna strona",
   "typography.primary_font": "Czcionka główna",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "Zastąp pozostałe czcionki rozdziału.",
   "typography.text_align": "Wyrównanie",
   "typography.text_align.default": "Domyślne",
-  "typography.text_align.description": "Stosowane przy otwieraniu książki bez własnego ustawienia wyrównania. Opcja domyślna zachowuje wyrównanie książki.",
+  "typography.text_align.description": "Zachowaj oryginalne wyrównanie książki lub wyjustuj tekst.",
   "typography.text_align.justify": "Wyjustuj",
   "typography.text_indent": "Wcięcie pierwszego wiersza",
   "typography.text_indent.description": "Ustaw wcięcie pierwszego wiersza jako wielokrotność rozmiaru czcionki.",

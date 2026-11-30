@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "Detección automática",
 
+  "typography.background_images": "Imágenes de fondo",
+  "typography.background_images.description": "Al ocultarlas, se muestra el color del tema de fondo. Las ilustraciones siguen visibles.",
+  "typography.background_images.hide": "Ocultar",
+  "typography.background_images.show": "Mostrar",
   "typography.copy_primary_font": "Copiar fuente principal",
   "typography.decrease_font_size": "Reducir tamaño de letra",
   "typography.default_value": "Predeterminado",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "Elige el estilo decorativo de la página.",
   "typography.page_appearance.divider": "Separador",
   "typography.page_view": "Vista de página",
-  "typography.page_view.description": "Se aplica al abrir un libro sin un ajuste de vista propio.",
+  "typography.page_view.description": "Elige una vista de una o dos páginas.",
   "typography.page_view.double_page": "Doble página",
   "typography.page_view.single_page": "Página individual",
   "typography.primary_font": "Fuente principal",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "Sustituye las demás fuentes del capítulo.",
   "typography.text_align": "Alineación",
   "typography.text_align.default": "Predeterminado",
-  "typography.text_align.description": "Se aplica al abrir un libro sin un ajuste de alineación propio. La opción predeterminada conserva la alineación del libro.",
+  "typography.text_align.description": "Mantén la alineación original del libro o usa texto justificado.",
   "typography.text_align.justify": "Justificado",
   "typography.text_indent": "Sangría de primera línea",
   "typography.text_indent.description": "Ajusta la sangría inicial como múltiplo del tamaño de fuente.",

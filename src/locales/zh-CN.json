@@ -379,6 +379,10 @@
 
   "translation.auto_detect": "自动检测",
 
+  "typography.background_images": "背景图",
+  "typography.background_images.description": "隐藏后页面使用背景主题的底色，插图照常显示。",
+  "typography.background_images.hide": "隐藏",
+  "typography.background_images.show": "显示",
   "typography.copy_primary_font": "复制主字体",
   "typography.decrease_font_size": "减小字号",
   "typography.default_value": "默认",
@@ -402,7 +406,7 @@
   "typography.page_appearance.description": "选择页面的装饰风格。",
   "typography.page_appearance.divider": "分隔",
   "typography.page_view": "视图",
-  "typography.page_view.description": "打开未单独设置视图的书籍时生效。",
+  "typography.page_view.description": "选择单页或双页阅读。",
   "typography.page_view.double_page": "双页",
   "typography.page_view.single_page": "单页",
   "typography.primary_font": "主字体",
@@ -412,7 +416,7 @@
   "typography.secondary_font.description": "替换章节的其余字体。",
   "typography.text_align": "对齐方式",
   "typography.text_align.default": "缺省",
-  "typography.text_align.description": "打开未单独设置对齐方式的书籍时生效。选择“缺省”会沿用原书的对齐方式。",
+  "typography.text_align.description": "沿用原书的对齐方式，或使用两端对齐。",
   "typography.text_align.justify": "两端",
   "typography.text_indent": "首行缩进",
   "typography.text_indent.description": "按字号倍数设置首行缩进。",
