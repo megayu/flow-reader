@@ -223,7 +223,6 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
         if (explicitNavigation.current !== request) return
         request.pending = false
         request.settledKey = tocItemIdentity(tab.currentNavItem)
-        lastScrolledKey.current = `${tab.id}:${request.settledKey}:${rows.length}`
       })
     },
     [rows, scrollToTocItem, tab],
@@ -231,23 +230,25 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
   const collapseStickyRow = useCallback(
     (item: INavItem) => {
       const index = rows.findIndex((row) => row.item === item)
-      const row = rows[index]
-      if (!row) return
+      if (index < 0) return
       scrollToTocItem(index, 'start')
       explicitNavigation.current = undefined
-      // Consume the collapse-induced auto-reveal so it cannot replace the parent's scroll anchor.
-      const remainingRows = rows.length - (row.endIndex - index)
+      // Keep the parent's scroll anchor while the current chapter remains in the tree.
+      const key = tocItemIdentity(tab.currentNavItem)
+      lastScrolledKey.current = key ? `${tab.id}:${key}` : undefined
       tab.toggleNavItem(item)
-      lastScrolledKey.current = `${tab.id}:${tocItemIdentity(tab.currentNavItem)}:${remainingRows}`
     },
     [rows, scrollToTocItem, tab],
   )
 
   useEffect(() => {
     if (!active) return
-    if (!currentKey || currentIndex < 0) return
+    if (!currentKey || currentIndex < 0) {
+      lastScrolledKey.current = undefined
+      return
+    }
 
-    const scrollKey = `${tab.id}:${currentKey}:${rows.length}`
+    const scrollKey = `${tab.id}:${currentKey}`
     const navigation = explicitNavigation.current
     if (navigation?.tab === tab && (navigation.pending || navigation.settledKey === currentKey)) {
       lastScrolledKey.current = scrollKey
@@ -259,7 +260,7 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
 
     lastScrolledKey.current = scrollKey
     scrollToTocItem(currentIndex)
-  }, [active, currentIndex, currentKey, rows.length, scrollToTocItem, tab])
+  }, [active, currentIndex, currentKey, scrollToTocItem, tab])
 
   return (
     <Pane
@@ -304,7 +305,7 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
 
             window.requestAnimationFrame(() => {
               if (!active) return
-              lastScrolledKey.current = `${tab.id}:${currentKey}:${rows.length}`
+              lastScrolledKey.current = `${tab.id}:${currentKey}`
               scrollToTocItem(currentIndex)
             })
           },

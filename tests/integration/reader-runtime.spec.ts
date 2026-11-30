@@ -2351,7 +2351,7 @@ test('long-book keeps TOC ancestors pinned and reveals a clicked ancestor from i
     element.scrollTop = 60 * 24
   })
   await expect.poll(async () => (await topLabels()).slice(0, 2)).toEqual(['TOC-VOLUME', 'TOC-PART-B'])
-  for (const sectionIndex of [0, 59]) {
+  for (const sectionIndex of [18, 59]) {
     await page.evaluate(async (index) => {
       const tab = (window as any).reader.focusedBookTab
       await tab.displaySectionStart(tab.sections[index])
@@ -2365,6 +2365,9 @@ test('long-book keeps TOC ancestors pinned and reveals a clicked ancestor from i
     expect(await page.evaluate(() => (window as any).reader.focusedBookTab.currentSection?.index)).toBe(sectionIndex)
     await expect(row('TOC-PART-B-1')).toHaveCount(0)
     await row('TOC-PART-B').locator('svg').click()
+    if (sectionIndex === 18) {
+      await expect.poll(async () => (await topLabels()).slice(0, 3)).toContain('TOC-PART-B-1')
+    }
   }
   await scroll.evaluate((element) => {
     element.scrollTop = 60 * 24
