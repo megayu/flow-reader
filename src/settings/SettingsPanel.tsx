@@ -18,7 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { TypographySettings } from '@/components/viewlets/TypographyView'
 import { openSupportedExternalUrl } from '@/externalLink'
-import { useAccentColor } from '@/hooks/theme/useSourceColor'
+import { useAccentColorPicker } from '@/hooks/theme/useAccentColorPicker'
 import { useLocale } from '@/hooks/useLocale'
 import { formatTranslation, useTranslation } from '@/hooks/useTranslation'
 import { type AppLocale, localeNames, type MessageKey } from '@/locales'
@@ -614,29 +614,18 @@ function SegmentedField<T extends string>({ value, options, onChange }: Segmente
 }
 
 const AccentColorSetting: React.FC = () => {
-  const { accentColor, setAccentColor } = useAccentColor()
   const [open, setOpen] = useState(false)
+  const accentPicker = useAccentColorPicker(() => setOpen(false))
   const t = useTranslation()
 
   return (
     <Item title={t('theme.source_color')} description={t('settings.accent_color.description')}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <ColorValueButton value={accentColor} />
+          <ColorValueButton value={accentPicker.value} />
         </PopoverTrigger>
         <PopoverContent side="bottom" align="end" sideOffset={8} collisionPadding={8} variant="bare" className="z-110">
-          <ColorPickerPopover
-            value={accentColor}
-            defaultValue="#0ea5e9"
-            onPreview={setAccentColor}
-            onApply={(next) => {
-              setAccentColor(next)
-              setOpen(false)
-            }}
-            onCancel={() => {
-              setOpen(false)
-            }}
-          />
+          <ColorPickerPopover {...accentPicker} />
         </PopoverContent>
       </Popover>
     </Item>

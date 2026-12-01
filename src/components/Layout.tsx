@@ -91,6 +91,7 @@ import { AppTooltip } from './AppTooltip'
 import { OverlayScroll, PaneView } from './base/PaneView'
 import { SplitView } from './base/SplitView'
 import { useSplitViewItem } from './base/splitViewContext'
+import type { ColorPickerPopoverHandle } from './ColorPickerPopover'
 import { ReadingStatusIcon } from './ReadingStatusIcon'
 import { Button as UiButton } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
@@ -385,6 +386,7 @@ function useFullscreenAction() {
 
 function PageActionBar({ settingsOpen, onSettingsOpenChange }: PageActionBarProps) {
   const [themeOpen, setThemeOpen] = useState(false)
+  const accentPickerRef = useRef<ColorPickerPopoverHandle>(null)
   const [viewMode, setViewMode] = useViewMode()
   const [zenMode, setZenMode] = useZenMode()
   const readerSnapshot = useReaderSnapshot()
@@ -498,8 +500,14 @@ function PageActionBar({ settingsOpen, onSettingsOpenChange }: PageActionBarProp
                   collisionPadding={8}
                   variant="bare"
                   className="rounded-xl"
+                  onPointerDownOutside={(event) => {
+                    const picker = accentPickerRef.current
+                    if (!picker) return
+                    event.preventDefault()
+                    picker.cancel()
+                  }}
                 >
-                  <ThemePanel onClose={() => setThemeOpen(false)} />
+                  <ThemePanel accentPickerRef={accentPickerRef} onClose={() => setThemeOpen(false)} />
                 </PopoverContent>
               </Popover>
             )

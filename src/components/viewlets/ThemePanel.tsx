@@ -1,26 +1,26 @@
 import clsx from 'clsx'
-import { type ComponentProps, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type Ref, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 
-import { useAccentColor } from '@/hooks/theme/useSourceColor'
+import { useAccentColorPicker } from '@/hooks/theme/useAccentColorPicker'
 import { useTranslation } from '@/hooks/useTranslation'
 import { type Settings, useSettings } from '@/state'
 import {
   type BackgroundPreset,
   backgroundPresets,
-  defaultAccentColor,
   defaultCustomBackgroundColor,
   isDarkPaletteColor,
   normalizePaletteColor,
   normalizeThemeConfiguration,
 } from '@/styles/theme'
 
-import { ColorPickerPopover } from '../ColorPickerPopover'
+import { ColorPickerPopover, type ColorPickerPopoverHandle } from '../ColorPickerPopover'
 import { ColorValueButton } from '../ColorValueButton'
 import { CAPTURE_EVENT_OPTIONS, useFrameEvent } from '../reader/useFrameEvent'
 import { OverlayLayer } from '../ui/overlay-hierarchy'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../ui/popover'
 
 interface ThemePanelProps {
+  accentPickerRef?: Ref<ColorPickerPopoverHandle>
   onClose?: () => void
 }
 
@@ -29,13 +29,14 @@ const swatchClassName =
 const swatchLabelClassName = 'min-w-0 text-center text-base leading-tight font-medium whitespace-nowrap'
 const swatchAccentClassName = 'mr-1 h-1.5 w-8 justify-self-end rounded-full'
 
-export const ThemePanel: React.FC<ThemePanelProps> = ({ onClose }) => {
+export const ThemePanel: React.FC<ThemePanelProps> = ({ accentPickerRef, onClose }) => {
   const [{ theme }, setSettings] = useSettings()
-  const { accentColor, setAccentColor } = useAccentColor()
   const t = useTranslation()
   const normalizedTheme = normalizeThemeConfiguration(theme)
   const [customPickerOpen, setCustomPickerOpen] = useState(false)
   const [accentPickerOpen, setAccentPickerOpen] = useState(false)
+  const accentPicker = useAccentColorPicker(() => setAccentPickerOpen(false))
+  const accentColor = accentPicker.value
   const panelRef = useRef<HTMLDivElement>(null)
   const previousThemeRef = useRef<Settings['theme'] | undefined>(undefined)
   const customSessionActiveRef = useRef(false)
@@ -200,18 +201,7 @@ export const ThemePanel: React.FC<ThemePanelProps> = ({ onClose }) => {
 
           {accentPickerOpen && (
             <OverlayLayer className="absolute bottom-0 left-full z-110 ml-2">
-              <ColorPickerPopover
-                value={accentColor}
-                defaultValue={defaultAccentColor}
-                onPreview={setAccentColor}
-                onApply={(color) => {
-                  setAccentColor(color)
-                  setAccentPickerOpen(false)
-                }}
-                onCancel={() => {
-                  setAccentPickerOpen(false)
-                }}
-              />
+              <ColorPickerPopover {...accentPicker} ref={accentPickerRef} />
             </OverlayLayer>
           )}
         </div>

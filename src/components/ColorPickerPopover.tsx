@@ -1,10 +1,11 @@
 import clsx from 'clsx'
 import { ClipboardPasteIcon, CopyIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { type Ref, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { HexColorPicker } from 'react-colorful'
 
 import { normalizeHexColor } from '../color'
 import { useTranslation } from '../hooks/useTranslation'
+import { defaultAccentColor } from '../styles/theme'
 import { copy } from '../utils'
 
 import { IconButton } from './IconButton'
@@ -13,9 +14,14 @@ import { Input } from './ui/input'
 
 const colorSlotCount = 9
 
+export interface ColorPickerPopoverHandle {
+  cancel(): void
+}
+
 interface ColorPickerPopoverProps {
   className?: string
   defaultValue: string
+  ref?: Ref<ColorPickerPopoverHandle>
   value: string
   onApply: (color: string) => void
   onCancel: () => void
@@ -25,17 +31,24 @@ interface ColorPickerPopoverProps {
 export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   className,
   defaultValue,
+  ref,
   value,
   onApply,
   onCancel,
   onPreview,
 }) => {
   const initialColorRef = useRef(normalizeHexColor(value) ?? defaultValue)
-  const normalizedDefault = normalizeHexColor(defaultValue) ?? '#0ea5e9'
+  const normalizedDefault = normalizeHexColor(defaultValue) ?? defaultAccentColor
   const [draft, setDraft] = useState(initialColorRef.current)
   const [input, setInput] = useState(initialColorRef.current)
   const [slots, setSlots] = useState<(string | undefined)[]>(() => Array.from({ length: colorSlotCount }))
   const t = useTranslation()
+
+  const cancel = () => {
+    if (value !== initialColorRef.current) onPreview(initialColorRef.current)
+    onCancel()
+  }
+  useImperativeHandle(ref, () => ({ cancel }))
 
   const slotItems = useMemo(
     () =>
@@ -140,14 +153,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
           <IconButton title={t('action.reset')} Icon={RotateCcwIcon} onClick={() => updateDraft(normalizedDefault)} />
         </div>
         <div className="flex justify-end gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              onPreview(initialColorRef.current)
-              onCancel()
-            }}
-          >
+          <Button variant="secondary" size="sm" onClick={cancel}>
             {t('action.cancel')}
           </Button>
           <Button size="sm" onClick={() => onApply(draft)}>
