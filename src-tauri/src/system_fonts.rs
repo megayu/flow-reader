@@ -10,30 +10,16 @@ use std::{collections::BTreeMap, fs::File, path::Path};
 #[serde(rename_all = "camelCase")]
 pub struct SystemFont {
     name: String,
-    #[serde(skip)]
+    key: String,
+    full: String,
+    width: f32,
+    weight_range: Option<[f32; 2]>,
     postscript: String,
-    source: FontSource,
     #[serde(skip_serializing_if = "Option::is_none")]
-    weight: Option<i32>,
+    native_family: Option<String>,
+    weight: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     style: Option<&'static str>,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-enum FontSource {
-    Family(String),
-    Local(String),
-}
-
-impl SystemFont {
-    fn sort_key(&self) -> (&str, bool, &str) {
-        (
-            &self.name,
-            matches!(self.source, FontSource::Local(_)),
-            &self.postscript,
-        )
-    }
 }
 
 fn visit_fonts(mut visit: impl FnMut(&FontRef, &Path, u32)) {
@@ -69,9 +55,6 @@ pub fn list() -> Vec<SystemFont> {
             }
         }));
     });
-    // Stable sort preserves file and collection index order for identical metadata.
-    fonts.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-    fonts.dedup_by(|a, b| a.name == b.name);
     fonts
 }
 
@@ -93,8 +76,8 @@ impl Names {
         }
     }
 
-    fn display(&self, variable: bool) -> Option<String> {
-        if !variable && !self.full.is_empty() {
+    fn full_name(&self) -> Option<String> {
+        if !self.full.is_empty() {
             return Some(self.full.clone());
         }
         let family = self.family();
@@ -106,7 +89,7 @@ impl Names {
         } else {
             &self.typographic_style
         };
-        if variable || style.is_empty() || style.eq_ignore_ascii_case("regular") || family.ends_with(style.as_str()) {
+        if style.is_empty() || style.eq_ignore_ascii_case("regular") || family.ends_with(style.as_str()) {
             Some(family.to_owned())
         } else {
             Some(format!("{family} {style}"))
@@ -163,8 +146,8 @@ pub fn resolve_legacy(value: &str) -> Option<String> {
         };
         if best != Some(rank) {
             best = Some(rank);
-            resolved = Some(candidate.name);
-        } else if resolved.as_ref() != Some(&candidate.name) {
+            resolved = Some(candidate.key);
+        } else if resolved.as_ref() != Some(&candidate.key) {
             resolved = None;
         }
     });
@@ -188,13 +171,8 @@ fn legacy_match(font: &FontRef, value: &str) -> Option<u8> {
             if family.is_empty() {
                 continue;
             }
-            if family == value && n.language().is_some_and(|tag| tag.split('-').next() == Some("en")) {
-                let attrs = font.attributes();
-                rank = Some(if attrs.weight.value() == 400.0 && attrs.style == Style::Normal {
-                    1
-                } else {
-                    2
-                });
+            if family == value {
+                rank = Some(1);
             } else if variable && let Some(style) = value.strip_prefix(&family).and_then(|s| s.strip_prefix(' ')) {
                 suffixes.insert(style);
             }
@@ -261,28 +239,43 @@ fn font_option(font: &FontRef, system_family: impl FnOnce() -> Option<String>) -
         .english_or_first()
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty());
-    let name = selected.and_then(|(_, n)| n.display(variable)).or_else(|| ps.clone())?;
+    let full = selected.and_then(|(_, n)| n.full_name()).or_else(|| ps.clone())?;
+    let name = selected
+        .map(|(_, n)| n.family())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&full)
+        .to_owned();
     let english_family = names
         .get("en-US")
-        .or_else(|| names.get("en"))
+        .into_iter()
+        .chain(names.get("en"))
+        .chain(names.iter().filter(|(tag, _)| tag.starts_with("en-")).map(|(_, n)| n))
         .map(Names::family)
-        .filter(|s| !s.is_empty());
+        .find(|s| !s.is_empty());
+    let key = english_family
+        .or_else(|| names.values().map(Names::family).find(|s| !s.is_empty()))
+        .unwrap_or(&name)
+        .to_owned();
+    let weight_range = font
+        .axes()
+        .get_by_tag(skrifa::Tag::new(b"wght"))
+        .map(|axis| [axis.min_value(), axis.max_value()]);
     // Named VF instances are not individually loadable via CSS local() on all WebViews.
-    let source = if variable {
-        FontSource::Family(system_family().unwrap_or_else(|| english_family.unwrap_or(&name).to_owned()))
-    } else {
-        FontSource::Local(ps.as_deref().unwrap_or(&name).to_owned())
-    };
+    let native_family = variable.then(|| system_family().unwrap_or_else(|| key.clone()));
     let attrs = font.attributes();
     let style = match attrs.style {
-        Style::Italic if !variable => Some("italic"),
-        Style::Oblique(_) if !variable => Some("oblique"),
+        Style::Italic => Some("italic"),
+        Style::Oblique(_) => Some("oblique"),
         _ => None,
     };
     Some(SystemFont {
         name,
-        source,
-        weight: (!variable).then(|| attrs.weight.value() as i32),
+        key,
+        full,
+        width: attrs.stretch.percentage(),
+        weight_range,
+        native_family,
+        weight: attrs.weight.value().clamp(1.0, 1000.0) as i32,
         style,
         postscript: ps.unwrap_or_default(),
     })
@@ -365,7 +358,7 @@ mod platform {
         let data = unsafe { memmap2::Mmap::map(&file) }.ok()?;
         let font = FontRef::from_index(&data, index).ok()?;
         font.fvar().ok()?;
-        Some(super::font_option(&font, || None)?.name)
+        Some(super::font_option(&font, || None)?.key)
     }
 
     pub fn files() -> Vec<PathBuf> {

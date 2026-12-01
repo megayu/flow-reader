@@ -1,5 +1,5 @@
 import { BookOpenIcon, CopyIcon, MinusIcon, PlusIcon, Settings2Icon, XIcon } from 'lucide-react'
-import { type ReactNode, useEffect, useId, useMemo, useRef } from 'react'
+import { type ComponentProps, type ReactNode, useEffect, useId, useMemo, useRef } from 'react'
 import { shallow } from 'zustand/shallow'
 
 import { RenditionSpread } from '@flow/epub-engine/rendition'
@@ -12,14 +12,7 @@ import {
   type TypographyConfiguration,
 } from '@/reader/configuration'
 import { resolveBookSpreadPolicy } from '@/reader/spreadPolicy'
-import {
-  cssString,
-  fontFaceCss,
-  loadSystemFontCatalog,
-  renderFamily,
-  type SystemFont,
-  useFontSelection,
-} from '@/reader/systemFonts'
+import { cssString, loadSystemFontCatalog, type SystemFont, useFontSelection } from '@/reader/systemFonts'
 import type { Settings } from '@/settings/configuration'
 import { SettingsItem } from '@/settings/SettingsItem'
 import { getTypographyDefaults, type SetterOrUpdater, useAppStore } from '@/state'
@@ -280,8 +273,14 @@ function TypographyFields({
   const t = useTranslation()
   const fontFamily = resolveTypographyValue(bookTypography.fontFamily, defaults.fontFamily)
   const secondaryFontFamily = resolveTypographyValue(bookTypography.secondaryFontFamily, defaults.secondaryFontFamily)
-  const { fonts: localFonts, primary, secondary } = useFontSelection(fontFamily, secondaryFontFamily)
-  const fontPreviewCss = useMemo(() => localFonts?.map(fontFaceCss).join('\n'), [localFonts])
+  const {
+    fonts: localFonts,
+    primary,
+    secondary,
+    primaryMissing,
+    secondaryMissing,
+  } = useFontSelection(fontFamily, secondaryFontFamily)
+  const fontPreviewCss = useMemo(() => localFonts?.map((font) => font.css).join('\n'), [localFonts])
   const selected = isGlobal ? defaults : bookTypography
   const clearValue = isGlobal ? undefined : null
   const getCurrentBodyBaseline = () => {
@@ -396,7 +395,8 @@ function TypographyFields({
       <NumberField {...numberProps('zoom')} min={1} max={ZOOM_MAX} step={0.1} baseValue={() => 1} />
       <FontField
         {...optionalFieldProps('fontFamily')}
-        value={primary?.name ?? fontFamily ?? ''}
+        value={primary?.key ?? fontFamily ?? ''}
+        missing={primaryMissing}
         fonts={localFonts}
         onChange={(value) => {
           setOptionalTypography('fontFamily', value || undefined)
@@ -404,8 +404,14 @@ function TypographyFields({
       />
       <FontField
         {...optionalFieldProps('secondaryFontFamily')}
-        value={secondary?.name ?? secondaryFontFamily ?? ''}
-        copyValue={primary?.name ?? ''}
+        value={secondary?.key ?? secondaryFontFamily ?? ''}
+        missing={secondaryMissing}
+        inputAction={{
+          Icon: CopyIcon,
+          label: t('typography.copy_primary_font'),
+          disabled: !fontFamily || fontFamily === secondaryFontFamily,
+          onClick: () => setOptionalTypography('secondaryFontFamily', fontFamily),
+        }}
         fonts={localFonts}
         onChange={(value) => {
           setOptionalTypography('secondaryFontFamily', value || undefined)
@@ -527,14 +533,16 @@ function FieldFrame({
 }
 
 interface FontFieldProps extends FieldFrameProps {
-  copyValue?: string
+  inputAction?: ComponentProps<typeof Combobox>['inputAction']
   value: string
+  missing: boolean
   fonts?: SystemFont[]
   onChange: (value: string) => void
 }
 
 const FontField: React.FC<FontFieldProps> = ({
-  copyValue,
+  inputAction,
+  missing,
   name,
   description,
   value,
@@ -552,18 +560,10 @@ const FontField: React.FC<FontFieldProps> = ({
         name={name}
         value={value}
         options={fonts ?? []}
+        missing={missing}
         placeholder={t(isGlobal ? 'typography.unset' : 'typography.default_value')}
         clearLabel={t('action.clear')}
-        inputAction={
-          copyValue !== undefined
-            ? {
-                disabled: !copyValue || copyValue === value,
-                Icon: CopyIcon,
-                label: t('typography.copy_primary_font'),
-                value: copyValue,
-              }
-            : undefined
-        }
+        inputAction={inputAction}
         emptyContent={t('typography.no_matching_fonts')}
         side="right"
         align="start"
@@ -574,7 +574,7 @@ const FontField: React.FC<FontFieldProps> = ({
         renderOption={(option) => (
           <span
             className="font-normal not-italic"
-            data-font-preview={cssString(renderFamily(option))}
+            data-font-preview={cssString(option.family)}
             ref={observeFontPreview}
           >
             {option.name}

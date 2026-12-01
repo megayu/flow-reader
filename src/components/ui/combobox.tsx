@@ -25,7 +25,7 @@ function getOptionLabel(option: { name: string }) {
   return option.name
 }
 
-interface ComboboxProps<T extends { name: string }> {
+interface ComboboxProps<T extends { name: string; key: string }> {
   align?: ComponentProps<typeof PopoverContent>['align']
   clearLabel: string
   collisionPadding?: ComponentProps<typeof PopoverContent>['collisionPadding']
@@ -36,9 +36,10 @@ interface ComboboxProps<T extends { name: string }> {
     disabled?: boolean
     Icon: LucideIcon
     label: string
-    value: string
+    onClick: () => void
   }
   name: string
+  missing?: boolean
   onLoadOptions?: () => unknown
   onValueChange: (value: string) => void
   options: readonly T[]
@@ -49,7 +50,7 @@ interface ComboboxProps<T extends { name: string }> {
   value: string
 }
 
-function Combobox<T extends { name: string }>({
+function Combobox<T extends { name: string; key: string }>({
   align = 'center',
   clearLabel,
   collisionPadding,
@@ -57,6 +58,7 @@ function Combobox<T extends { name: string }>({
   emptyContent,
   id,
   inputAction,
+  missing,
   name,
   onLoadOptions,
   onValueChange,
@@ -68,7 +70,8 @@ function Combobox<T extends { name: string }>({
   value,
 }: ComboboxProps<T>) {
   const listId = useId()
-  const [inputValue, setInputValue] = useState(value)
+  const label = options.find((option) => option.key === value)?.name ?? value
+  const [inputValue, setInputValue] = useState(label)
   const [open, setOpen] = useState(false)
   const [contentWidth, setContentWidth] = useState<number>()
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -80,8 +83,8 @@ function Combobox<T extends { name: string }>({
   const editingRef = useRef(false)
 
   useEffect(() => {
-    if (!editingRef.current) setInputValue(value)
-  }, [value])
+    if (!editingRef.current) setInputValue(label)
+  }, [label])
 
   const filteredOptions = useTextSearch(options, filtering ? inputValue : '', getOptionLabel)
 
@@ -90,7 +93,7 @@ function Combobox<T extends { name: string }>({
   useEffect(() => {
     if (!open || filtering) return
 
-    const selectedIndex = value ? options.findIndex((option) => option.name === value) : -1
+    const selectedIndex = value ? options.findIndex((option) => option.key === value) : -1
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : options.length ? 0 : -1)
   }, [filtering, open, options, value])
 
@@ -124,23 +127,23 @@ function Combobox<T extends { name: string }>({
   }, [onLoadOptions, open])
 
   const closePicker = useCallback(
-    (nextInput = value) => {
+    (nextInput = label) => {
       editingRef.current = false
       setInputValue(nextInput)
       setFiltering(false)
       setOpen(false)
       setActiveIndex(-1)
     },
-    [value],
+    [label],
   )
 
   const selectValue = useCallback(
     (nextValue: string) => {
-      closePicker(nextValue)
+      closePicker(options.find((option) => option.key === nextValue)?.name ?? nextValue)
       if (nextValue !== value) onValueChange(nextValue)
       inputRef.current?.blur()
     },
-    [closePicker, onValueChange, value],
+    [closePicker, onValueChange, options, value],
   )
 
   const moveActiveOption = useCallback(
@@ -198,6 +201,7 @@ function Combobox<T extends { name: string }>({
     >
       <PopoverAnchor virtualRef={anchorRef} />
       <Input
+        className={missing && inputValue === label ? 'text-destructive' : undefined}
         containerRef={anchorRef}
         ref={inputRef}
         name={name}
@@ -222,7 +226,7 @@ function Combobox<T extends { name: string }>({
         }}
         onValueChange={(nextValue) => {
           setInputValue(nextValue)
-          setFiltering(nextValue !== value)
+          setFiltering(nextValue !== label)
           setActiveIndex(-1)
           openPicker()
         }}
@@ -245,7 +249,7 @@ function Combobox<T extends { name: string }>({
           if (event.key === 'Enter' && activeOption) {
             event.preventDefault()
             event.stopPropagation()
-            selectValue(activeOption.name)
+            selectValue(activeOption.key)
           }
         }}
         after={
@@ -260,7 +264,9 @@ function Combobox<T extends { name: string }>({
                   event.preventDefault()
                 }}
                 onClick={() => {
-                  selectValue(inputAction.value)
+                  closePicker()
+                  inputAction.onClick()
+                  inputRef.current?.blur()
                 }}
               />
             )}
@@ -307,15 +313,15 @@ function Combobox<T extends { name: string }>({
             const active = index === activeIndex
             return (
               <button
-                key={option.name}
+                key={option.key}
                 ref={active ? scrollActiveOptionIntoView : undefined}
                 id={`${listId}-${index}`}
                 role="option"
-                aria-selected={option.name === value}
+                aria-selected={option.key === value}
                 type="button"
                 className={clsx(
                   'hover:bg-muted block min-h-9 w-full rounded-md px-3 py-1.5 text-left text-base leading-5 whitespace-nowrap',
-                  (active || option.name === value) && 'bg-muted',
+                  (active || option.key === value) && 'bg-muted',
                 )}
                 onMouseDown={(event) => {
                   event.preventDefault()
@@ -324,7 +330,7 @@ function Combobox<T extends { name: string }>({
                   setActiveIndex(index)
                 }}
                 onClick={() => {
-                  selectValue(option.name)
+                  selectValue(option.key)
                 }}
               >
                 {renderOption(option)}

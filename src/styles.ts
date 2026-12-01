@@ -20,7 +20,7 @@ import {
   notePopoverClass,
 } from './bodyText'
 import type { TypographyConfiguration } from './reader/configuration'
-import { cssString, fontFaceCss, renderFamily, type SystemFont } from './reader/systemFonts'
+import { cssString, type SystemFont } from './reader/systemFonts'
 import type { Settings } from './state'
 import { keys } from './utils'
 
@@ -176,12 +176,12 @@ export function updateCustomStyle(
 ) {
   if (!contents || !settings) return
 
-  const secondaryFamily = fonts.secondary && renderFamily(fonts.secondary)
-  const bodyTypography = pickBodyTypography(settings, fonts.primary && renderFamily(fonts.primary))
+  const secondaryFamily = fonts.secondary?.family ?? settings.secondaryFontFamily
+  const bodyTypography = pickBodyTypography(settings, fonts.primary?.family ?? settings.fontFamily)
   const hasBodyTypography = keys(bodyTypography).length > 0 || !!secondaryFamily
   const needsTextMarkers = hasBodyTypography || settings.hideEndnotes
-  let css = fontFaceCss(fonts.primary) || ' '
-  if (fonts.secondary !== fonts.primary) css += fontFaceCss(fonts.secondary)
+  let css = fonts.primary?.css || ' '
+  if (fonts.secondary !== fonts.primary) css += fonts.secondary?.css ?? ''
   const writingMode = view?.writingMode ?? contents.writingMode()
 
   css += createVerticalWritingCss(writingMode)

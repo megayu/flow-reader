@@ -621,11 +621,11 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
     () =>
       createTypographyLayoutSignature({
         ...typography,
-        fontFamily: primary?.name,
-        secondaryFontFamily: secondary?.name,
+        fontFamily: primary?.key ?? typography.fontFamily,
+        secondaryFontFamily: secondary?.key ?? typography.secondaryFontFamily,
         spread: currentSpread,
       }),
-    [currentSpread, primary?.name, secondary?.name, typography],
+    [currentSpread, primary?.key, secondary?.key, typography],
   )
   const frameWindows = useMemo(() => [...getBookTabFrameWindows(tab)], [tab, viewVersion])
   const activeFrameWindows = useMemo(() => (active ? frameWindows : []), [active, frameWindows])
