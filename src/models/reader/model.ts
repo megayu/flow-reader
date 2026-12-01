@@ -13,7 +13,8 @@ import { IS_SERVER } from '@/env'
 import { openSupportedExternalUrl } from '@/externalLink'
 import { normalizeHrefPath, safeDecodeHref, sameHref } from '@/noteLinks'
 import type { TypographyConfiguration } from '@/reader/configuration'
-import { applyEpubTextPalette, createEpubTextPalette, prepareEpubPageColors } from '@/reader/epubTextColor'
+import { setEpubBackgroundImagesHidden } from '@/reader/epubPageBackground'
+import { applyEpubTextPalette, createEpubTextPalette } from '@/reader/epubTextColor'
 import { emitReaderOpenError, type ReaderOpenErrorStage } from '@/reader/errorEvents'
 import { getTypographyDefaults, isRecentReadingEnabled, loadSettings, useAppStore } from '@/state'
 import {
@@ -1973,23 +1974,28 @@ export class BookTab {
     session.setBeforeLayout((contents, view) => {
       if (contents) contents.backgrounds.pageBackgroundPaint ??= {}
       this.onBeforeLayout?.(contents, view)
-      if (contents && view?.layout.name !== 'pre-paginated') prepareEpubPageColors(contents)
+      // On reflowable pages the reader needs the author's colors to compute the theme palette.
+      if (contents) contents.backgrounds.preserveAuthoredColors = view?.layout.name !== 'pre-paginated'
     }, this.layoutStyleSignature)
   }
 
-  updateReaderAppearance(contents?: Contents) {
-    const { settings, zenTypographyOverrides } = useAppStore.getState()
+  updateReaderBackgroundImages(frames = this.rendition?.getContents() ?? []) {
+    const { zenTypographyOverrides } = useAppStore.getState()
     const backgroundImages =
       zenTypographyOverrides[this.id]?.backgroundImages ??
       this.typographyConfiguration?.backgroundImages ??
       this.typographyDefaults.backgroundImages
     const hide = backgroundImages === 'hide'
-    const palette = createEpubTextPalette(settings.theme, hide)
-    if (contents) {
-      applyEpubTextPalette(contents, palette)
-      return
+    for (const frame of frames) {
+      if (!frame.destroyed) setEpubBackgroundImagesHidden(frame, hide)
     }
-    for (const frame of this.rendition?.getContents() ?? []) applyEpubTextPalette(frame, palette)
+  }
+
+  updateReaderTextColors(frames = this.rendition?.getContents() ?? []) {
+    const palette = createEpubTextPalette(useAppStore.getState().settings.theme)
+    for (const frame of frames) {
+      if (!frame.destroyed) applyEpubTextPalette(frame, palette)
+    }
   }
 
   resetLayoutPageState() {
@@ -2228,7 +2234,10 @@ export class BookTab {
     }
     this.setBeforeLayout()
     this.rendition.themes.setDefaultRules(defaultStyle)
-    this.rendition.hooks.content.register((contents) => this.updateReaderAppearance(contents))
+    this.rendition.hooks.content.register((contents) => {
+      this.updateReaderTextColors([contents])
+      this.updateReaderBackgroundImages([contents])
+    })
     this.rendition.hooks.render.register(() => {
       this.syncFrames()
     })

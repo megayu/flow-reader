@@ -1525,7 +1525,7 @@ test('hides page and element backgrounds without changing layout or illustration
 
   await expect(paintedPage).toHaveCSS('background-image', /cover_th\.jpg/)
   await expect(pageBackgrounds).toHaveCSS('opacity', '1')
-  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
   await expect(footer).toContainText(/\d/)
   const location = (await footer.textContent()) ?? ''
   const bounds = await text.boundingBox()
@@ -1560,11 +1560,11 @@ test('hides page and element backgrounds without changing layout or illustration
   await expect(panel).toHaveCSS('background-image', /cover_th\.jpg/)
   await expect(panel).not.toHaveCSS('background-size', '0px 0px')
   await expect(panel).toHaveCSS('padding-top', '30px')
-  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
   await expect(text).toHaveCSS('padding-top', '20px')
 })
 
-test('hides root pseudo-element page backgrounds while preserving image-filled text', async ({ page }) => {
+test('hides pseudo-element backgrounds regardless of size while preserving image-filled text', async ({ page }) => {
   await page.route('**/test-assets/epub/OPS/chapter_001.xhtml*', (route) =>
     route.fulfill({
       contentType: 'application/xhtml+xml',
@@ -1592,18 +1592,20 @@ test('hides root pseudo-element page backgrounds while preserving image-filled t
     .getByRole('button', { name: msg('typography.background_images.hide'), exact: true })
 
   await expect.poll(() => size('body', '::before')).not.toBe('0px 0px')
-  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+  const textColor = await text.evaluate((element) => getComputedStyle(element).color)
   await hide.click()
   await expect.poll(() => size('body', '::before')).toBe('0px 0px')
   await expect.poll(() => size('body', '::after')).not.toBe('0px 0px')
-  await expect.poll(() => size('html', '::after')).not.toBe('0px 0px')
-  await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect.poll(() => size('html', '::after')).toBe('0px 0px')
+  await expect(text).toHaveCSS('color', textColor)
   await hide.click()
   await expect.poll(() => size('body', '::before')).not.toBe('0px 0px')
-  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect.poll(() => size('html', '::after')).not.toBe('0px 0px')
+  await expect(text).toHaveCSS('color', textColor)
 })
 
-test('restores fixed-page colors when a resized page no longer has a background image', async ({ page }) => {
+test('preserves fixed-page colors when hiding or resizing a background image', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 1000 })
   await page.route('**/test-assets/epub/OPS/package.opf*', (route) =>
     route.fulfill({
@@ -1653,16 +1655,16 @@ test('restores fixed-page colors when a resized page no longer has a background 
         return { backgroundSize, backgroundColor }
       }),
     )
-    .toEqual({ backgroundSize: '0px 0px', backgroundColor: 'rgba(0, 0, 0, 0)' })
-  await expect(body).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+    .toEqual({ backgroundSize: '0px 0px', backgroundColor: 'rgb(0, 0, 0)' })
+  await expect(body).toHaveCSS('background-color', 'rgb(20, 40, 60)')
+  await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
 
   await page.setViewportSize({ width: 1000, height: 520 })
   await expect(body).toHaveCSS('background-color', 'rgb(20, 40, 60)')
   await expect(text).toHaveCSS('color', 'rgb(255, 255, 255)')
 })
 
-test('preserves text on EPUB backdrops and adapts text below decorative artwork', async ({ page }) => {
+test('adapts EPUB text over images and uses the midpoint color of gradients', async ({ page }) => {
   const backdrops = ['cover no-repeat', '100% 100% no-repeat', 'auto repeat']
     .map(
       (size) =>
@@ -1680,6 +1682,10 @@ test('preserves text on EPUB backdrops and adapts text below decorative artwork'
   </h2>
   <p id="on-label" style="color:#273b34; background:url(heading-art.svg) center / contain no-repeat">On a label</p>
   ${backdrops}
+  <div style="background-image:linear-gradient(to bottom, transparent, white)">
+    <p id="dark-on-gradient" style="color:#101010">Dark on gradient</p>
+    <p id="light-on-gradient" style="color:white">Light on gradient</p>
+  </div>
 </body></html>`,
     }),
   )
@@ -1695,10 +1701,24 @@ test('preserves text on EPUB backdrops and adapts text below decorative artwork'
   await page.getByRole('button', { name: msg('theme.preset.tarn') }).click()
   await expect(frame.locator('#decoration')).not.toHaveCSS('background-color', 'rgb(255, 255, 255)')
   await expect(frame.locator('#below-decoration')).not.toHaveCSS('color', 'rgb(39, 59, 52)')
-  await expect(frame.locator('#on-label')).toHaveCSS('color', 'rgb(39, 59, 52)')
+  await expect(frame.locator('#on-label')).not.toHaveCSS('color', 'rgb(39, 59, 52)')
   for (const text of await frame.locator('.on-backdrop').all()) {
-    await expect(text).toHaveCSS('color', 'rgb(39, 59, 52)')
+    await expect(text).not.toHaveCSS('color', 'rgb(39, 59, 52)')
   }
+  const darkText = frame.locator('#dark-on-gradient')
+  await expect(darkText).toHaveCSS('color', 'rgb(16, 16, 16)')
+  await expect(frame.locator('#light-on-gradient')).not.toHaveCSS('color', 'rgb(255, 255, 255)')
+  await page
+    .locator('.ActivityBar')
+    .getByRole('button', { name: msg('typography.title'), exact: true })
+    .click()
+  const hide = page
+    .locator('.SideBar')
+    .getByRole('button', { name: msg('typography.background_images.hide'), exact: true })
+  await hide.click()
+  await expect(darkText).toHaveCSS('color', 'rgb(16, 16, 16)')
+  await hide.click()
+  await expect(darkText).toHaveCSS('color', 'rgb(16, 16, 16)')
 })
 
 test('adapts EPUB text to solid reading themes and preserves authored artwork', async ({ page }) => {
@@ -1826,9 +1846,9 @@ test('adapts EPUB text to solid reading themes and preserves authored artwork', 
     await (window as any).reader.focusedBookTab.displayBookLink('chapter_002.xhtml')
   })
   const artwork = pane.locator('iframe').filter({ visible: true }).last().contentFrame()
-  await expect(artwork.locator('#artwork-text')).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(artwork.locator('#artwork-text')).not.toHaveCSS('color', 'rgb(255, 255, 255)')
   await expect(artwork.locator('body')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  await expect(artwork.locator('body')).toHaveCSS('background-image', /cover_th\.jpg/)
+  await expect(artwork.locator('flow-page-backgrounds div').first()).toHaveCSS('background-image', /cover_th\.jpg/)
 })
 
 test('[scriptless-xhtml] blocks scripts when an authored comment resembles a head tag', async ({ page }) => {

@@ -9,12 +9,6 @@ import {
 } from '@/styles/theme'
 
 import { compressEpubBackground, findUnusedEpubBackground, separateNearEpubBackground } from './epubBackgroundColor'
-import {
-  hidePageBackgrounds,
-  prepareBackgroundImage,
-  readPageBackgrounds,
-  restoreBackgroundImages,
-} from './epubPageBackground'
 
 const htmlNamespace = 'http://www.w3.org/1999/xhtml'
 const paintAttributes = {
@@ -62,7 +56,7 @@ const layoutBackgroundTags = new Set([
 ])
 
 type Color = [red: number, green: number, blue: number, alpha: number]
-type Palette = { background: string; foreground: string; dark: boolean; hideBackgroundImages: boolean }
+type Palette = { background: string; foreground: string; dark: boolean }
 type Background = {
   parent: Background | undefined
   local: Color | null
@@ -81,14 +75,12 @@ type TextStyle = {
   element: HTMLElement
   parent?: TextStyle
   background: Background | undefined
-  hasTextBackdrop: boolean
   color: Color | undefined
   authored: string
   appliedColor?: string
   shadowColor?: Color
 }
 type PreparedPage = {
-  adaptText?: boolean
   palette?: Palette
   styles?: ReturnType<typeof readPageStyles>
   paintStylesheet?: HTMLStyleElement
@@ -167,26 +159,13 @@ function createPagePaint(document: Document) {
 
 type PagePaint = ReturnType<typeof createPagePaint>
 
-export function createEpubTextPalette(theme: ThemeConfiguration | undefined, hideBackgroundImages = false): Palette {
+export function createEpubTextPalette(theme: ThemeConfiguration | undefined): Palette {
   const tokens = createFlowThemeTokens(theme)
   return {
     background: tokens['--flow-bg-content'],
     foreground: tokens['--flow-text'],
     dark: normalizeThemeConfiguration(theme).scheme === 'dark',
-    hideBackgroundImages,
   }
-}
-
-export function prepareEpubPageColors(contents: Contents) {
-  const { document } = contents
-  if (!document.body || !document.defaultView) return
-  const page = preparedPages.get(contents) ?? {}
-  if (page.adaptText) return
-
-  // The engine still fits and paints authored images.
-  contents.backgrounds.preserveAuthoredColors = true
-  page.adaptText = true
-  preparedPages.set(contents, page)
 }
 
 function parseCssColor(document: Document) {
@@ -234,24 +213,29 @@ function composite(color: Color, background: Color): Color {
   ]
 }
 
-function hasPaintedColumns(
-  table: HTMLElement,
-  view: Window,
-  readColor: ReturnType<typeof parseCssColor>,
-  readImage: (style: CSSStyleDeclaration) => string,
-) {
-  const paints = (style: CSSStyleDeclaration) =>
-    !style.backgroundClip.includes('text') && (readImage(style) !== 'none' || !!readColor(style.backgroundColor)?.[3])
+function readBackgroundColor(style: CSSStyleDeclaration, readColor: ReturnType<typeof parseCssColor>) {
+  if (style.backgroundClip.includes('text')) return transparent
+  const solid = readColor(style.backgroundColor) ?? transparent
+  // Use the first and last computed stops as a single representative background color.
+  const gradient = /(?:^|,\s*)(?:repeating-)?(?:linear|radial|conic)-gradient\(((?:[^()]|\([^()]*\))*)\)/.exec(
+    style.backgroundImage,
+  )
+  const stops = gradient?.[1]?.match(/\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\([^()]*\)/g)
+  if (!stops || stops.length < 2) return solid
+  const midpoint = readColor(`color-mix(in srgb, ${stops[0]}, ${stops.at(-1)})`)
+  return midpoint ? composite(midpoint, solid) : solid
+}
 
+function hasPaintedColumns(table: HTMLElement, view: Window, readColor: ReturnType<typeof parseCssColor>) {
+  const paints = (style: CSSStyleDeclaration) =>
+    style.display !== 'none' && readBackgroundColor(style, readColor)[3] > 0
   for (const column of table.children) {
     if (column.localName !== 'col' && column.localName !== 'colgroup') continue
     const style = view.getComputedStyle(column)
     if (style.display === 'none') continue
     if (paints(style)) return true
     for (const child of column.children) {
-      if (child.localName !== 'col') continue
-      const style = view.getComputedStyle(child)
-      if (style.display !== 'none' && paints(style)) return true
+      if (child.localName === 'col' && paints(view.getComputedStyle(child))) return true
     }
   }
   return false
@@ -271,10 +255,8 @@ function readCenteredShadowColor(style: CSSStyleDeclaration, readColor: ReturnTy
   if (color?.[3]) return color
 }
 
-function readPageStyles(contents: Contents, hide: boolean, adaptText: boolean) {
-  const { document } = contents
-  const { body, defaultView: view } = document
-  const readColor = parseCssColor(document)
+function collectPageElements(document: Document) {
+  const { body } = document
   const textElements = new Set<HTMLElement>()
   const ancestors = new Set<Element>([body])
   const includeAncestors = (element: Element) => {
@@ -282,8 +264,14 @@ function readPageStyles(contents: Contents, hide: boolean, adaptText: boolean) {
       ancestors.add(current)
     }
   }
-  const text = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
-  for (let node = adaptText || hide ? text.nextNode() : null; node; node = text.nextNode()) {
+  const content = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+  for (let node = content.nextNode(); node; node = content.nextNode()) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const element = node as Element
+      if (element.namespaceURI === htmlNamespace && layoutBackgroundTags.has(element.localName))
+        includeAncestors(element)
+      continue
+    }
     const element = node.parentElement
     if (
       !element ||
@@ -297,94 +285,56 @@ function readPageStyles(contents: Contents, hide: boolean, adaptText: boolean) {
     includeAncestors(element)
   }
 
+  return { textElements, ancestors }
+}
+
+function readPageStyles(document: Document) {
+  const { body, defaultView: view } = document
+  const readColor = parseCssColor(document)
+  const { textElements, ancestors } = collectPageElements(document)
   const rootStyle = view!.getComputedStyle(document.documentElement)
   const bodyStyle = view!.getComputedStyle(body)
-  const candidates = readPageBackgrounds(document, rootStyle, bodyStyle)
-  const elements = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT)
-  if (textElements.size) {
-    for (let node = elements.nextNode(); node; node = elements.nextNode()) {
-      const element = node as Element
-      if (element.namespaceURI === htmlNamespace && layoutBackgroundTags.has(element.localName))
-        includeAncestors(element)
-    }
-  }
-  const hiding =
-    hide && !!contents.backgrounds.pageBackgroundPaint && !!view?.CSSStyleSheet && 'adoptedStyleSheets' in document
-  const styles = {
-    hasBackgroundImages: candidates.length > 0 || rootStyle.backgroundImage !== 'none',
-    hiddenImage: hiding && candidates.length > 0,
-    text: [] as TextStyle[],
-    backgrounds: [] as Background[],
-  }
-  function readImage(style: CSSStyleDeclaration) {
-    if (style.backgroundImage === 'none') return 'none'
-    if (!hiding || style.backgroundClip.includes('text')) return style.backgroundImage
-    styles.hiddenImage = true
-    return 'none'
-  }
-  const pageHasTextBackdrop = !hiding && candidates.length > 0
-  if (hiding && rootStyle.backgroundImage !== 'none') prepareBackgroundImage(document.documentElement, rootStyle)
-  const rootColor = readColor(rootStyle.backgroundColor) ?? transparent
-  const bodyColor = readColor(bodyStyle.backgroundColor) ?? transparent
-  const originalPage = pageHasTextBackdrop ? null : composite(bodyColor, rootColor)
+  const text: TextStyle[] = []
+  const backgrounds: Background[] = []
+  const rootColor = readBackgroundColor(rootStyle, readColor)
+  const bodyColor = readBackgroundColor(bodyStyle, readColor)
+  const originalPage = composite(bodyColor, rootColor)
 
   const inherited = new Map<
     Element,
-    { background?: Background; authored?: Color | null; table?: Background; text?: TextStyle; hasTextBackdrop: boolean }
+    { background?: Background; authored?: Color | null; table?: Background; text?: TextStyle }
   >()
-  elements.currentNode = body
-  for (let node: Node | null = body; node; node = elements.nextNode()) {
+  const elements = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT)
+  for (let node: Node | null = textElements.size ? body : null; node; node = elements.nextNode()) {
     const element = node as HTMLElement
-    const analyzeText = textElements.size > 0 && ancestors.has(element) && element.namespaceURI === htmlNamespace
-    if (!analyzeText && !hiding && styles.hasBackgroundImages) {
-      if (!textElements.size) break
-      continue
-    }
+    if (!ancestors.has(element) || element.namespaceURI !== htmlNamespace) continue
     const computed = element === body ? bodyStyle : view!.getComputedStyle(element)
-    if (computed.backgroundImage !== 'none') {
-      styles.hasBackgroundImages = true
-      if (hiding && element.style) prepareBackgroundImage(element, computed)
-    }
-    if (!analyzeText) continue
-    const parent =
-      element === body
-        ? { authored: originalPage, hasTextBackdrop: pageHasTextBackdrop }
-        : inherited.get(element.parentElement!)
+    const parent = element === body ? { authored: originalPage } : inherited.get(element.parentElement!)
     if (!parent) continue
 
     // Include hidden endnotes so revealing them needs no rescan or observer.
     let { background, authored, table } = parent
-    const backgroundImage = readImage(computed)
     const layoutPaint = element !== body && !computed.backgroundClip.includes('text')
-    const hasImageResource = layoutPaint && /^url\("(?:[^"\\]|\\.)*"\)$/.test(backgroundImage)
-    let local: Color | null = transparent
-    if (layoutPaint) {
-      local =
-        backgroundImage === 'none' || hasImageResource ? (readColor(computed.backgroundColor) ?? transparent) : null
-    }
-    const hasTextBackdrop =
-      parent.hasTextBackdrop ||
-      (hasImageResource &&
-        (computed.backgroundSize === 'cover' ||
-          computed.backgroundSize === '100% 100%' ||
-          computed.backgroundRepeat === 'repeat' ||
-          computed.backgroundRepeat === 'repeat repeat' ||
-          (computed.backgroundSize === 'contain' && textElements.has(element))))
+    const local = element === body ? transparent : readBackgroundColor(computed, readColor)
     const isTable = element.localName === 'table'
-    const preservesColumnPaint = isTable && hasPaintedColumns(element, view!, readColor, readImage)
+    const preservesColumnPaint = isTable && hasPaintedColumns(element, view!, readColor)
     const rowTable = layoutPaint && element.localName === 'tr' ? table : undefined
     let authoredPaper: Color | undefined
-    if (preservesColumnPaint && local && local[3] < 1 && authored) {
+    if (preservesColumnPaint && local[3] < 1 && authored) {
       // Keep the original paper behind translucent areas. An unpainted book starts on white paper.
       authoredPaper = composite(local, composite(authored, [255, 255, 255, 1]))
     }
-    const rowSource = rowTable && local?.[3] === 0 ? authored : local
+    const rowSource = rowTable && local[3] === 0 ? authored : local
     const source = preservesColumnPaint ? authoredPaper : rowSource
-    const hasOwnBackground = !local || local[3] > 0
-    const canRecolor = !hasTextBackdrop && source?.[3] === 1 && layoutBackgroundTags.has(element.localName)
+    const hasOwnBackground = local[3] > 0
+    const canRecolor = source?.[3] === 1 && layoutBackgroundTags.has(element.localName)
     if (hasOwnBackground || canRecolor || isTable) {
       // Column paint lies outside the cell's ancestor chain. Preserve it as authored artwork.
-      const next: Background = { parent: background, local: preservesColumnPaint ? null : local, rendered: null }
+      const next: Background = {
+        parent: background,
+        local: preservesColumnPaint ? null : local,
+        rendered: null,
+      }
       if (canRecolor) {
         const authoredHex = colorHex(source)
         const rowColors = rowTable ? (rowTable.tableColors ??= new Map()) : undefined
@@ -397,14 +347,13 @@ function readPageStyles(contents: Contents, hide: boolean, adaptText: boolean) {
         }
       }
       if (preservesColumnPaint) authored = null
-      else if (hasOwnBackground)
-        authored = local?.[3] === 1 ? local : local && authored ? composite(local, authored) : null
+      else if (hasOwnBackground) authored = local[3] === 1 ? local : authored ? composite(local, authored) : null
       if (isTable) {
         next.authoredTableColor = authored?.[3] === 1 ? authored : undefined
         if (preservesColumnPaint) next.preservesColumnPaint = true
         table = next
       }
-      styles.backgrounds.push(next)
+      backgrounds.push(next)
       if (hasOwnBackground || canRecolor || preservesColumnPaint) background = next
     }
 
@@ -414,19 +363,17 @@ function readPageStyles(contents: Contents, hide: boolean, adaptText: boolean) {
         element,
         parent: parent.text,
         background,
-        hasTextBackdrop,
         color: readColor(computed.color),
         authored: computed.color,
       }
-      if (!hasTextBackdrop && (!background || background.local) && nearestText.color?.[3]) {
+      if (nearestText.color?.[3]) {
         nearestText.shadowColor = readCenteredShadowColor(computed, readColor)
       }
-      styles.text.push(nearestText)
+      text.push(nearestText)
     }
-    inherited.set(element, { background, authored, table, text: nearestText, hasTextBackdrop })
+    inherited.set(element, { background, authored, table, text: nearestText })
   }
-  if (hiding && styles.hasBackgroundImages) hidePageBackgrounds(contents, candidates)
-  return styles
+  return { text, backgrounds }
 }
 
 function colorHex([red, green, blue]: Color) {
@@ -511,39 +458,27 @@ function applyBackgrounds(
   }
 }
 
-function restorePagePalette(document: Document, page: PreparedPage) {
-  page.paintStylesheet?.remove()
-  page.paintStylesheet = undefined
-
-  for (const root of [document.documentElement, document.body]) clearPaint(root, 'background-color')
-  for (const { override } of page.styles?.backgrounds ?? []) {
-    if (override) clearPaint(override.element, 'background-color')
-  }
-  for (const { element } of page.styles?.text ?? []) {
-    clearPaint(element, 'color')
-    clearPaint(element, 'text-shadow')
-  }
-  page.styles = undefined
-}
-
 function applyPagePalette(document: Document, page: PreparedPage, palette: Palette) {
   const styles = page.styles
-  if (!styles || (!page.adaptText && !styles.hiddenImage))
-    return writePagePaint(document, page, defaultTextRule(palette.foreground))
-  if (!styles.text.length && !styles.hiddenImage) return
+  if (!styles) return writePagePaint(document, page, defaultTextRule(palette.foreground))
+  if (!styles.text.length) return
   const paint = createPagePaint(document)
   for (const root of [document.documentElement, document.body]) paint.set(root, 'background-color', 'transparent')
   const readColor = parseCssColor(document)
   const themeBackground = readColor(palette.background)
   if (!themeBackground) return
   applyBackgrounds(styles.backgrounds, themeBackground, palette.dark, readColor, paint)
+  applyTextColors(styles.text, themeBackground, palette, paint)
+  writePagePaint(document, page, defaultTextRule(palette.foreground) + paint.rules())
+}
 
+function applyTextColors(textStyles: TextStyle[], themeBackground: Color, palette: Palette, paint: PagePaint) {
   const mappedColors = new Map<string, string | undefined>()
-  for (const text of styles.text) {
-    const { element, color, background, hasTextBackdrop } = text
+  for (const text of textStyles) {
+    const { element, color, background } = text
     let next: string | undefined
-    const surface = background ? background.rendered : themeBackground
-    if (!hasTextBackdrop && color?.[3] && surface) {
+    const surface = background?.rendered ?? themeBackground
+    if (color?.[3]) {
       const surfaceHex = colorHex(surface)
       const key = `${text.authored}|${surfaceHex}`
       if (!mappedColors.has(key)) {
@@ -560,17 +495,15 @@ function applyPagePalette(document: Document, page: PreparedPage, palette: Palet
       }
     }
     // Protect local text from the theme default and from adjusted ancestors.
-    const usesLocalSurface = hasTextBackdrop || background !== undefined
+    const usesLocalSurface = background !== undefined
     const inheritsDefaultInk = text.authored === 'rgb(0, 0, 0)'
     if (!next && (text.parent?.appliedColor || (usesLocalSurface && inheritsDefaultInk))) next = text.authored
     paint.set(element, 'color', next)
     text.appliedColor = next
   }
-  writePagePaint(document, page, defaultTextRule(palette.foreground) + paint.rules())
 }
 
 export function applyEpubTextPalette(contents: Contents, palette: Palette) {
-  if (contents.destroyed) return
   const { document } = contents
   let page = preparedPages.get(contents)
   if (!page) {
@@ -578,23 +511,17 @@ export function applyEpubTextPalette(contents: Contents, palette: Palette) {
     preparedPages.set(contents, page)
   }
   const previous = page.palette
-  page.palette = palette
-  const reread =
-    !previous ||
-    (page.styles?.hasBackgroundImages !== false && previous.hideBackgroundImages !== palette.hideBackgroundImages)
-  if (
-    !reread &&
+  if (!page.styles && contents.backgrounds.preserveAuthoredColors && document.body && document.defaultView) {
+    page.paintStylesheet?.remove()
+    page.paintStylesheet = undefined
+    page.styles = readPageStyles(document)
+  } else if (
     previous?.background === palette.background &&
     previous.foreground === palette.foreground &&
     previous.dark === palette.dark
-  )
+  ) {
     return
-  if (reread && document.body && document.defaultView) {
-    if (previous) {
-      restorePagePalette(document, page)
-      restoreBackgroundImages(contents)
-    }
-    page.styles = readPageStyles(contents, palette.hideBackgroundImages, !!page.adaptText)
   }
   applyPagePalette(document, page, palette)
+  page.palette = palette
 }

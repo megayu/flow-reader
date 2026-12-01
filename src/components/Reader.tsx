@@ -771,8 +771,12 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
 
   useLayoutEffect(() => {
     if (!rendition) return
-    tab.updateReaderAppearance()
-  }, [tab, rendition, theme, hideBackgroundImages])
+    tab.updateReaderTextColors()
+  }, [tab, rendition, theme])
+
+  useLayoutEffect(() => {
+    if (rendition) tab.updateReaderBackgroundImages()
+  }, [tab, rendition, hideBackgroundImages])
 
   useBookPaneWheelNavigation({
     active,
