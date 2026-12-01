@@ -94,8 +94,9 @@ attributes may remain when they add no Flow-specific state or code.
 
 - Treat EPUB/TXT typography as a separate user-controlled system.
 - Never feed app font tokens into book typography or pagination.
-- App UI changes must not alter iframe content, column width, pagination, or stored
-  book typography.
+- Keep application typography and component styles isolated from book content and
+  stored book typography. Apply reading-theme colors through the existing reader
+  paint path while preserving pagination inputs and the active reading position.
 
 ## Geometry and Spacing
 
@@ -215,12 +216,12 @@ Use the 2, 4, 6, 8, 10, 12, 16, and 20 px spacing rhythm:
   indicator.
 - Keep the library sidebar and reader sidebar at a 240 px default and 160 px
   minimum. Persist their widths independently in the window UI state.
-- Keep the library list pane at a 220 px default and 120 px minimum. Keep the
-  definitions pane at a 120 px default and 72 px minimum. Let the reader TOC and
-  annotations panes consume the remaining height with their existing 160 px
-  minimum instead of inventing a second preferred height.
-- Keep pane headers at 28 px and preserve established default, collapsed, and saved
-  pane heights.
+- Default the library list pane to 220 px and the definitions pane to 120 px. Let
+  the reader TOC and annotations panes consume the remaining height in their splits.
+- Keep pane headers at 28 px. Allow the divider between stacked panes to bring
+  either pane down to the header height while preserving its expanded state.
+  Clicking the header toggles expansion separately and restores any saved height
+  on reopening.
 - Keep dividers visually thin while retaining their established pointer capture
   area. Dragging must start on the first press, remain continuous, and save the
   resulting size.
@@ -282,6 +283,10 @@ Every supported state must keep dimensions and sibling positions stable:
 
 Use more than a barely perceptible color shift when two adjacent states otherwise
 look the same. Do not add effects that communicate no state.
+
+Evaluate color-based state distinction using the default theme and built-in presets
+with their default accent colors. Apply custom background and accent selections as
+chosen, with their resulting color combinations left to the user’s judgment.
 
 ## Motion and Runtime Cost
 
