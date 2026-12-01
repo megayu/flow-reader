@@ -374,6 +374,8 @@
   "theme.title": "Тема фона",
 
   "toc.hide_chapter_count": "Скрывать общее число подразделов",
+  "toc.search": "Поиск по оглавлению",
+  "toc.search_results": "Результаты ({1})",
   "toc.show_chapter_count": "Показывать общее число подразделов",
   "toc.title": "Оглавление",
 

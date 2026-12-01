@@ -374,6 +374,8 @@
   "theme.title": "Background theme",
 
   "toc.hide_chapter_count": "Hide subchapter totals",
+  "toc.search": "Search table of contents",
+  "toc.search_results": "{1} results",
   "toc.show_chapter_count": "Show subchapter totals",
   "toc.title": "Table of contents",
 

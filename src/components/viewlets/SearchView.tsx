@@ -16,11 +16,11 @@ import { useTranslation } from '@/hooks/useTranslation'
 import { type IMatch, reader, useReaderSnapshot } from '@/models/reader'
 import { loadBookSearchExcerpts } from '@/storage'
 
-import { readerPageTooltipContentStyle } from '../appTooltipStyles'
 import { OverlayScroll, PaneView, type PaneViewProps } from '../base/PaneView'
 import { IconButton } from '../IconButton'
-import { Row } from '../Row'
 import { Input } from '../ui/input'
+
+import { SearchResultRow } from './SearchResultRow'
 
 // When inputting with IME and storing state in `valtio`,
 // unexpected rendering with `e.target.value === ''` occurs,
@@ -292,8 +292,7 @@ const ResultRow: React.FC<ResultRowProps> = ({ result, depth, sectionIndex, href
   description = description?.trim()
 
   return (
-    <Row
-      title={description ? `${description} / ${excerpt}` : excerpt}
+    <SearchResultRow
       label={excerpt}
       description={description}
       depth={depth}
@@ -302,7 +301,6 @@ const ResultRow: React.FC<ResultRowProps> = ({ result, depth, sectionIndex, href
       expanded={expanded}
       subitems={offsets ?? subitems}
       badge={isGroup}
-      tooltipContentStyle={readerPageTooltipContentStyle}
       {...(!isGroup && {
         onClick: () => {
           if (tab) {
@@ -339,7 +337,7 @@ const ResultRow: React.FC<ResultRowProps> = ({ result, depth, sectionIndex, href
           />
         )
       )}
-    </Row>
+    </SearchResultRow>
   )
 }
 

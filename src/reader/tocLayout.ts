@@ -10,6 +10,10 @@ export interface TocLayoutRow {
   endIndex: number
 }
 
+export function tocItemIdentity(item?: Pick<INavItem, 'id' | 'href' | 'label'>) {
+  return item && (item.id || item.href || item.label)
+}
+
 export function flattenToc(nodes: INavItem[] = []): TocLayoutRow[] {
   const rows: TocLayoutRow[] = []
   const stack = nodes.map((item) => ({ item, parentIndex: -1, depth: 1 })).reverse()

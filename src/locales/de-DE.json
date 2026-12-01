@@ -374,6 +374,8 @@
   "theme.title": "Farbschema",
 
   "toc.hide_chapter_count": "Anzahl der Unterkapitel ausblenden",
+  "toc.search": "Inhaltsverzeichnis durchsuchen",
+  "toc.search_results": "Treffer ({1})",
   "toc.show_chapter_count": "Anzahl der Unterkapitel anzeigen",
   "toc.title": "Inhaltsverzeichnis",
 

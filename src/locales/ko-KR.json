@@ -374,6 +374,8 @@
   "theme.title": "배경 테마",
 
   "toc.hide_chapter_count": "하위 장 총수 숨기기",
+  "toc.search": "목차 검색",
+  "toc.search_results": "검색 결과 {1}개",
   "toc.show_chapter_count": "하위 장 총수 표시",
   "toc.title": "목차",
 

@@ -1,17 +1,26 @@
 import clsx from 'clsx'
-import { FoldVerticalIcon, ListOrderedIcon, LocateFixedIcon, UnfoldVerticalIcon } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react'
+import { FoldVerticalIcon, ListOrderedIcon, LocateFixedIcon, SearchIcon, UnfoldVerticalIcon } from 'lucide-react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSnapshot } from 'valtio'
 
 import { compareBookDisplayTitle, getBookDisplayTitle, getBookTooltip } from '@/book'
 import { useLibrary } from '@/hooks/useLibrary'
 import { LIST_ITEM_SIZE, useListSize } from '@/hooks/useList'
 import { useTranslation } from '@/hooks/useTranslation'
-import { type BookTab, completeTabOpen, type INavItem, reader, useReaderSnapshot } from '@/models/reader'
+import { LibraryFilterInput } from '@/library/LibraryFilterInput'
+import {
+  type BookTab,
+  completeTabOpen,
+  getBookTabFrameWindows,
+  type INavItem,
+  reader,
+  useReaderSnapshot,
+} from '@/models/reader'
 import { sameHref } from '@/noteLinks'
+import { isReaderShortcutTargetBlocked } from '@/reader/shortcuts'
 import { getTocDescendantCounts } from '@/reader/tocCounts'
-import { flattenToc, getTocStickyRows, tocStickyRowLimit } from '@/reader/tocLayout'
-import { useSetViewMode, useShowLibraryInTocValue } from '@/state'
+import { flattenToc, getTocStickyRows, tocItemIdentity, tocStickyRowLimit } from '@/reader/tocLayout'
+import { useAppStore, useSetViewMode, useShowLibraryInTocValue } from '@/state'
 import { backgroundClassNames } from '@/styles/theme'
 
 import { AppTooltip } from '../AppTooltip'
@@ -21,28 +30,29 @@ import { Pane, PaneView, type PaneViewProps } from '../base/PaneView'
 import { StateLayer } from '../base/StateLayer'
 import { IconButton } from '../IconButton'
 import { EMPTY_ROW_LABEL, Row } from '../Row'
+import { CAPTURE_EVENT_OPTIONS, useFrameEvent } from '../reader/useFrameEvent'
+
+import { TocSearchResults } from './TocSearchResults'
 
 export const TocView: React.FC<PaneViewProps> = (props) => {
   const active = props.active ?? true
   const showLibrary = useShowLibraryInTocValue()
+  const [keyword, setKeyword] = useState<string | undefined>(undefined)
+  const closeSearch = useCallback(() => setKeyword(undefined), [])
 
   return (
     <PaneView {...props}>
       {active && (
         <>
-          {showLibrary && <LibraryPane active={active} />}
-          <TocPane active={active} />
+          {showLibrary && <LibraryPane />}
+          <TocPane keyword={keyword} setKeyword={setKeyword} onCloseSearch={closeSearch} />
         </>
       )}
     </PaneView>
   )
 }
 
-interface ActivePaneProps {
-  active: boolean
-}
-
-const LibraryPane: React.FC<ActivePaneProps> = ({ active }) => {
+const LibraryPane = memo(function LibraryPane() {
   const books = useLibrary()
   const { focusedBookTab, tabs } = useReaderSnapshot()
   const setViewMode = useSetViewMode()
@@ -57,11 +67,10 @@ const LibraryPane: React.FC<ActivePaneProps> = ({ active }) => {
   const t = useTranslation()
 
   useEffect(() => {
-    if (!active) return
     if (!currentBookId || currentIndex < 0) return
 
     scrollToItem({ index: currentIndex, align: 'auto' })
-  }, [active, currentBookId, currentIndex, scrollToItem])
+  }, [currentBookId, currentIndex, scrollToItem])
 
   return (
     <Pane
@@ -150,14 +159,20 @@ const LibraryPane: React.FC<ActivePaneProps> = ({ active }) => {
       </div>
     </Pane>
   )
+})
+
+interface TocPaneProps {
+  keyword: string | undefined
+  setKeyword: (keyword: string) => void
+  onCloseSearch: () => void
 }
 
-const TocPane: React.FC<ActivePaneProps> = ({ active }) => {
+const TocPane: React.FC<TocPaneProps> = (props) => {
   const focusedBookTab = useFocusedBookTabReference()
 
   if (!focusedBookTab) return <EmptyTocPane />
 
-  return <BookTocPane active={active} tab={focusedBookTab} />
+  return <BookTocPane {...props} tab={focusedBookTab} />
 }
 
 function useFocusedBookTabReference() {
@@ -174,12 +189,11 @@ const EmptyTocPane: React.FC = () => {
   return <Pane headline={t('toc.title')} overlayScroll stateKey="readerToc" />
 }
 
-interface BookTocPaneProps {
-  active: boolean
+interface BookTocPaneProps extends TocPaneProps {
   tab: BookTab
 }
 
-const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
+const BookTocPane: React.FC<BookTocPaneProps> = ({ keyword, onCloseSearch, setKeyword, tab }) => {
   const t = useTranslation()
   const tabSnapshot = useSnapshot(tab)
   const toc = tab.nav?.toc as INavItem[] | undefined
@@ -204,6 +218,7 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
   )
   const lastScrolledKey = useRef<string | undefined>(undefined)
   const explicitNavigation = useRef<{ tab: BookTab; pending: boolean; settledKey?: string } | undefined>(undefined)
+  const showingResults = keyword !== undefined && keyword.trim() !== ''
   const scrollToTocItem = useCallback(
     (index: number, align: 'auto' | 'start' = 'auto') => {
       const depth = rows[index]?.depth ?? 1
@@ -242,7 +257,7 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
   )
 
   useEffect(() => {
-    if (!active) return
+    if (showingResults) return
     if (!currentKey || currentIndex < 0) {
       lastScrolledKey.current = undefined
       return
@@ -260,16 +275,44 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
 
     lastScrolledKey.current = scrollKey
     scrollToTocItem(currentIndex)
-  }, [active, currentIndex, currentKey, scrollToTocItem, tab])
+  }, [currentIndex, currentKey, scrollToTocItem, showingResults, tab])
 
   return (
     <Pane
       headline={t('toc.title')}
+      headerEditor={
+        keyword !== undefined ? (
+          <TocSearchInput tab={tab} keyword={keyword} onChange={setKeyword} onClose={onCloseSearch} />
+        ) : undefined
+      }
+      alternateBody={
+        showingResults ? (
+          <TocSearchResults
+            key={tabSnapshot.id}
+            toc={toc}
+            bookRevision={tabSnapshot.book.revision}
+            keyword={keyword}
+            currentKey={currentKey}
+            onActivate={(item) => activateTocItem(tab, item, () => tab.toggleNavItem(item))}
+          />
+        ) : undefined
+      }
       minSize={160}
       overlayScroll
       scrollbar={{ ...scrollbar, scrollRef: outerRef }}
       stateKey="readerToc"
       actions={[
+        {
+          id: 'search',
+          Icon: SearchIcon,
+          title: t('toc.search'),
+          handle() {
+            const { panes, setPaneState } = useAppStore.getState()
+            const pane = panes?.readerToc
+            if (pane?.expanded === false) setPaneState('readerToc', { ...pane, expanded: true })
+            setKeyword('')
+          },
+        },
         {
           id: 'toggle-chapter-count',
           content: (
@@ -304,7 +347,6 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
             if (!currentKey || tab.tocVersion !== tocVersion || currentIndex < 0) return
 
             window.requestAnimationFrame(() => {
-              if (!active) return
               lastScrolledKey.current = `${tab.id}:${currentKey}`
               scrollToTocItem(currentIndex)
             })
@@ -387,6 +429,59 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ active, tab }) => {
   )
 }
 
+interface TocSearchInputProps {
+  keyword: string
+  tab: BookTab
+  onChange: (keyword: string) => void
+  onClose: () => void
+}
+
+function TocSearchInput({ keyword, tab, onChange, onClose }: TocSearchInputProps) {
+  const t = useTranslation()
+  const { viewVersion } = useSnapshot(tab)
+  const frames = useMemo(() => {
+    void viewVersion
+    return getBookTabFrameWindows(tab)
+  }, [tab, viewVersion])
+  const cancelSearch = useCallback(
+    (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        isReaderShortcutTargetBlocked(event)
+      ) {
+        return
+      }
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      onClose()
+    },
+    [onClose],
+  )
+  useLayoutEffect(() => {
+    document.addEventListener('keydown', cancelSearch, true)
+    return () => document.removeEventListener('keydown', cancelSearch, true)
+  }, [cancelSearch])
+  useFrameEvent(frames, 'keydown', cancelSearch, CAPTURE_EVENT_OPTIONS)
+
+  return (
+    <LibraryFilterInput
+      Icon={SearchIcon}
+      autoFocus
+      aria-label={t('toc.search')}
+      placeholder={t('toc.search')}
+      value={keyword}
+      escapeBehavior="exit"
+      focusBehavior="native"
+      onExitEditing={onClose}
+      onValueChange={onChange}
+      clearLabel={t('action.close')}
+      onClear={onClose}
+    />
+  )
+}
+
 interface TocRowProps {
   active: boolean
   activeClassName: string
@@ -415,33 +510,14 @@ const TocRow: React.FC<TocRowProps> = memo(
     onToggle,
   }) => {
     if (!item) return null
-    const { subitems, href = '' } = item
-    const hasSubitems = !!subitems?.length
+    const { subitems } = item
     const title = itemLabel.trim()
     const toggleItem = () => {
       if (onToggle) {
         onToggle(item)
         return
       }
-      tab.toggleNavItem({
-        id: item.id,
-        href: item.href,
-      })
-    }
-
-    const handleClick = () => {
-      const [, id] = href.split('#')
-      const section = href.trim() ? tab.sections?.find((s) => sameHref(s.href, href)) : undefined
-
-      if (!section) {
-        if (hasSubitems) toggleItem()
-        return
-      }
-
-      const navigate = () =>
-        id ? tab.displayFromSelector(`#${id}`, section, true, true) : tab.displaySectionStart(section, true)
-      if (onActivate) onActivate(item, navigate)
-      else void navigate()
+      tab.toggleNavItem(item)
     }
 
     return (
@@ -457,7 +533,7 @@ const TocRow: React.FC<TocRowProps> = memo(
         label={title}
         badge={!!chapterCount}
         badgeCount={chapterCount}
-        onClick={handleClick}
+        onClick={() => activateTocItem(tab, item, toggleItem, onActivate)}
         subitems={subitems}
         title={title || undefined}
         toggle={toggleItem}
@@ -468,6 +544,22 @@ const TocRow: React.FC<TocRowProps> = memo(
 )
 TocRow.displayName = 'TocRow'
 
-function tocItemIdentity(item?: Pick<INavItem, 'id' | 'href' | 'label'>) {
-  return item && (item.id || item.href || item.label)
+function activateTocItem(
+  tab: BookTab,
+  item: INavItem,
+  toggle: () => void,
+  onActivate?: (item: INavItem, navigate: () => Promise<unknown>) => void,
+) {
+  const href = item.href ?? ''
+  const [, id] = href.split('#')
+  const section = href.trim() ? tab.sections?.find((section) => sameHref(section.href, href)) : undefined
+  if (!section) {
+    if (item.subitems?.length) toggle()
+    return
+  }
+
+  const navigate = () =>
+    id ? tab.displayFromSelector(`#${id}`, section, true, true) : tab.displaySectionStart(section, true)
+  if (onActivate) onActivate(item, navigate)
+  else void navigate()
 }

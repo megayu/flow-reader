@@ -374,6 +374,8 @@
   "theme.title": "背景テーマ",
 
   "toc.hide_chapter_count": "子チャプターの総数を非表示",
+  "toc.search": "目次を検索",
+  "toc.search_results": "{1} 件の結果",
   "toc.show_chapter_count": "子チャプターの総数を表示",
   "toc.title": "目次",
 

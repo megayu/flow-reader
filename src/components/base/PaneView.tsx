@@ -19,6 +19,8 @@ import { SplitView } from './SplitView'
 import { useSplitViewItem } from './splitViewContext'
 
 const PANE_HEADER_SIZE = 28
+const paneHeaderClassName =
+  'border-border/70 bg-foreground/[0.035] flex h-7 shrink-0 items-center border-y px-0.5 transition-colors'
 
 interface PaneButtonAction {
   id: string
@@ -35,6 +37,8 @@ interface PaneCustomAction {
 type PaneAction = PaneButtonAction | PaneCustomAction
 
 interface PaneProps extends ComponentProps<'div'> {
+  alternateBody?: ReactNode
+  headerEditor?: ReactNode
   headline: string
   maxSize?: number
   minSize?: number
@@ -48,8 +52,10 @@ interface PaneProps extends ComponentProps<'div'> {
 export const Pane = forwardRef<HTMLDivElement, PaneProps>(function Pane(
   {
     actions,
+    alternateBody,
     children,
     className,
+    headerEditor,
     headline,
     maxSize,
     minSize = 72,
@@ -65,6 +71,7 @@ export const Pane = forwardRef<HTMLDivElement, PaneProps>(function Pane(
   const paneState = useAppStore((state) => state.panes?.[stateKey])
   const setPaneState = useAppStore((state) => state.setPaneState)
   const expanded = paneState?.expanded ?? true
+  const hideScroll = !expanded || alternateBody != null
   const handleSizeChange = useCallback(
     (nextSize: number) =>
       setPaneState(stateKey, (current) => ({ expanded: current?.expanded ?? true, size: nextSize })),
@@ -90,36 +97,37 @@ export const Pane = forwardRef<HTMLDivElement, PaneProps>(function Pane(
         height: expanded ? size : PANE_HEADER_SIZE,
       }}
     >
-      <div
-        className="border-border/70 bg-foreground/[0.035] hover:bg-foreground/5.5 flex h-7 shrink-0 cursor-pointer items-center border-y px-0.5 transition-colors"
-        onClick={toggleExpanded}
-      >
-        <Twisty expanded={expanded} className="text-muted-foreground/80" />
-        <div className="text-muted-foreground/85 flex h-full min-w-0 flex-1 items-center truncate text-base leading-none font-semibold tracking-normal">
-          {headline.toUpperCase()}
+      {headerEditor ? (
+        <div className={paneHeaderClassName}>{headerEditor}</div>
+      ) : (
+        <div className={clsx(paneHeaderClassName, 'hover:bg-foreground/5.5 cursor-pointer')} onClick={toggleExpanded}>
+          <Twisty expanded={expanded} className="text-muted-foreground/80" />
+          <div className="text-muted-foreground/85 flex h-full min-w-0 flex-1 items-center truncate text-base leading-none font-semibold tracking-normal">
+            {headline.toUpperCase()}
+          </div>
+          {actions && (
+            <ul
+              className="text-muted-foreground invisible ml-auto flex shrink-0 items-center gap-0.5 pr-0.5 group-hover:visible group-focus-within:visible"
+              onClick={(event) => event.stopPropagation()}
+            >
+              {actions.map((action) => (
+                <li key={action.id} className="flex items-center">
+                  {'content' in action ? (
+                    action.content
+                  ) : (
+                    <IconButton title={action.title} Icon={action.Icon} onClick={action.handle} />
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-        {actions && (
-          <ul
-            className="text-muted-foreground invisible ml-auto flex shrink-0 items-center gap-0.5 pr-0.5 group-hover:visible group-focus-within:visible"
-            onClick={(event) => event.stopPropagation()}
-          >
-            {actions.map((action) => (
-              <li key={action.id} className="flex items-center">
-                {'content' in action ? (
-                  action.content
-                ) : (
-                  <IconButton title={action.title} Icon={action.Icon} onClick={action.handle} />
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      )}
       {overlayScroll ? (
         <OverlayScroll
           ref={ref}
           className={clsx('text-muted-foreground text-base', className)}
-          containerClassName={clsx('min-h-0 flex-1', !expanded && 'hidden')}
+          containerClassName={clsx('min-h-0 flex-1', hideScroll && 'hidden')}
           reserveScrollbarWidth={reserveScrollbarWidth}
           scrollbar={scrollbar}
           {...props}
@@ -129,13 +137,14 @@ export const Pane = forwardRef<HTMLDivElement, PaneProps>(function Pane(
       ) : (
         <div
           ref={ref}
-          className={clsx('scroll text-muted-foreground min-h-0 flex-1 text-base', !expanded && 'hidden', className)}
+          className={clsx('scroll text-muted-foreground min-h-0 flex-1 text-base', hideScroll && 'hidden', className)}
           data-pane-scroll="true"
           {...props}
         >
           {children}
         </div>
       )}
+      {expanded && alternateBody}
     </div>
   )
 })

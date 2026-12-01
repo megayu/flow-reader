@@ -374,6 +374,8 @@
   "theme.title": "背景主题",
 
   "toc.hide_chapter_count": "隐藏子章节总数",
+  "toc.search": "搜索目录",
+  "toc.search_results": "找到 {1} 个结果",
   "toc.show_chapter_count": "显示子章节总数",
   "toc.title": "目录",
 

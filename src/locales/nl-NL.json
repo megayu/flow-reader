@@ -374,6 +374,8 @@
   "theme.title": "Achtergrondthema",
 
   "toc.hide_chapter_count": "Totaal aantal subhoofdstukken verbergen",
+  "toc.search": "Zoeken in de inhoudsopgave",
+  "toc.search_results": "Resultaten ({1})",
   "toc.show_chapter_count": "Totaal aantal subhoofdstukken tonen",
   "toc.title": "Inhoudsopgave",
 

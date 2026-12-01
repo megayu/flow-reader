@@ -1,9 +1,22 @@
 import { pinyin, polyphonic } from 'pinyin-pro'
 
-import { createTextSearchUnits, type TextSearchCandidate, type TextSearchIndex } from './textSearch'
+import {
+  compactSearchText,
+  createPolyphonicMatcher,
+  createTextSearchUnits,
+  getTextSearchCharacterRanges,
+  hasSearchSymbol,
+  type TextSearchCandidate,
+  type TextSearchIndex,
+} from './textSearch'
 
-function createTextSearchCandidates(value: string) {
-  const units = createTextSearchUnits(value)
+interface SearchSpelling {
+  characters: TextSearchCandidate
+  abbreviateWords: boolean
+}
+
+function createTextSearchCandidates(value: string, preserveSeparators: boolean) {
+  const units = createTextSearchUnits(value, preserveSeparators)
   if (!units.length) return []
 
   const hanText = units
@@ -19,13 +32,17 @@ function createTextSearchCandidates(value: string) {
     : []
   let hanIndex = 0
   const literal = units.map((unit) => unit.text).join('')
-  const hybrid = units.map((unit) => (unit.kind === 'word' ? unit.text : hanInitials[hanIndex++] || unit.text)).join('')
+  const hybrid = units.map((unit) => (unit.kind === 'han' ? hanInitials[hanIndex++] || unit.text : unit.text)).join('')
   hanIndex = 0
   const initials = units
-    .map((unit) => (unit.kind === 'word' ? Array.from(unit.text)[0] : hanInitials[hanIndex++] || unit.text))
+    .map((unit) => (unit.kind === 'han' ? hanInitials[hanIndex++] || unit.text : Array.from(unit.text)[0]))
     .join('')
 
-  const candidates: TextSearchCandidate[] = [literal, hybrid, initials].filter(Boolean)
+  const candidates: SearchSpelling[] = [
+    { characters: literal, abbreviateWords: false },
+    { characters: hybrid, abbreviateWords: false },
+    { characters: initials, abbreviateWords: true },
+  ]
   if (!hanText) return candidates
   const alternatives = polyphonic(hanText, { pattern: 'first', toneType: 'none', type: 'array' }).map((options) =>
     [...new Set(options)].join(''),
@@ -33,13 +50,12 @@ function createTextSearchCandidates(value: string) {
   if (alternatives.some((options) => options.length > 1)) {
     for (const abbreviateWords of [false, true]) {
       hanIndex = 0
-      candidates.push(
-        units.flatMap((unit) => {
-          if (unit.kind === 'han') return [alternatives[hanIndex++] || unit.text]
-          const characters = Array.from(unit.text)
-          return abbreviateWords ? characters.slice(0, 1) : characters
-        }),
-      )
+      const characters = units.flatMap((unit) => {
+        if (unit.kind === 'han') return [alternatives[hanIndex++] || unit.text]
+        const letters = Array.from(unit.text)
+        return abbreviateWords ? letters.slice(0, 1) : letters
+      })
+      candidates.push({ characters, abbreviateWords })
       if (hybrid === initials) break
     }
   }
@@ -47,5 +63,38 @@ function createTextSearchCandidates(value: string) {
 }
 
 export function createTextSearchIndex(values: readonly string[]): TextSearchIndex {
-  return [...new Set(values.flatMap(createTextSearchCandidates))]
+  const index = new Set<TextSearchCandidate>()
+  for (const value of values) {
+    const preserveSeparators = hasSearchSymbol(value.normalize('NFKC'))
+    for (const { characters } of createTextSearchCandidates(value, preserveSeparators)) {
+      index.add(characters)
+      if (preserveSeparators) {
+        // Derive the loose spelling from the same readings, including polyphonic alternatives.
+        index.add(typeof characters === 'string' ? compactSearchText(characters) : characters.filter(compactSearchText))
+      }
+    }
+  }
+  return [...index]
+}
+
+export function findPinyinTextSearchMatch(value: string, keyword: string) {
+  const preserveSeparators = hasSearchSymbol(keyword)
+  const candidates = createTextSearchCandidates(value, preserveSeparators)
+  const findPolyphonic = createPolyphonicMatcher(keyword)
+  const length = Array.from(keyword).length
+  for (const { characters, abbreviateWords } of candidates) {
+    let start: number
+    if (typeof characters === 'string') {
+      const offset = characters.indexOf(keyword)
+      if (offset < 0) continue
+      start = Array.from(characters.slice(0, offset)).length
+    } else {
+      start = findPolyphonic(characters)
+      if (start < 0) continue
+    }
+    const ranges = getTextSearchCharacterRanges(value, abbreviateWords, preserveSeparators)
+    const first = ranges[start]
+    const last = ranges[start + length - 1]
+    if (first && last) return { start: first.start, end: last.end }
+  }
 }

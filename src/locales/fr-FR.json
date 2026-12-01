@@ -374,6 +374,8 @@
   "theme.title": "Thème d'arrière-plan",
 
   "toc.hide_chapter_count": "Masquer le total des sous-chapitres",
+  "toc.search": "Rechercher dans la table des matières",
+  "toc.search_results": "Résultats ({1})",
   "toc.show_chapter_count": "Afficher le total des sous-chapitres",
   "toc.title": "Table des matières",
 

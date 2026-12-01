@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { createTextSearchQuery, createTextSearchUnits, matchesTextSearch, type TextSearchIndex } from './textSearch'
+import {
+  createLiteralSearchField,
+  createTextSearchQuery,
+  hasSearchSymbol,
+  matchesTextSearch,
+  type TextSearchIndex,
+} from './textSearch'
 
 type PinyinSearch = typeof import('./pinyinTextSearch')
 
@@ -9,16 +15,12 @@ export function getSearchName(item: { name: string }) {
 }
 
 function searchField(value: string) {
-  const units = createTextSearchUnits(value)
-  const hasHan = units.some((unit) => unit.kind === 'han')
+  const field = createLiteralSearchField(value)
   let pinyinIndex: TextSearchIndex | undefined
   return {
-    hasHan,
-    literal: units.map((unit) => unit.text).join(''),
-    // Prevent word initials on opposite sides of a Han character from matching across it.
-    wordInitials: units.map((unit) => (unit.kind === 'han' ? '\0' : Array.from(unit.text)[0])).join(''),
+    ...field,
     matchesPinyin(word: string, pinyin: PinyinSearch) {
-      if (!hasHan) return false
+      if (!field.hasHan) return false
       pinyinIndex ??= pinyin.createTextSearchIndex([value])
       return matchesTextSearch(pinyinIndex, [word])
     },
@@ -26,6 +28,14 @@ function searchField(value: string) {
 }
 
 export function useTextSearch<T>(
+  items: readonly T[],
+  input: string,
+  valuesFor: (item: T) => string | readonly string[],
+) {
+  return useTextSearchMatches(items, input, valuesFor).matches
+}
+
+export function useTextSearchMatches<T>(
   items: readonly T[],
   input: string,
   valuesFor: (item: T) => string | readonly string[],
@@ -44,9 +54,14 @@ export function useTextSearch<T>(
     if (!rows) return { matches: items, needsPinyin: false }
     const matches: T[] = []
     let needsPinyin = false
+    const symbolWords = new Set(query.filter(hasSearchSymbol))
     for (const { item, fields } of rows) {
       const missing = query.filter(
-        (word) => !fields.some((f) => f.literal.includes(word) || f.wordInitials.includes(word)),
+        (word) =>
+          !fields.some((field) => {
+            const { literal, wordInitials } = field.spelling(symbolWords.has(word))
+            return literal.includes(word) || wordInitials.includes(word)
+          }),
       )
       if (missing.length) {
         if (!missing.every((word) => /[a-z]/.test(word)) || !fields.some((f) => f.hasHan)) continue
@@ -74,5 +89,5 @@ export function useTextSearch<T>(
     }
   }, [needsPinyin, query])
 
-  return matches
+  return { matches, query, findPinyinMatch: pinyin?.findPinyinTextSearchMatch }
 }

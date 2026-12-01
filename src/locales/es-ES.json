@@ -374,6 +374,8 @@
   "theme.title": "Tema de fondo",
 
   "toc.hide_chapter_count": "Ocultar total de subcapítulos",
+  "toc.search": "Buscar en el índice",
+  "toc.search_results": "Resultados ({1})",
   "toc.show_chapter_count": "Mostrar total de subcapítulos",
   "toc.title": "Índice",
 

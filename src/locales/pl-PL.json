@@ -374,6 +374,8 @@
   "theme.title": "Motyw tła",
 
   "toc.hide_chapter_count": "Ukryj łączną liczbę podrozdziałów",
+  "toc.search": "Szukaj w spisie treści",
+  "toc.search_results": "Wyniki ({1})",
   "toc.show_chapter_count": "Pokazuj łączną liczbę podrozdziałów",
   "toc.title": "Spis treści",
 
