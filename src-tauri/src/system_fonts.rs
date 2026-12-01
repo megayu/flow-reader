@@ -1,6 +1,5 @@
 use skrifa::{
     FontRef, MetadataProvider,
-    attribute::Style,
     raw::{FileRef, TableProvider, tables::meta::DLNG},
     string::{LocalizedString, StringId},
 };
@@ -11,15 +10,7 @@ use std::{collections::BTreeMap, fs::File, path::Path};
 pub struct SystemFont {
     name: String,
     key: String,
-    full: String,
-    width: f32,
-    weight_range: Option<[f32; 2]>,
-    postscript: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    native_family: Option<String>,
-    weight: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    style: Option<&'static str>,
+    family: String,
 }
 
 fn visit_fonts(mut visit: impl FnMut(&FontRef, &Path, u32)) {
@@ -61,10 +52,8 @@ pub fn list() -> Vec<SystemFont> {
 #[derive(Default)]
 struct Names {
     family: String,
-    style: String,
     full: String,
     typographic_family: String,
-    typographic_style: String,
 }
 
 impl Names {
@@ -73,26 +62,6 @@ impl Names {
             &self.family
         } else {
             &self.typographic_family
-        }
-    }
-
-    fn full_name(&self) -> Option<String> {
-        if !self.full.is_empty() {
-            return Some(self.full.clone());
-        }
-        let family = self.family();
-        if family.is_empty() {
-            return None;
-        }
-        let style = if self.typographic_family.is_empty() {
-            &self.style
-        } else {
-            &self.typographic_style
-        };
-        if style.is_empty() || style.eq_ignore_ascii_case("regular") || family.ends_with(style.as_str()) {
-            Some(family.to_owned())
-        } else {
-            Some(format!("{family} {style}"))
         }
     }
 }
@@ -201,9 +170,7 @@ fn font_option(font: &FontRef, system_family: impl FnOnce() -> Option<String>) -
             let field: fn(&mut Names) -> &mut String = match record.name_id() {
                 StringId::FULL_NAME => |n| &mut n.full,
                 StringId::FAMILY_NAME => |n| &mut n.family,
-                StringId::SUBFAMILY_NAME => |n| &mut n.style,
                 StringId::TYPOGRAPHIC_FAMILY_NAME => |n| &mut n.typographic_family,
-                StringId::TYPOGRAPHIC_SUBFAMILY_NAME => |n| &mut n.typographic_style,
                 _ => continue,
             };
             let localized = LocalizedString::new(&table, record);
@@ -234,17 +201,22 @@ fn font_option(font: &FontRef, system_family: impl FnOnce() -> Option<String>) -
             4
         }
     });
-    let ps = font
-        .localized_strings(StringId::POSTSCRIPT_NAME)
-        .english_or_first()
-        .map(|s| s.to_string())
-        .filter(|s| !s.is_empty());
-    let full = selected.and_then(|(_, n)| n.full_name()).or_else(|| ps.clone())?;
     let name = selected
-        .map(|(_, n)| n.family())
+        .map(|(_, n)| {
+            if n.family().is_empty() {
+                n.full.as_str()
+            } else {
+                n.family()
+            }
+        })
         .filter(|s| !s.is_empty())
-        .unwrap_or(&full)
-        .to_owned();
+        .map(str::to_owned)
+        .or_else(|| {
+            font.localized_strings(StringId::POSTSCRIPT_NAME)
+                .english_or_first()
+                .map(|s| s.to_string())
+                .filter(|s| !s.is_empty())
+        })?;
     let english_family = names
         .get("en-US")
         .into_iter()
@@ -256,29 +228,10 @@ fn font_option(font: &FontRef, system_family: impl FnOnce() -> Option<String>) -
         .or_else(|| names.values().map(Names::family).find(|s| !s.is_empty()))
         .unwrap_or(&name)
         .to_owned();
-    let weight_range = font
-        .axes()
-        .get_by_tag(skrifa::Tag::new(b"wght"))
-        .map(|axis| [axis.min_value(), axis.max_value()]);
-    // Named VF instances are not individually loadable via CSS local() on all WebViews.
-    let native_family = variable.then(|| system_family().unwrap_or_else(|| key.clone()));
-    let attrs = font.attributes();
-    let style = match attrs.style {
-        Style::Italic => Some("italic"),
-        Style::Oblique(_) => Some("oblique"),
-        _ => None,
-    };
-    Some(SystemFont {
-        name,
-        key,
-        full,
-        width: attrs.stretch.percentage(),
-        weight_range,
-        native_family,
-        weight: attrs.weight.value().clamp(1.0, 1000.0) as i32,
-        style,
-        postscript: ps.unwrap_or_default(),
-    })
+    let family = system_family()
+        .filter(|family| !family.is_empty())
+        .unwrap_or_else(|| key.clone());
+    Some(SystemFont { name, key, family })
 }
 
 #[cfg(target_os = "windows")]

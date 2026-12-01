@@ -180,11 +180,8 @@ export function updateCustomStyle(
   const bodyTypography = pickBodyTypography(settings, fonts.primary?.family ?? settings.fontFamily)
   const hasBodyTypography = keys(bodyTypography).length > 0 || !!secondaryFamily
   const needsTextMarkers = hasBodyTypography || settings.hideEndnotes
-  let css = fonts.primary?.css || ' '
-  if (fonts.secondary !== fonts.primary) css += fonts.secondary?.css ?? ''
   const writingMode = view?.writingMode ?? contents.writingMode()
-
-  css += createVerticalWritingCss(writingMode)
+  let css = createVerticalWritingCss(writingMode) || ' '
 
   if (needsTextMarkers) {
     ensureBodyTextMarkers(contents, bodyTextCache)

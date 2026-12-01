@@ -1,5 +1,5 @@
 import { BookOpenIcon, CopyIcon, MinusIcon, PlusIcon, Settings2Icon, XIcon } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useEffect, useId, useMemo, useRef } from 'react'
+import { type ComponentProps, type ReactNode, useEffect, useId, useRef } from 'react'
 import { shallow } from 'zustand/shallow'
 
 import { RenditionSpread } from '@flow/epub-engine/rendition'
@@ -280,7 +280,6 @@ function TypographyFields({
     primaryMissing,
     secondaryMissing,
   } = useFontSelection(fontFamily, secondaryFontFamily)
-  const fontPreviewCss = useMemo(() => localFonts?.map((font) => font.css).join('\n'), [localFonts])
   const selected = isGlobal ? defaults : bookTypography
   const clearValue = isGlobal ? undefined : null
   const getCurrentBodyBaseline = () => {
@@ -325,7 +324,6 @@ function TypographyFields({
 
   return (
     <>
-      {fontPreviewCss && <style>{fontPreviewCss}</style>}
       <SegmentedField
         isGlobal={isGlobal}
         disabled={isScrolledDocument}

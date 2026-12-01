@@ -2,45 +2,28 @@ import { invoke } from '@tauri-apps/api/core'
 import { useEffect } from 'react'
 import { create } from 'zustand'
 
-interface FontFace {
-  key: string
-  full: string
-  postscript: string
-  width: number
-  weightRange?: [number, number] | null
-  nativeFamily?: string
-  name: string
-  weight: number
-  style?: 'italic' | 'oblique'
-}
-
 export interface SystemFont {
   key: string
   name: string
   family: string
-  css: string
 }
 
-function groupFonts(faces: FontFace[]) {
-  const groups = new Map<string, FontFace[]>()
-  for (const face of faces) {
-    const key = face.key.toLowerCase()
+function groupFonts(entries: SystemFont[]) {
+  const groups = new Map<string, SystemFont[]>()
+  for (const entry of entries) {
+    const key = entry.key.toLowerCase()
     const group = groups.get(key)
-    if (group) group.push(face)
-    else groups.set(key, [face])
+    if (group) group.push(entry)
+    else groups.set(key, [entry])
   }
   const families: SystemFont[] = []
   for (const group of groups.values()) {
     const first = group[0]
     if (!first) continue
-    const { key, nativeFamily } = first
-    const name = group.find((face) => face.name !== face.key)?.name ?? first.name
-    if (nativeFamily && group.every((face) => face.nativeFamily === nativeFamily)) {
-      families.push({ key, name, family: nativeFamily, css: '' })
-    } else {
-      const family = `flow-family-${key}`
-      families.push({ key, name, family, css: group.map((face) => faceRule(face, family)).join('\n') })
-    }
+    const { key } = first
+    const name = group.find((entry) => entry.name !== entry.key)?.name ?? first.name
+    const family = group.find((entry) => entry.family.toLowerCase() === key.toLowerCase())?.family ?? first.family
+    families.push({ key, name, family })
   }
   return families
 }
@@ -55,9 +38,9 @@ const useCatalog = create<{
 
 let catalogRequest: Promise<void> | undefined
 export function loadSystemFontCatalog() {
-  catalogRequest ??= invoke<FontFace[]>('list_system_fonts')
-    .then((faces) => {
-      const fonts = groupFonts(faces)
+  catalogRequest ??= invoke<SystemFont[]>('list_system_fonts')
+    .then((entries) => {
+      const fonts = groupFonts(entries)
       fonts.sort((a, b) => fontNameCollator.compare(a.name, b.name))
       useCatalog.setState({ fonts, byName: new Map(fonts.map((font) => [font.key.toLowerCase(), font])) })
     })
@@ -106,11 +89,4 @@ export function useFontSelection(primaryName?: string, secondaryName?: string, a
 
 export function cssString(value: string) {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\a ').replaceAll('\r', '\\d ').replaceAll('\f', '\\c ')}"`
-}
-
-function faceRule(face: FontFace, family: string) {
-  const names = [...new Set([face.postscript, face.full].filter(Boolean))]
-  const sources = names.map((name) => `local(${cssString(name)})`).join(', ')
-  const weight = face.weightRange?.join(' ') ?? face.weight
-  return `@font-face { font-family: ${cssString(family)}; src: ${sources}; font-weight: ${weight}; font-style: ${face.style ?? 'normal'}; font-stretch: ${face.width}%; }`
 }
