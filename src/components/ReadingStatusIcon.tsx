@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import { BookCheck, BookMarked, BookOpen, BookPlus, Circle, CircleX } from 'lucide-react'
 
+import { readingStatusStyles } from '../library/readingStatusStyles'
 import type { ReadingStatus } from '../storage'
 
 interface ReadingStatusIconProps {
@@ -16,12 +17,6 @@ const iconMap = {
   reading: BookOpen,
   read: BookCheck,
 } as const
-
-const readingStatusIconClassName: Record<ReadingStatus, string> = {
-  toRead: 'text-amber-500',
-  reading: 'text-sky-500',
-  read: 'text-emerald-500',
-}
 
 export function ReadingStatusIcon({
   className,
@@ -40,7 +35,7 @@ export function ReadingStatusIcon({
         'shrink-0',
         tone === 'status' &&
           (status
-            ? readingStatusIconClassName[status]
+            ? readingStatusStyles[status].icon
             : intent === 'remove'
               ? 'text-destructive'
               : 'text-muted-foreground'),

@@ -19,19 +19,7 @@ import {
   readingStatusMessageKey,
   readingStatusOptions,
 } from './model'
-
-const readingStatusBadgeClassName: Record<ReadingStatus, string> = {
-  toRead: 'bg-amber-500 text-white ring-amber-700/15',
-  reading: 'bg-sky-500 text-white ring-sky-700/15',
-  read: 'bg-emerald-600 text-white ring-emerald-800/15',
-}
-
-const readingStatusProgressBarClassName: Record<ReadingStatus | 'unmarked', string> = {
-  unmarked: 'bg-sky-500',
-  toRead: 'bg-amber-500',
-  reading: 'bg-sky-500',
-  read: 'bg-emerald-500',
-}
+import { readingStatusStyles } from './readingStatusStyles'
 
 export const BookProgress: React.FC<{
   inset?: boolean
@@ -47,7 +35,7 @@ export const BookProgress: React.FC<{
         inset ? 'right-1 left-1' : 'inset-x-0',
       )}
     >
-      <div className={clsx('h-full', readingStatusProgressBarClassName[statusKey])} style={{ width: `${percent}%` }} />
+      <div className={clsx('h-full', readingStatusStyles[statusKey].progress)} style={{ width: `${percent}%` }} />
     </div>
   )
 }
@@ -62,7 +50,7 @@ export const ReadingStatusBadge: React.FC<{
       className={clsx(
         bookCoverCornerBadgeClassName,
         'absolute top-2 right-2 z-10 transition-opacity group-hover:opacity-0',
-        readingStatusBadgeClassName[status],
+        readingStatusStyles[status].badge,
         hidden && 'opacity-0',
       )}
     >

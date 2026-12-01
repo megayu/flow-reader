@@ -64,10 +64,10 @@ import {
   hasUnexportedBookChanges,
   isArchiveOnlyBook,
   isBookSourceUnavailable,
-  readingStatusEditButtonClassName,
   readingStatusMessageKey,
 } from './model'
 import { BookProgress, ReadingStatusBadge, ReadingStatusMenuContent } from './ReadingStatusControls'
+import { readingStatusStyles } from './readingStatusStyles'
 import type { LibraryBookSelectionEvent } from './selection'
 
 const newBookMarkerDurationMs = 24 * 60 * 60 * 1000
@@ -418,7 +418,7 @@ const BookCardComponent: React.FC<BookCardProps> = ({
                           className={clsx(
                             bookCoverCornerBadgeClassName,
                             'opacity-0 transition-opacity group-hover:opacity-100',
-                            readingStatusEditButtonClassName[book.readingStatus ?? 'unmarked'],
+                            readingStatusStyles[book.readingStatus ?? 'unmarked'].editButton,
                             statusMenuOpen && 'opacity-100',
                           )}
                         >
