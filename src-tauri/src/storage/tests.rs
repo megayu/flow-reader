@@ -2846,6 +2846,7 @@ fn requires_whitespace_before_named_default_headings() {
     for text in [
         "第一卷\n第一章\n正文。",
         "第一卷 卷名\n第一章 章名\n正文。",
+        "第 一 卷 卷名\n第　一　章 章名\n正文。",
         "Book 1\nChapter I\n正文。",
         "PART IV 卷名\nchapter 2 章名\n正文。",
         "volume ii\nCHAPTER iii\n正文。",
@@ -2866,7 +2867,16 @@ fn requires_whitespace_before_named_default_headings() {
         vec!["第一卷卷名", "第一章章名", "正文。"]
     );
 
-    for heading in ["序", "序章", "前言 标题", "番外", "番外一", "番外一 标题", "番外 1"] {
+    for heading in [
+        "序",
+        "序章",
+        "前言 标题",
+        "番外",
+        "番外一",
+        "番外一 标题",
+        "番外 1",
+        "番外 一 标题",
+    ] {
         let source_text = format!("{heading}\n正文。");
         let document = parse_text_import_document(&source_text, "测试书", None);
         assert_eq!(document.sections[0].title, heading);
