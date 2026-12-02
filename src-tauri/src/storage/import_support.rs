@@ -326,6 +326,7 @@ pub(super) fn import_work_path(root: &Path, prefix: &str, name: &str) -> PathBuf
 }
 
 pub(super) struct ImportFileTransaction {
+    scope: ImportFileScope,
     book_dir: PathBuf,
     book_dir_existed: bool,
     backup_dir: PathBuf,
@@ -333,31 +334,54 @@ pub(super) struct ImportFileTransaction {
     prepared: bool,
 }
 
+#[derive(Clone, Copy)]
+enum ImportFileScope {
+    Book,
+    Cover,
+}
+
+impl ImportFileScope {
+    fn targets(self, book_dir: &Path) -> io::Result<Vec<PathBuf>> {
+        let mut targets = Vec::new();
+        if matches!(self, Self::Book) {
+            targets.extend([BOOK_FILE, SOURCE_TEXT_FILE, UNPACKED_DIR].map(|name| book_dir.join(name)));
+        }
+        for entry in fs::read_dir(book_dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let included = match self {
+                Self::Cover => book_assets::is_cover_file(&path) && !entry.file_type()?.is_dir(),
+                Self::Book => entry.file_name().to_str().is_some_and(|name| {
+                    name.starts_with(&format!("{COVER_STEM}.")) || is_derived_cache_file_name(name)
+                }),
+            };
+            if included {
+                targets.push(path);
+            }
+        }
+        Ok(targets)
+    }
+}
+
 impl ImportFileTransaction {
     pub(super) fn begin(storage: &AppStorage, id: &str) -> Result<Self, String> {
+        Self::begin_scoped(storage, id, ImportFileScope::Book)
+    }
+
+    pub(super) fn begin_cover(storage: &AppStorage, id: &str) -> Result<Self, String> {
+        Self::begin_scoped(storage, id, ImportFileScope::Cover)
+    }
+
+    fn begin_scoped(storage: &AppStorage, id: &str, scope: ImportFileScope) -> Result<Self, String> {
         let book_dir = storage.book_dir(id);
         let book_dir_existed = book_dir.exists();
         fs::create_dir_all(&book_dir).map_err(|error| error.to_string())?;
+        let targets = scope.targets(&book_dir).map_err(|error| error.to_string())?;
         let backup_dir = import_work_path(&books_root(storage.root()), "import-backup", id);
         fs::create_dir(&backup_dir).map_err(|error| error.to_string())?;
 
-        let mut targets = [BOOK_FILE, SOURCE_TEXT_FILE, UNPACKED_DIR]
-            .into_iter()
-            .map(|name| book_dir.join(name))
-            .collect::<Vec<_>>();
-        let entries = fs::read_dir(&book_dir).map_err(|error| error.to_string())?;
-        for entry in entries {
-            let entry = entry.map_err(|error| error.to_string())?;
-            if entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with(&format!("{COVER_STEM}.")) || is_derived_cache_file_name(name))
-            {
-                targets.push(entry.path());
-            }
-        }
-
         let mut transaction = Self {
+            scope,
             book_dir,
             book_dir_existed,
             backup_dir,
@@ -401,32 +425,13 @@ impl ImportFileTransaction {
     pub(super) fn rollback(self) -> Result<(), String> {
         // Until preparation completes, paths not in `moved` still contain originals.
         if self.prepared {
-            let mut current_targets = [BOOK_FILE, SOURCE_TEXT_FILE, UNPACKED_DIR]
-                .into_iter()
-                .map(|name| self.book_dir.join(name))
-                .collect::<Vec<_>>();
-            let entries = fs::read_dir(&self.book_dir).map_err(|error| {
+            let current_targets = self.scope.targets(&self.book_dir).map_err(|error| {
                 format!(
                     "Cannot inspect import output {}; backup retained at {}: {error}",
                     self.book_dir.display(),
                     self.backup_dir.display()
                 )
             })?;
-            for entry in entries {
-                let entry = entry.map_err(|error| {
-                    format!(
-                        "Cannot inspect import output; backup retained at {}: {error}",
-                        self.backup_dir.display()
-                    )
-                })?;
-                if entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.starts_with(&format!("{COVER_STEM}.")) || is_derived_cache_file_name(name))
-                {
-                    current_targets.push(entry.path());
-                }
-            }
             for target in current_targets {
                 remove_import_artifact(&target).map_err(|error| {
                     format!(
@@ -534,6 +539,7 @@ mod tests {
         let backup = backup_dir.join(SOURCE_TEXT_FILE);
         fs::write(&backup, b"original source").unwrap();
         let transaction = ImportFileTransaction {
+            scope: ImportFileScope::Book,
             book_dir: book_dir.clone(),
             book_dir_existed: true,
             backup_dir: backup_dir.clone(),

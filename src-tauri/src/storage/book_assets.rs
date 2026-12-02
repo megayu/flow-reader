@@ -89,7 +89,7 @@ pub(super) fn read_cover(storage: &AppStorage, id: &str) -> Result<Option<String
 
     for entry in fs::read_dir(dir).map_err(|error| error.to_string())? {
         let path = entry.map_err(|error| error.to_string())?.path();
-        if is_cover_file(&path) {
+        if is_cover_file(&path) && path.is_file() {
             return Ok(Some(path.to_string_lossy().to_string()));
         }
     }

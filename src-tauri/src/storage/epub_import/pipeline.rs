@@ -356,6 +356,7 @@ fn commit_prepared_epub_import_locked(
             if let Some((parsed, BookContentMode::Normal)) = inspection.as_mut()
                 && normalize_epub_cover_png(&mut parsed.cover).is_some()
             {
+                file_transaction = Some(ImportFileTransaction::begin_cover(storage, &id)?);
                 write_cover(storage, &id, parsed.cover.take().map(|cover| cover.input))?;
             }
         } else if adopt_source_only {

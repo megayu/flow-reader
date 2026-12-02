@@ -2021,6 +2021,38 @@ fn importing_persisted_external_epub_promotes_disk_metadata_and_state() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[test]
+fn failed_external_epub_cover_replacement_preserves_original_cover() {
+    let root = temp_root("flow-reader-external-cover-rollback");
+    let source = root.join("book.epub");
+    write_minimal_epub_with_xhtml_cover_image(
+        &source,
+        r#"<img src="../Images/real-cover.png"/>"#,
+        "real-cover.png",
+        "image/png",
+        &synthetic_non_square_pixel_png(),
+    );
+    let storage = test_storage_with_books(&root, Vec::new());
+    let external = open_external_epub_path_impl(&storage, &source).unwrap();
+    fs::remove_file(read_cover(&storage, &external.id).unwrap().unwrap()).unwrap();
+    let dir = storage.book_dir(&external.id);
+    let original = synthetic_non_square_pixel_png();
+    fs::write(dir.join("cover.png"), &original).unwrap();
+    let destination = dir.join("cover.webp");
+    fs::create_dir(&destination).unwrap();
+
+    assert!(import_single_epub_for_test(&storage, &source).is_err());
+    let restored = read_cover(&storage, &external.id).unwrap().expect("original cover");
+    assert_eq!(fs::read(restored).unwrap(), original);
+    assert_eq!(
+        storage.inner.state.lock().unwrap().library.books[0].scope,
+        BookScope::External
+    );
+    fs::remove_dir(&destination).unwrap();
+    assert!(import_single_epub_for_test(&storage, &source).is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn epub_import_extracts_cover_from_percent_encoded_zip_path() {
     let root = temp_root("flow-reader-epub-encoded-cover-test");
     let source = root.join("encoded-cover.epub");
