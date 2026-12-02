@@ -323,15 +323,19 @@ export function useSetZenTypographyOverrides() {
 let settingsLoadPromise: Promise<void> | undefined
 
 export function loadSettings() {
-  settingsLoadPromise ??= getSettingsFromStorage()
-    .then((bootstrap) => {
-      useAppStore.setState({
-        settings: normalizeSettings(initializeSettingsLocale(bootstrap.settings)),
-        settingsReady: true,
-        textImportRuleDefaults: bootstrap.textImportRuleDefaults,
-      })
+  if (settingsLoadPromise) return settingsLoadPromise
+
+  settingsLoadPromise = getSettingsFromStorage().then((bootstrap) => {
+    useAppStore.setState({
+      settings: normalizeSettings(initializeSettingsLocale(bootstrap.settings)),
+      settingsReady: true,
+      textImportRuleDefaults: bootstrap.textImportRuleDefaults,
     })
-    .catch(console.error)
+  })
+  void settingsLoadPromise.catch((error) => {
+    settingsLoadPromise = undefined
+    console.error(error)
+  })
 
   return settingsLoadPromise
 }
@@ -379,7 +383,10 @@ export function useSettingsReady() {
 
   useEffect(() => {
     if (IS_SERVER || ready) return
-    void loadSettings()
+    // Startup waits for settings before it can show the library or restore a tab.
+    void loadSettings().catch(() => {
+      void loadSettings()
+    })
   }, [ready])
 
   return ready

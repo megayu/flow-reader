@@ -52,6 +52,7 @@ export interface TauriMockOptions {
   sourceStatuses?: Record<string, BookSourceStatus>
   saveDialogPath?: string | null
   settings?: Record<string, unknown>
+  failFirstSettingsRead?: boolean
   textImportRuleDefaults?: TextImportRulesConfiguration
   tags?: LibraryTagRecord[]
   textImportEncodings?: TextImportEncodingOption[]
@@ -146,6 +147,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
       sourceStatuses: fixtureSourceStatuses = {},
       saveDialogPath: fixtureSaveDialogPath = null,
       settings: fixtureSettings = {},
+      failFirstSettingsRead = false,
       textImportRuleDefaults: fixtureTextImportRuleDefaults = {
         groupPatterns: ['^default-group$'],
         chapterPatterns: ['^default-chapter$'],
@@ -508,6 +510,10 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
           return null
         }
         if (command === 'get_settings') {
+          if (failFirstSettingsRead) {
+            failFirstSettingsRead = false
+            throw new Error('Settings temporarily unavailable')
+          }
           return {
             settings: { ...settingsStore },
             textImportRuleDefaults: fixtureTextImportRuleDefaults,

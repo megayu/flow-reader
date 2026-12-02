@@ -27,6 +27,20 @@ async function openTypography(page: Page, defaults: TypographyDefaults, override
   return page.locator('.SideBar')
 }
 
+test('opens the chapter after the first settings read fails', async ({ page }) => {
+  const book = createTestBook({ cfi: 'chapter_001.xhtml' })
+  await installEpubFixtureRoutes(page)
+  await installTauriMock(page, {
+    books: [book],
+    readerSources: { [book.id]: epubFixturePackageUrl },
+    failFirstSettingsRead: true,
+  })
+  await page.goto('/')
+  await page.locator('[data-flow-library-book-card]').click()
+  const frame = page.locator('[data-flow-reader-pane][aria-hidden="false"] iframe:visible').first().contentFrame()
+  await expect(frame.getByRole('heading', { name: 'Down The Rabbit-Hole' })).toBeVisible()
+})
+
 test('clears inherited typography values for just the current book', async ({ page }) => {
   const sidebar = await openTypography(
     page,
