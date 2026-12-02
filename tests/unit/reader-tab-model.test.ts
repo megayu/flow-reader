@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+import { proxy } from 'valtio/vanilla'
 import { test, vi } from 'vitest'
 
 import * as readerModelModule from '../../src/models/reader/model.ts'
@@ -26,6 +27,31 @@ async function testClosingBackgroundTabsPreservesTheSelectedTab() {
 }
 
 test(testClosingBackgroundTabsPreservesTheSelectedTab.name, testClosingBackgroundTabsPreservesTheSelectedTab)
+
+test('a failed tab save keeps the new highlight available for a close retry', async () => {
+  const reader = proxy(new readerModel.Reader())
+  const book = createTestBook()
+  reader.addTab(book)
+  const cfi = 'epubcfi(/6/2!/4/2)'
+  await reader.focusedBookTab.putAnnotation(cfi, 'yellow', 'highlight', undefined, { href: 'one.xhtml', index: 0 })
+  const failure = new Error('Storage full')
+  let savedCfi: string | undefined
+  const persist = vi
+    .spyOn(db.books, 'persistState')
+    .mockRejectedValueOnce(failure)
+    .mockImplementation(async (checkpoint) => {
+      savedCfi = checkpoint.state.annotations[0]?.cfi
+    })
+  try {
+    await assert.rejects(reader.closeBookTab(book.id), failure)
+    assert.equal(reader.focusedBookTab?.book.annotations[0]?.cfi, cfi)
+    await reader.closeBookTab(book.id)
+    assert.equal(savedCfi, cfi)
+    assert.equal(reader.tabs.length, 0)
+  } finally {
+    persist.mockRestore()
+  }
+})
 
 test('reader close reports resource release failures after disposing the rendering', async () => {
   const reader = new readerModel.Reader()

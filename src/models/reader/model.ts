@@ -1675,23 +1675,25 @@ export class BookTab {
     return this.replaceFrameWindows(windows)
   }
 
-  destroy() {
+  destroy(onSaveFailure: () => void) {
     if (this.destroyPromise) return this.destroyPromise
 
     this.epub?.resources?.imageResources?.destroy()
     this.searchController.cancel()
     this.renderGeneration++
-    this.destroyPromise = this.destroyAfterFlush()
+    this.destroyPromise = this.destroyAfterFlush(onSaveFailure)
     return this.destroyPromise
   }
 
-  private async destroyAfterFlush() {
+  private async destroyAfterFlush(onSaveFailure: () => void) {
     let renderingDestroyed = false
+    let saved = false
     try {
       await this.flushForClose(() => {
         this.destroyRendering()
         renderingDestroyed = true
       })
+      saved = true
     } finally {
       db.recentBooks.cancelSession(this.book.id)
       await this.readerOpening?.catch(() => undefined)
@@ -1702,7 +1704,11 @@ export class BookTab {
           this.readerResourceOpen = false
         }
       } finally {
-        if (this.book.scope === 'external') {
+        if (!saved) {
+          this.destroyPromise = undefined
+          this.hasRecordedOpen = false
+          onSaveFailure()
+        } else if (this.book.scope === 'external') {
           await cleanupExternalBook(this.book.id).catch(console.error)
         }
       }
@@ -2410,9 +2416,7 @@ export class Reader {
     return tab
   }
 
-  private insertTab(book: BookRecord, activate = true) {
-    const tab = new BookTab(book)
-
+  private attachTab(tab: BookTab, activate: boolean) {
     if (!activate && this.selectedIndex >= 0) {
       this.tabs.push(tab)
       this.paneTabs.push(tab)
@@ -2567,7 +2571,7 @@ export class Reader {
       return this.loadAndAddBookTab(bookId, closingBook, activate)
     }
 
-    return this.insertTab(book, activate)
+    return this.attachTab(new BookTab(book), activate)
   }
 
   private async loadAndAddBookTab(bookId: string, closingBook: Promise<unknown> | undefined, activate = true) {
@@ -2706,7 +2710,7 @@ export class Reader {
 
   private disposeDetachedTab(tab: BookTab) {
     const bookId = tab.book.id
-    const closing = tab.destroy().then(() => tab)
+    const closing = tab.destroy(() => this.attachTab(tab, false)).then(() => tab)
     this.closingBooks.set(bookId, closing)
     void closing
       .finally(() => {
