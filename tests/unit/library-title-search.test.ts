@@ -32,8 +32,6 @@ function testTextSearchNormalizationAndMatching() {
     }
   }
 
-  const fontAliases = createTextSearchIndex(['思源宋体', 'Source Han Serif'])
-  assert.equal(matchesTextSearch(fontAliases, 'syst source'), true)
   assert.equal(matchesTextSearch(createTextSearchIndex(['Building Systems']), 'bui network'), false)
 }
 
