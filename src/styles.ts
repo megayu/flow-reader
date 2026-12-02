@@ -35,6 +35,22 @@ const readerLinkSelector = `body a:any-link, .${notePopoverClass} a`
 
 const hiddenEndnoteSelector = createHiddenNoteContentSelector(notePopoverClass)
 
+const defaultAlignmentSheets = new WeakMap<Document, HTMLStyleElement>()
+
+function setDefaultJustification(doc: Document, enabled: boolean) {
+  const sheet = defaultAlignmentSheets.get(doc)
+  if (enabled && !sheet) {
+    const style = doc.createElement('style')
+    // The first layer lets even a layered book rule on the root take precedence.
+    style.textContent = '@layer { :where(html) { text-align: justify; } }'
+    doc.head.prepend(style)
+    defaultAlignmentSheets.set(doc, style)
+  } else if (!enabled && sheet) {
+    sheet.remove()
+    defaultAlignmentSheets.delete(doc)
+  }
+}
+
 export const defaultStyle = {
   html: {
     padding: '0 !important',
@@ -187,6 +203,8 @@ export function updateCustomStyle(
     ensureBodyTextMarkers(contents, bodyTextCache)
   }
 
+  setDefaultJustification(contents.document, settings.textAlign === 'justify')
+
   if (hasBodyTypography) {
     const {
       fontFamily: _fontFamily,
@@ -278,7 +296,6 @@ function pickBodyTypography(settings: ReaderStyleSettings, fontFamily?: string) 
     fontWeight: settings.fontWeight,
     lineHeight: settings.lineHeight,
     textIndent: settings.textIndent === undefined ? undefined : `${settings.textIndent}em`,
-    textAlign: settings.textAlign === 'default' ? undefined : settings.textAlign,
   })
 }
 
