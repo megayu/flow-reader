@@ -20,6 +20,7 @@ import {
   notePopoverClass,
 } from './bodyText'
 import type { TypographyConfiguration } from './reader/configuration'
+import { setDefaultJustification } from './reader/defaultAlignment'
 import { cssString, type SystemFont } from './reader/systemFonts'
 import type { Settings } from './state'
 import { keys } from './utils'
@@ -34,22 +35,6 @@ export const activeClass = 'bg-(--flow-accent)'
 const readerLinkSelector = `body a:any-link, .${notePopoverClass} a`
 
 const hiddenEndnoteSelector = createHiddenNoteContentSelector(notePopoverClass)
-
-const defaultAlignmentSheets = new WeakMap<Document, HTMLStyleElement>()
-
-function setDefaultJustification(doc: Document, enabled: boolean) {
-  const sheet = defaultAlignmentSheets.get(doc)
-  if (enabled && !sheet) {
-    const style = doc.createElement('style')
-    // The first layer lets even a layered book rule on the root take precedence.
-    style.textContent = '@layer { :where(html) { text-align: justify; } }'
-    doc.head.prepend(style)
-    defaultAlignmentSheets.set(doc, style)
-  } else if (!enabled && sheet) {
-    sheet.remove()
-    defaultAlignmentSheets.delete(doc)
-  }
-}
 
 export const defaultStyle = {
   html: {
@@ -195,11 +180,10 @@ export function updateCustomStyle(
   const secondaryFamily = fonts.secondary?.family ?? settings.secondaryFontFamily
   const bodyTypography = pickBodyTypography(settings, fonts.primary?.family ?? settings.fontFamily)
   const hasBodyTypography = keys(bodyTypography).length > 0 || !!secondaryFamily
-  const needsTextMarkers = hasBodyTypography || settings.hideEndnotes
   const writingMode = view?.writingMode ?? contents.writingMode()
   let css = createVerticalWritingCss(writingMode) || ' '
 
-  if (needsTextMarkers) {
+  if (hasBodyTypography || settings.hideEndnotes) {
     ensureBodyTextMarkers(contents, bodyTextCache)
   }
 
@@ -240,8 +224,6 @@ export function updateCustomStyle(
   logStyleDiagnostics(contents, settings, {
     applied,
     bodyTypography,
-    candidateCount: contents.document.querySelectorAll(bodyTextCandidateSelector).length,
-    markedCount: contents.document.querySelectorAll(bodyTextSelector).length,
     cssLength: css.length,
   })
 
@@ -254,8 +236,6 @@ function logStyleDiagnostics(
   diagnostics: {
     applied: unknown
     bodyTypography: CSSProperties
-    candidateCount: number
-    markedCount: number
     cssLength: number
   },
 ) {
@@ -263,6 +243,8 @@ function logStyleDiagnostics(
 
   console.info('[flow-style]', {
     sectionIndex: (contents as any).sectionIndex,
+    candidateCount: contents.document.querySelectorAll(bodyTextCandidateSelector).length,
+    markedCount: contents.document.querySelectorAll(bodyTextSelector).length,
     settings: {
       fontFamily: settings.fontFamily,
       secondaryFontFamily: settings.secondaryFontFamily,

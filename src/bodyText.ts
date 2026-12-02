@@ -2,6 +2,7 @@ import type { Contents } from '@flow/epub-engine'
 
 import { getNoteIndex } from './noteIndex'
 import { isNoteMarkerText } from './noteSemantics'
+import { withBookAlignment } from './reader/defaultAlignment'
 
 export const notePopoverClass = 'flow-note-popover'
 
@@ -32,6 +33,7 @@ export function createHiddenNoteContentSelector(excludedClass: string) {
 
 interface BodyTextDetection {
   bodyMarkers: BodyTextMarker[]
+  baseline?: { fontFamily: string; fontSize?: number; fontWeight?: number }
   textIndent?: number
 }
 
@@ -44,8 +46,8 @@ export type BodyTextDetectionCache = Map<string, BodyTextDetectionCacheEntry>
 export interface BodyTextMarker {
   index: number
   indent: boolean
+  heading: boolean
   preserveFont: boolean
-  primaryFontFamily?: string
   fontFallback: BodyTextFontFallback
   fontSizeRatio?: number
   fontWeightOffset?: number
@@ -64,7 +66,7 @@ export function getBodyTypographyBaseline(contents: Contents | undefined): BodyT
 
   const candidates = getBodyTextCandidates(contents.document)
   const { bodyMarkers } = detectBodyText(contents, candidates)
-  const marker = bodyMarkers.find((marker) => !marker.preserveFont) ?? bodyMarkers[0]
+  const marker = bodyMarkers.find((marker) => !marker.heading && !marker.preserveFont) ?? bodyMarkers[0]
   const el = (marker ? candidates[marker.index] : undefined) ?? contents.document.body
   if (!el) return {}
 
@@ -114,7 +116,7 @@ export function ensureBodyTextMarkers(contents: Contents, bodyTextCache?: BodyTe
       cached && cached.candidateCount === candidates.length && cached.bodyMarkers.length
         ? cached
         : detectBodyText(contents, candidates)
-    applyBodyTextMarkers(contents, candidates, detection.bodyMarkers)
+    applyBodyTextMarkers(contents, candidates, detection)
     body.setAttribute(bodyTextDetectedAttribute, 'true')
     if (detection.textIndent !== undefined) originalTextIndents.set(document, detection.textIndent)
     if (detection !== cached && cacheKey && detection.bodyMarkers.length) {
@@ -132,6 +134,10 @@ export function detectBodyTextIndexes(contents: Contents, candidates: HTMLElemen
 }
 
 function detectBodyText(contents: Contents, candidates: HTMLElement[]): BodyTextDetection {
+  return withBookAlignment(contents.document, () => classifyBodyText(contents, candidates))
+}
+
+function classifyBodyText(contents: Contents, candidates: HTMLElement[]): BodyTextDetection {
   const window = contents.window
   const bodyTextCandidates = candidates.flatMap((el, index) => {
     if (isFactuallyExcludedElement(el)) return []
@@ -172,14 +178,22 @@ function detectBodyText(contents: Contents, candidates: HTMLElement[]): BodyText
   const baselineFontWeight = parseCssFontWeight(winner?.fontWeight ?? '')
 
   const bodyMarkers = bodyTextCandidates.map((candidate) => ({
+    heading: !!winner && hasHeadingLayout(candidate, winner),
     fontFallback: candidate.fontFallback,
     index: candidate.index,
     indent: matchesBodyIndent(candidate.indentLayout, indentBaseline),
     preserveFont: !!winner && createBodyTextFontSignature(candidate.rootStyle) !== winner.fontSignature,
-    primaryFontFamily: winner?.fontSignature,
     ...getRelativeTypography(candidate.rootStyle, baselineFontSize, baselineFontWeight),
   }))
-  return { bodyMarkers, textIndent: indentBaseline?.indent?.inEm }
+  return {
+    bodyMarkers,
+    baseline: winner && {
+      fontFamily: winner.fontSignature,
+      fontSize: baselineFontSize,
+      fontWeight: baselineFontWeight,
+    },
+    textIndent: indentBaseline?.indent?.inEm,
+  }
 }
 
 function getBodyTextCacheKey(contents: Contents) {
@@ -206,16 +220,16 @@ function clearBodyTextMarkers(candidates: HTMLElement[]) {
   })
 }
 
-function applyBodyTextMarkers(contents: Contents, candidates: HTMLElement[], bodyMarkers: BodyTextMarker[]) {
-  const primaryMarker = bodyMarkers[0]
-  const primaryElement = primaryMarker === undefined ? undefined : candidates[primaryMarker.index]
-  const primaryFontFamily =
-    primaryMarker?.primaryFontFamily ??
-    (primaryElement ? normalizeFontFamily(contents.window.getComputedStyle(primaryElement).fontFamily) : undefined)
+function applyBodyTextMarkers(contents: Contents, candidates: HTMLElement[], detection: BodyTextDetection) {
+  const { baseline, bodyMarkers } = detection
   bodyMarkers.forEach((marker) => {
     const candidate = candidates[marker.index]
     if (!candidate) return
 
+    if (marker.heading && baseline) {
+      applyHeadingTypography(contents, candidate, baseline)
+      return
+    }
     candidate.setAttribute(bodyTextAttribute, 'true')
     if (marker.indent) candidate.setAttribute(bodyTextIndentAttribute, 'true')
     candidate.setAttribute(bodyTextFontFallbackAttribute, marker.fontFallback)
@@ -225,18 +239,44 @@ function applyBodyTextMarkers(contents: Contents, candidates: HTMLElement[], bod
     applyRelativeTypographyMarkers(candidate, marker)
     applyBodyTextInlineTypographyMarkers(contents, candidate, marker)
   })
-  const baselineElement = primaryElement ?? contents.document.body
-  if (baselineElement) {
-    const style = contents.window.getComputedStyle(baselineElement)
-    const size = parseCssPixel(style.fontSize)
-    const weight = parseCssFontWeight(style.fontWeight)
+  if (baseline) {
+    for (const heading of contents.document.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')) {
+      if (!heading.parentElement || isFactuallyExcludedElement(heading.parentElement)) continue
+      applyHeadingTypography(contents, heading, baseline)
+    }
+    applyNoteTypographyMarkers(contents, baseline.fontFamily, baseline.fontSize, baseline.fontWeight)
+  } else if (contents.document.body) {
+    const style = contents.window.getComputedStyle(contents.document.body)
     applyNoteTypographyMarkers(
       contents,
-      primaryFontFamily ?? normalizeFontFamily(style.fontFamily),
-      size !== undefined && primaryMarker?.fontSizeRatio ? size / primaryMarker.fontSizeRatio : size,
-      weight !== undefined ? weight - (primaryMarker?.fontWeightOffset ?? 0) : undefined,
+      normalizeFontFamily(style.fontFamily),
+      parseCssPixel(style.fontSize),
+      parseCssFontWeight(style.fontWeight),
     )
   }
+}
+
+function applyHeadingTypography(
+  contents: Contents,
+  root: HTMLElement,
+  baseline: NonNullable<BodyTextDetection['baseline']>,
+) {
+  const primary = baseline.fontFamily.split(fontFamilySeparator, 1)[0]
+  function visit(el: HTMLElement) {
+    const style = contents.window.getComputedStyle(el)
+    if (isInvisible(style)) return
+    applyRelativeTypographyMarkers(el, getRelativeTypography(style, baseline.fontSize, baseline.fontWeight))
+    if (normalizedFontFamilies(style.fontFamily)[0] === primary) {
+      el.setAttribute(bodyTextInlineFollowFontAttribute, 'true')
+      el.setAttribute(bodyTextFontFallbackAttribute, getBodyTextFontFallback(style.fontFamily))
+    }
+    for (const child of el.childNodes) {
+      if (!isHTMLElement(child)) continue
+      const tag = child.tagName.toLowerCase()
+      if (!inlineTypographyExcludedTags.has(tag) && !noteTypographyExcludedTags.has(tag)) visit(child)
+    }
+  }
+  visit(root)
 }
 
 function getRelativeTypography(
@@ -311,20 +351,25 @@ function isInlineTypographyExcludedElement(el: HTMLElement) {
   return isFactuallyExcludedElement(el) || inlineTypographyExcludedTags.has(el.tagName.toLowerCase())
 }
 
+// A computed family name can contain commas. Use a separator that cannot occur in a CSS string.
+const fontFamilySeparator = '\0'
+
+function normalizedFontFamilies(value: string) {
+  const families = value.match(/(?:[^,'"\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')+/g) ?? ['']
+  return families.map((family) =>
+    family
+      .trim()
+      .replace(/^['"]|['"]$/g, '')
+      .toLowerCase(),
+  )
+}
+
 function normalizeFontFamily(value: string) {
-  return value
-    .split(',')
-    .map((family) =>
-      family
-        .trim()
-        .replace(/^['"]|['"]$/g, '')
-        .toLowerCase(),
-    )
-    .join(',')
+  return normalizedFontFamilies(value).join(fontFamilySeparator)
 }
 
 function getBodyTextFontFallback(value: string): BodyTextFontFallback {
-  const families = normalizeFontFamily(value).split(',')
+  const families = normalizedFontFamilies(value)
   for (let index = families.length - 1; index >= 0; index--) {
     const family = families[index]
     if (family === 'sans-serif' || family === 'ui-sans-serif' || family === 'system-ui') return 'sans-serif'
@@ -402,6 +447,7 @@ function applyNoteTextMarkers(document: Document) {
 }
 
 interface BodyTextCandidate {
+  rootStyle: CSSStyleDeclaration
   fontFallback: BodyTextFontFallback
   fontSignature: string
   index: number
@@ -413,6 +459,7 @@ interface BodyTextCandidate {
 }
 
 interface BodyTextCluster {
+  rootStyle: CSSStyleDeclaration
   firstIndentLayout?: IndentLayout
   fontSignature: string
   count: number
@@ -420,6 +467,34 @@ interface BodyTextCluster {
   fontSize: string
   fontWeight: string
   score: number
+}
+
+function logicalTextAlign(style: CSSStyleDeclaration) {
+  const align = style.textAlign.replace(/^-(webkit|moz)-/, '')
+  if (align === 'left') return style.direction === 'rtl' ? 'end' : 'start'
+  if (align === 'right') return style.direction === 'rtl' ? 'start' : 'end'
+  return align
+}
+
+function relativeTextIndent(style: CSSStyleDeclaration) {
+  if (style.textIndent === '0%' || style.textIndent === '0px') return 0
+  const size = parseCssPixel(style.fontSize)
+  if (size && style.textIndent.endsWith('px')) return (Number.parseFloat(style.textIndent) / size).toFixed(3)
+  return style.textIndent
+}
+
+function hasHeadingLayout(candidate: BodyTextCandidate, baseline: BodyTextCluster) {
+  const style = candidate.rootStyle
+  if (
+    logicalTextAlign(style) === logicalTextAlign(baseline.rootStyle) &&
+    relativeTextIndent(style) === relativeTextIndent(baseline.rootStyle)
+  )
+    return false
+  const sizeChanged = candidate.fontSize !== baseline.fontSize
+  const weightChanged = candidate.fontWeight !== baseline.fontWeight
+  const fontChanged =
+    candidate.fontSignature.split(fontFamilySeparator, 1)[0] !== baseline.fontSignature.split(fontFamilySeparator, 1)[0]
+  return Number(sizeChanged) + Number(weightChanged) + Number(fontChanged) >= 2
 }
 
 interface IndentLayout {
@@ -642,6 +717,7 @@ function createBodyTextClusters(candidates: BodyTextCandidate[]) {
   candidates.forEach((candidate) => {
     const { signature } = candidate
     const cluster = clusters.get(signature) ?? {
+      rootStyle: candidate.rootStyle,
       firstIndentLayout: undefined,
       fontSignature: candidate.fontSignature,
       count: 0,
