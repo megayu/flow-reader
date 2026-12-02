@@ -689,18 +689,33 @@ class Contents extends EventEmitter<ContentsEvents> {
     resolvedRange?: Range | null,
     writingMode?: string,
   ) {
+    const rect = this.targetRect(target, ignoreClass, resolvedRange, writingMode)
+    return { left: rect?.left ?? 0, top: rect?.top ?? 0 }
+  }
+
+  renderedLocationOf(target: string, ignoreClass?: string, writingMode?: string) {
+    return this.targetRect(target, ignoreClass, undefined, writingMode, true)
+  }
+
+  private targetRect(
+    target: string | EpubCFI,
+    ignoreClass?: string,
+    resolvedRange?: Range | null,
+    writingMode?: string,
+    requireRenderedBox = false,
+  ): DOMRect | undefined {
     var position
-    var targetPos = { left: 0, top: 0 }
     var logicalStartNode
     var logicalStartOffset = 0
 
-    if (!this.document) return targetPos
+    if (!this.document) return
 
     if (this.epubcfi.isCfiString(target)) {
       let range =
         resolvedRange || new EpubCFI(target).toRange(this.document, ignoreClass)
 
       if (range) {
+        if (requireRenderedBox && !range.getClientRects().length) return
         try {
           if (
             !range.endContainer ||
@@ -731,8 +746,6 @@ class Contents extends EventEmitter<ContentsEvents> {
           position = (range.startContainer as Element).getBoundingClientRect()
           logicalStartNode = range.startContainer
           logicalStartOffset = range.startOffset
-          targetPos.left = position.left
-          targetPos.top = position.top
         } else {
           logicalStartNode = range.startContainer
           logicalStartOffset = range.startOffset
@@ -772,6 +785,8 @@ class Contents extends EventEmitter<ContentsEvents> {
       let id = target.substring(target.indexOf('#') + 1)
       let el = this.document.getElementById(id)
       if (el) {
+        // Empty inline anchors can have a layout box with zero width or height.
+        if (requireRenderedBox && !el.getClientRects().length) return
         logicalStartNode = el
         if (isWebkit) {
           // Webkit reports incorrect bounding rects in Columns
@@ -795,12 +810,7 @@ class Contents extends EventEmitter<ContentsEvents> {
         ) || position
     }
 
-    if (position) {
-      targetPos.left = position.left
-      targetPos.top = position.top
-    }
-
-    return targetPos
+    return position
   }
 
   verticalLogicalStartPosition(node: Node, offset: number) {

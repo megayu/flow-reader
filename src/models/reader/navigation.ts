@@ -181,8 +181,7 @@ export async function displayFromSelector(
   tab: BookTab,
   selector: string,
   section: ISection,
-  returnable = true,
-  alignTargetAsSpreadStart = false,
+  { returnable = true, alignTargetAsSpreadStart = false, bookLink = false } = {},
 ) {
   try {
     await tab.ensureSectionInfo(section)
@@ -192,6 +191,7 @@ export async function displayFromSelector(
       const locationTarget = section.cfiFromElement(element)
       await tab.displayTarget(section, id && element.id === id ? selector : locationTarget, {
         alignTargetAsSpreadStart,
+        bookLink,
         locationTarget,
         returnable,
       })

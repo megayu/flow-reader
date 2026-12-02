@@ -1629,17 +1629,16 @@ class IframeView extends EventEmitter<ViewEvents> {
   }
 
   locationOf(target: string | EpubCFI, range?: Range | null) {
-    var targetPos = this.contents!.locationOf(
+    return this.contents!.locationOf(
       target,
       this.settings.ignoreClass,
       range,
       this.writingMode,
     )
+  }
 
-    return {
-      left: targetPos.left,
-      top: targetPos.top,
-    }
+  renderedLocationOf(target: string) {
+    return this.contents?.renderedLocationOf(target, this.settings.ignoreClass, this.writingMode)
   }
 
   onDisplayed(view: IframeView) {

@@ -764,20 +764,49 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
 
     this.sectionMeasurements.cacheView(view)
 
-    let pageIndex = 0
-    if (target) {
-      let targetOffset = view.locationOf(target, range)
-      let physicalOffset = this.isVerticalRtlGeometry()
-        ? Math.max(view.width() - targetOffset.left - 1, 0)
-        : Math.max(targetOffset.left, 0)
-      pageIndex = Math.floor(physicalOffset / this.layout.pageWidth)
-      pageIndex = Math.min(
-        Math.max(pageIndex, 0),
-        Math.max(this.viewPageCount(view) - 1, 0),
-      )
-    }
-
+    const pageIndex = target
+      ? this.renderedTargetPageIndex(view, view.locationOf(target, range).left)
+      : 0
     return this.reflowablePage(section, pageIndex)
+  }
+
+  private renderedTargetPageIndex(
+    view: IframeView,
+    left: number,
+  ) {
+    const physicalOffset = this.isVerticalRtlGeometry()
+      ? view.width() - left - 1
+      : left
+    return Math.min(
+      Math.max(Math.floor(physicalOffset / this.layout.pageWidth), 0),
+      Math.max(this.viewPageCount(view) - 1, 0),
+    )
+  }
+
+  isTargetOnCurrentPage(section: Section, target: string) {
+    if (!this.isReflowablePagination()) return undefined
+
+    const spread = this.canUseLogicalReflowableSpread()
+      ? this.currentReflowableSpread
+      : undefined
+    const left = spread?.left?.section.index === section.index
+      ? spread.left
+      : undefined
+    const right = spread?.right?.section.index === section.index
+      ? spread.right
+      : undefined
+    const pages = !spread
+      ? this.location?.find(({ index }) => index === section.index)?.pages
+      : undefined
+    if ((!left && !right && !pages?.length) || !this.layout.pageWidth) return false
+
+    const view = this.views.find(section)
+    if (!view || !this.viewMatchesCurrentLayoutStyle(view)) return false
+    const position = view.renderedLocationOf(target)
+    if (!position) return false
+
+    const index = this.renderedTargetPageIndex(view, position.left)
+    return left?.pageIndex === index || right?.pageIndex === index || !!pages?.includes(index + 1)
   }
 
   sameReflowableSection(left?: ReaderPage, right?: ReaderPage) {

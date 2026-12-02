@@ -202,6 +202,9 @@ export default class ReaderSession {
       Promise.resolve(undefined)
     )
   }
+  isTargetOnCurrentPage(section: Section, target: string) {
+    return this.rendition?.manager?.isTargetOnCurrentPage(section, target)
+  }
   findInDisplayedSection(section: Section, query: string, signal: AbortSignal) {
     return (
       this.rendition?.manager?.findInDisplayedSection(section, query, signal) ??
