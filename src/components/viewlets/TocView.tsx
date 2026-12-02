@@ -559,7 +559,9 @@ function activateTocItem(
   }
 
   const navigate = () =>
-    id ? tab.displayFromSelector(`#${id}`, section, true, true) : tab.displaySectionStart(section, true)
+    id
+      ? tab.displayFromSelector(`#${id}`, section, { alignTargetAsSpreadStart: true })
+      : tab.displaySectionStart(section, true)
   if (onActivate) onActivate(item, navigate)
   else void navigate()
 }

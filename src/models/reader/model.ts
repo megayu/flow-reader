@@ -433,15 +433,13 @@ export class BookTab {
     target?: string,
     {
       alignTargetAsSpreadStart = false,
-      bookLink = false,
-      locationTarget,
+      anchorCfi,
       preferredSection,
       restoredSpread,
       returnable = true,
     }: {
       alignTargetAsSpreadStart?: boolean
-      bookLink?: boolean
-      locationTarget?: string
+      anchorCfi?: string
       preferredSection?: ISection
       restoredSpread?: ReadingSpreadRecord
       returnable?: boolean
@@ -456,9 +454,9 @@ export class BookTab {
 
       const resolvedSection = preferredSection ?? this.sectionForDisplayTarget(resolvedTarget)
       const session = this.rendition.session
-      if (this.targetIsInCurrentLocation(locationTarget ?? resolvedTarget, resolvedSection)) {
+      if (this.targetIsInCurrentLocation(anchorCfi ?? resolvedTarget, resolvedSection)) {
         // A spread's CFI bounds can encompass anchors on a different rendered page.
-        if (!bookLink || !resolvedSection || session.isTargetOnCurrentPage(resolvedSection, resolvedTarget) !== false)
+        if (!anchorCfi || !resolvedSection || session.isTargetOnCurrentPage(resolvedSection, resolvedTarget) !== false)
           return
       }
 
@@ -505,7 +503,7 @@ export class BookTab {
     const hashIndex = target.indexOf('#')
     const section = this.sectionForDisplayTarget(target)
     if (hashIndex >= 0 && section) {
-      return displayFromSelector(this, `#${target.slice(hashIndex + 1)}`, section, { bookLink: true })
+      return this.displayFromSelector(target.slice(hashIndex), section)
     }
 
     await this.displayResolvedTarget(target)
@@ -578,23 +576,19 @@ export class BookTab {
     section: ISection,
     target?: string,
     {
-      alignTargetAsSpreadStart = false,
-      bookLink = false,
-      locationTarget,
       returnable = false,
-    }: { alignTargetAsSpreadStart?: boolean; bookLink?: boolean; locationTarget?: string; returnable?: boolean } = {},
+      ...options
+    }: { alignTargetAsSpreadStart?: boolean; anchorCfi?: string; returnable?: boolean } = {},
   ) {
     await this.displayResolvedTarget(target?.startsWith('#') ? `${section.href}${target}` : (target ?? section.href), {
-      alignTargetAsSpreadStart,
-      bookLink,
-      locationTarget,
+      ...options,
       preferredSection: section,
       returnable,
     })
   }
 
-  async displayFromSelector(selector: string, section: ISection, returnable = true, alignTargetAsSpreadStart = false) {
-    return displayFromSelector(this, selector, section, { returnable, alignTargetAsSpreadStart })
+  displayFromSelector(selector: string, section: ISection, options?: { alignTargetAsSpreadStart?: boolean }) {
+    return displayFromSelector(this, selector, section, options)
   }
 
   async displayImage(section: ISection, src: string, index: number, returnable = true) {

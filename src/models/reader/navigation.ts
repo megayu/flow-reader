@@ -181,25 +181,24 @@ export async function displayFromSelector(
   tab: BookTab,
   selector: string,
   section: ISection,
-  { returnable = true, alignTargetAsSpreadStart = false, bookLink = false } = {},
+  { alignTargetAsSpreadStart = false } = {},
 ) {
   try {
     await tab.ensureSectionInfo(section)
     const id = selector.startsWith('#') ? selector.slice(1) : undefined
     const element = id ? getElementByIdOrName(section.document!, id) : section.document!.querySelector(selector)
     if (element) {
-      const locationTarget = section.cfiFromElement(element)
-      await tab.displayTarget(section, id && element.id === id ? selector : locationTarget, {
+      const anchorCfi = section.cfiFromElement(element)
+      await tab.displayTarget(section, id && element.id === id ? selector : anchorCfi, {
         alignTargetAsSpreadStart,
-        bookLink,
-        locationTarget,
-        returnable,
+        anchorCfi,
+        returnable: true,
       })
     } else {
-      await tab.displaySectionStart(section, returnable)
+      await tab.displaySectionStart(section, true)
     }
   } catch (_error) {
-    tab.display(section.href, returnable)
+    await tab.display(section.href)
   }
 }
 
