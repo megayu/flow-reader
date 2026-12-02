@@ -2,13 +2,9 @@ import { isDevtoolsShortcutEnabled, toggleDevtools } from '../devtools'
 import { hasKeyboardCaptureLayer, isGlobalKeyboardShortcutBlocked } from '../keyboard'
 import { type BookTab, reader } from '../models/reader'
 import type { SetterOrUpdater, TypographyConfiguration, ViewMode } from '../state'
-import { getBodyTypographyBaseline, notePopoverClass } from '../styles'
+import { notePopoverClass } from '../styles'
 
-import { resolveTypographyValue } from './configuration'
-
-const FONT_SIZE_MIN = 14
-const FONT_SIZE_MAX = 28
-const FONT_SIZE_DEFAULT = 16
+import { FONT_SIZE_MAX, FONT_SIZE_MIN, typographyNotificationKey } from './configuration'
 
 type ZenTypographyOverridesSetter = SetterOrUpdater<Record<string, TypographyConfiguration>>
 type ReaderPanelAction = 'toc' | 'search' | 'annotation' | 'image' | 'typography'
@@ -16,6 +12,7 @@ type ReaderPanelActionSetter = SetterOrUpdater<ReaderPanelAction | undefined>
 type SettingsOpenSetter = SetterOrUpdater<boolean>
 
 export interface ReaderShortcutContext {
+  dismiss: (key: string) => void
   action?: ReaderPanelAction
   setAction: ReaderPanelActionSetter
   setViewMode: SetterOrUpdater<ViewMode>
@@ -133,7 +130,7 @@ function handleCommandShortcut(
 
   if (handleTabMoveShortcut(event, enterReaderMode)) return true
   if (handleTabSwitchShortcut(event, enterReaderMode)) return true
-  return handleFontSizeShortcut(event, viewMode)
+  return handleFontSizeShortcut(event, viewMode, shortcuts.dismiss)
 }
 
 function handleAppShortcut(
@@ -186,7 +183,7 @@ function getPanelShortcutAction(event: KeyboardEvent): ReaderPanelAction | undef
   if (key === 't') return 'typography'
 }
 
-function handleFontSizeShortcut(event: KeyboardEvent, viewMode: ViewMode) {
+function handleFontSizeShortcut(event: KeyboardEvent, viewMode: ViewMode, dismiss: ReaderShortcutContext['dismiss']) {
   if (!hasCommandModifier(event) || event.altKey) return false
 
   const reset = isFontSizeResetShortcut(event)
@@ -199,11 +196,10 @@ function handleFontSizeShortcut(event: KeyboardEvent, viewMode: ViewMode) {
   if (!isReaderShortcutTargetBlocked(event)) {
     const tab = reader.focusedBookTab
     if (tab) {
-      if (reset) {
-        clearBookFontSize(tab)
-      } else {
-        updateBookFontSize(tab, delta)
-      }
+      const changed = delta
+        ? tab.stepFontSize(delta) !== undefined
+        : tab.setTypographyField('fontSize', undefined, 'global')
+      if (changed) dismiss(typographyNotificationKey(tab.book.id))
     }
   }
   return true
@@ -340,38 +336,11 @@ function isFontSizeResetShortcut(event: KeyboardEvent) {
   return !event.shiftKey && (event.code === 'Digit0' || event.code === 'Numpad0')
 }
 
-function updateBookFontSize(tab: BookTab, delta: number) {
-  const fontSize = getConfiguredBookFontSize(tab) ?? getCurrentBodyFontSize(tab) ?? FONT_SIZE_DEFAULT
-  const next = clamp(fontSize + delta, FONT_SIZE_MIN, FONT_SIZE_MAX)
-
-  tab.updateConfiguration({
-    ...tab.book.configuration,
-    typography: {
-      ...tab.book.configuration?.typography,
-      fontSize: `${next}px`,
-    },
-  })
-}
-
-function clearBookFontSize(tab: BookTab) {
-  const typography = { ...tab.book.configuration?.typography }
-  delete typography.fontSize
-
-  tab.updateConfiguration({
-    ...tab.book.configuration,
-    typography,
-  })
-}
-
 function updateZenBookFontSize(tab: BookTab, delta: number, setZenTypographyOverrides: ZenTypographyOverridesSetter) {
   setZenTypographyOverrides((overrides) => {
     const bookId = tab.book.id
     const typography = overrides[bookId] ?? {}
-    const fontSize =
-      parseFontSize(typography.fontSize) ??
-      getConfiguredBookFontSize(tab) ??
-      getCurrentBodyFontSize(tab) ??
-      FONT_SIZE_DEFAULT
+    const fontSize = parseFontSize(typography.fontSize) ?? tab.currentFontSize()
     const next = clamp(fontSize + delta, FONT_SIZE_MIN, FONT_SIZE_MAX)
 
     return {
@@ -397,16 +366,6 @@ function clearZenBookFontSize(tab: BookTab, setZenTypographyOverrides: ZenTypogr
     }
     return { ...overrides, [bookId]: typography }
   })
-}
-
-function getCurrentBodyFontSize(tab: BookTab) {
-  return getBodyTypographyBaseline(tab.view?.contents).fontSize
-}
-
-function getConfiguredBookFontSize(tab: BookTab) {
-  return parseFontSize(
-    resolveTypographyValue(tab.book.configuration?.typography?.fontSize, tab.typographyDefaults.fontSize),
-  )
 }
 
 function parseFontSize(value: string | undefined) {

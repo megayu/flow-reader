@@ -65,6 +65,7 @@ import { ShortcutChord } from './ShortcutChord'
 import { Tab } from './Tab'
 import { TextSelectionMenu } from './TextSelectionMenu'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from './ui/menu'
+import { useNotifications } from './ui/notificationContext'
 
 function preventContextMenu(e: Event) {
   e.preventDefault()
@@ -88,6 +89,7 @@ export function ReaderGridView({
   onEpubImportResult,
 }: ReaderGridViewProps) {
   const { tabs } = useReaderSnapshot()
+  const { dismiss } = useNotifications()
   const [action, setAction] = useReaderActionState()
   const setViewMode = useSetViewMode()
   const viewMode = useViewModeValue()
@@ -113,6 +115,7 @@ export function ReaderGridView({
         setAction,
         setViewMode,
         setSettingsOpen,
+        dismiss,
       },
     ),
   )
@@ -786,16 +789,19 @@ const BookPane: React.FC<BookPaneProps> = React.memo(function BookPane({ active,
     tab,
   })
 
+  const { dismiss } = useNotifications()
   const handleFrameKeyDown = useMemo(
     () =>
       createReaderKeyDownHandler(tab, viewMode, enterReaderMode, zenMode, setZenMode, setZenTypographyOverrides, {
         action,
+        dismiss,
         setAction,
         setViewMode,
         setSettingsOpen,
       }),
     [
       action,
+      dismiss,
       enterReaderMode,
       setAction,
       setZenMode,

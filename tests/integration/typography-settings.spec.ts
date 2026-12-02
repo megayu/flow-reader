@@ -81,7 +81,7 @@ test('clears inherited typography values for just the current book', async ({ pa
   }
 })
 
-test('restores inheritance when a manual edit matches the default already in use', async ({ page }) => {
+test('panel and keyboard font size edits share inheritance and reset to the latest default', async ({ page }) => {
   const sidebar = await openTypography(page, { fontSize: '22px' })
   const name = msg('typography.font_size')
   const fontSize = sidebar.getByRole('spinbutton', { name, exact: true })
@@ -107,8 +107,19 @@ test('restores inheritance when a manual edit matches the default already in use
   await expect(useGlobal).toHaveAttribute('aria-pressed', 'true')
   await expect(fontSize).toHaveValue('22')
 
-  await useGlobal.click()
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await fontSize
+    .locator('..')
+    .getByRole('button', { name: msg('action.step_up'), exact: true })
+    .click()
+  await expect(fontSize).toHaveValue('23')
+  await page.keyboard.press(`${modifier}+Minus`)
+  await expect(fontSize).toHaveValue('22')
+  await expect(useGlobal).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press(`${modifier}+0`)
   await expect(fontSize).toHaveValue('20')
+  const chapter = page.locator('[data-flow-reader-pane][aria-hidden="false"] iframe:visible').first().contentFrame()
+  await expect(chapter.getByText(/^Alice was beginning/)).toHaveCSS('font-size', '20px')
 })
 
 test('only notifies when applying typography changes the effective values', async ({ page }) => {

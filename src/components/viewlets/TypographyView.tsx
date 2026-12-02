@@ -7,9 +7,13 @@ import { useTranslation } from '@/hooks/useTranslation'
 import { reader, useReaderSnapshot } from '@/models/reader'
 import {
   type BookTypographyOverrides,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  originalTypography,
   resolveBookTypography,
   resolveTypographyValue,
   type TypographyConfiguration,
+  typographyNotificationKey,
 } from '@/reader/configuration'
 import { resolveBookSpreadPolicy } from '@/reader/spreadPolicy'
 import { cssString, loadSystemFontCatalog, type SystemFont, useFontSelection } from '@/reader/systemFonts'
@@ -46,18 +50,6 @@ const optionalTypographyLabels = {
   lineHeight: 'typography.line_height',
   textIndent: 'typography.text_indent',
 } as const
-
-const originalTypography = {
-  zoom: null,
-  fontFamily: null,
-  secondaryFontFamily: null,
-  fontSize: null,
-  fontWeight: null,
-  lineHeight: null,
-  textIndent: null,
-} satisfies BookTypographyOverrides
-
-const typographyNotificationKey = (bookId: string) => `typography:${bookId}`
 
 const pendingFontPreviews = new Set<HTMLSpanElement>()
 let fontPreviewObserver: IntersectionObserver | undefined
@@ -116,24 +108,7 @@ const TypographyPane: React.FC = () => {
 
   const setTypography: SetTypography = (key, value, source) => {
     const tab = reader.focusedBookTab
-    if (!tab) return
-    const currentDefault = tab.typographyDefaults[key]
-    const nextDefault = source === 'global' ? getTypographyDefaults()[key] : currentDefault
-    const followsDefault =
-      value !== null && value !== undefined && Object.hasOwn(optionalTypographyLabels, key) && value === currentDefault
-    const override = followsDefault ? undefined : value
-    const before = tab.book.configuration?.typography
-    const defaultChanged = nextDefault !== currentDefault
-    const overrideChanged = before?.[key] !== override
-    if (!defaultChanged && !overrideChanged) return
-
-    dismiss(typographyNotificationKey(tab.book.id))
-    if (defaultChanged) tab.typographyDefaults = { ...tab.typographyDefaults, [key]: nextDefault }
-    if (!overrideChanged) return
-    const typography = { ...before }
-    if (override === undefined) delete typography[key]
-    else typography[key] = override
-    tab.updateConfiguration({ ...tab.book.configuration, typography })
+    if (tab?.setTypographyField(key, value, source)) dismiss(typographyNotificationKey(tab.book.id))
   }
 
   const applyAll = (source: TypographySource) => {
@@ -199,6 +174,13 @@ const TypographyPane: React.FC = () => {
             inheritedSpread={inheritedSpread}
             isScrolledDocument={isScrolledDocument}
             setTypography={setTypography}
+            onFontSizeStep={(direction, current) => {
+              const tab = reader.focusedBookTab
+              if (!tab) return
+              const size = tab.stepFontSize(direction, current)
+              if (size !== undefined) dismiss(typographyNotificationKey(tab.book.id))
+              return size
+            }}
           />
         </div>
       </div>
@@ -254,6 +236,7 @@ export function TypographySettings({
 }
 
 interface TypographyFieldsProps {
+  onFontSizeStep?: NumberFieldProps['onStep']
   bookTypography?: BookTypographyOverrides
   defaults: TypographyConfiguration
   inheritedSpread?: RenditionSpread
@@ -263,6 +246,7 @@ interface TypographyFieldsProps {
 }
 
 function TypographyFields({
+  onFontSizeStep,
   bookTypography = {},
   defaults,
   inheritedSpread,
@@ -415,7 +399,13 @@ function TypographyFields({
           setOptionalTypography('secondaryFontFamily', value || undefined)
         }}
       />
-      <NumberField {...numberProps('fontSize')} min={14} max={28} baseValue={() => getCurrentBodyBaseline().fontSize} />
+      <NumberField
+        {...numberProps('fontSize')}
+        min={FONT_SIZE_MIN}
+        max={FONT_SIZE_MAX}
+        onStep={onFontSizeStep}
+        baseValue={() => getCurrentBodyBaseline().fontSize}
+      />
       <NumberField
         {...numberProps('fontWeight')}
         min={100}
@@ -584,6 +574,7 @@ const FontField: React.FC<FontFieldProps> = ({
 }
 
 interface NumberFieldProps extends FieldFrameProps {
+  onStep?: (direction: -1 | 1, current?: number) => number | undefined
   min: number
   max: number
   step?: number
@@ -592,6 +583,7 @@ interface NumberFieldProps extends FieldFrameProps {
   onChange: (v?: number) => void
 }
 const NumberField: React.FC<NumberFieldProps> = ({
+  onStep,
   name,
   description,
   isGlobal,
@@ -617,6 +609,11 @@ const NumberField: React.FC<NumberFieldProps> = ({
     const input = ref.current
     if (!input) return
     const empty = input.value === ''
+    if (onStep) {
+      const size = onStep(direction, empty ? undefined : input.valueAsNumber)
+      if (size !== undefined) input.value = String(size)
+      return
+    }
     const currentValue = empty ? baseValue?.() : input.valueAsNumber
     if (!canStep(direction, currentValue)) return
     if (empty && currentValue !== undefined) input.value = String(currentValue)

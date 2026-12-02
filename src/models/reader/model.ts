@@ -12,7 +12,14 @@ import { getBookDisplayTitle } from '@/book'
 import { IS_SERVER } from '@/env'
 import { openSupportedExternalUrl } from '@/externalLink'
 import { normalizeHrefPath, safeDecodeHref, sameHref } from '@/noteLinks'
-import type { TypographyConfiguration } from '@/reader/configuration'
+import {
+  type BookTypographyOverrides,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  originalTypography,
+  resolveTypographyValue,
+  type TypographyConfiguration,
+} from '@/reader/configuration'
 import { setEpubBackgroundImagesHidden } from '@/reader/epubPageBackground'
 import { applyEpubTextPalette, createEpubTextPalette } from '@/reader/epubTextColor'
 import { emitReaderOpenError, type ReaderOpenErrorStage } from '@/reader/errorEvents'
@@ -28,7 +35,7 @@ import {
   type ReadingMetrics,
   type ReadingSpreadRecord,
 } from '@/storage'
-import { type BodyTextDetectionCache, defaultStyle } from '@/styles'
+import { type BodyTextDetectionCache, defaultStyle, getBodyTypographyBaseline } from '@/styles'
 
 import { dfs, find, type INode } from '../tree'
 
@@ -807,6 +814,48 @@ export class BookTab {
 
   updateConfiguration(configuration: BookRecord['configuration']) {
     this.persistence.recordConfiguration(this.persistenceHost(), configuration)
+  }
+
+  setTypographyField<Key extends keyof TypographyConfiguration>(
+    key: Key,
+    value: BookTypographyOverrides[Key],
+    source?: 'global' | 'original',
+  ) {
+    const currentDefault = this.typographyDefaults[key]
+    const nextDefault = source === 'global' ? getTypographyDefaults()[key] : currentDefault
+    const override =
+      value != null && Object.hasOwn(originalTypography, key) && value === currentDefault ? undefined : value
+    const previous = this.book.configuration?.typography
+    if (nextDefault !== currentDefault) this.typographyDefaults = { ...this.typographyDefaults, [key]: nextDefault }
+    if (previous?.[key] === override) return nextDefault !== currentDefault
+
+    const typography = { ...previous }
+    if (override === undefined) delete typography[key]
+    else typography[key] = override
+    this.updateConfiguration({ ...this.book.configuration, typography })
+    return true
+  }
+
+  currentFontSize() {
+    const configured = resolveTypographyValue(
+      this.book.configuration?.typography?.fontSize,
+      this.typographyDefaults.fontSize,
+    )
+    const size = Number.parseFloat(configured ?? '')
+    return Number.isFinite(size) ? size : (getBodyTypographyBaseline(this.view?.contents).fontSize ?? 16)
+  }
+
+  stepFontSize(direction: -1 | 1, current = this.currentFontSize()) {
+    if (
+      !Number.isFinite(current) ||
+      (direction < 0 && current <= FONT_SIZE_MIN) ||
+      (direction > 0 && current >= FONT_SIZE_MAX)
+    )
+      return
+    const next = direction > 0 ? Math.floor(current) + 1 : Math.ceil(current) - 1
+    const size = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, next))
+    this.setTypographyField('fontSize', `${size}px`)
+    return size
   }
 
   private hasRecordedOpen = false
