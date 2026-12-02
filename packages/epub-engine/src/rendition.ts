@@ -111,7 +111,7 @@ import { extend, defer } from './utils/core'
 import Hook from './utils/hook'
 import Queue from './utils/queue'
 import ReaderSession from './reader-session'
-import { getMediaContentWidth } from './content-zoom'
+import { mediaMaxWidthRule, updateMediaMaxWidth } from './content-zoom'
 import { ensureHtmlHead } from './utils/replacements'
 
 export const RenditionSpread = Object.freeze({
@@ -1019,19 +1019,11 @@ class Rendition extends EventEmitter<RenditionEvents> {
         (parseFloat(computed.paddingTop) +
           parseFloat(computed.paddingBottom))) *
       0.95
-    let horizontalPadding =
-      parseFloat(computed.paddingLeft) + parseFloat(computed.paddingRight)
-    let mediaWidth = getMediaContentWidth(
-      this._layout,
-      horizontalPadding,
-      computed.writingMode,
-    )
+    updateMediaMaxWidth(contents.content, this._layout, computed)
 
     contents.addStylesheetRules({
       img: {
-        'max-width':
-          (this._layout.columnWidth ? `min(100%, ${mediaWidth}px)` : '100%') +
-          '!important',
+        'max-width': mediaMaxWidthRule,
         'max-height': height + 'px' + '!important',
         'object-fit': 'contain',
         'page-break-inside': 'avoid',
@@ -1039,9 +1031,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
         'box-sizing': 'border-box',
       },
       svg: {
-        'max-width':
-          (this._layout.columnWidth ? `min(100%, ${mediaWidth}px)` : '100%') +
-          '!important',
+        'max-width': mediaMaxWidthRule,
         'max-height': height + 'px' + '!important',
         'page-break-inside': 'avoid',
         'break-inside': 'avoid',

@@ -97,6 +97,20 @@ export function getMediaContentWidth(
   return Math.max(layout.columnWidth - (spread ? 0 : inlinePadding), 1)
 }
 
+export const mediaMaxWidthProperty = '--flow-epub-media-max-width'
+
+export function updateMediaMaxWidth(
+  content: HTMLElement,
+  layout: Pick<Layout, 'width' | 'columnWidth' | 'gap'>,
+  computed: CSSStyleDeclaration,
+) {
+  const padding = parseFloat(computed.paddingLeft) + parseFloat(computed.paddingRight)
+  const width = getMediaContentWidth(layout, padding, computed.writingMode)
+  content.style.setProperty(mediaMaxWidthProperty, layout.columnWidth ? width + 'px' : '100%')
+}
+
+export const mediaMaxWidthRule = `min(100%, var(${mediaMaxWidthProperty}))!important`
+
 export function createZoomMediaMaxInlineSize(
   source: StyleSource,
   zoom: number,

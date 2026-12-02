@@ -63,7 +63,7 @@ type ContentRangeSummary = {
 }
 
 import EventEmitter from '../../utils/event-emitter'
-import { createContentZoomCss, getMediaContentWidth } from '../../content-zoom'
+import { createContentZoomCss, mediaMaxWidthProperty, mediaMaxWidthRule, updateMediaMaxWidth } from '../../content-zoom'
 import { WavyUnderline, VerticalUnderline } from '../helpers/annotation-marks'
 import { Pane, Highlight, Underline } from '../helpers/annotation-pane'
 
@@ -1035,16 +1035,7 @@ class IframeView extends EventEmitter<ViewEvents> {
         (parseFloat(computed.paddingTop) +
           parseFloat(computed.paddingBottom))) *
       0.95
-    let horizontalPadding =
-      parseFloat(computed.paddingLeft) + parseFloat(computed.paddingRight)
-    let mediaWidth = getMediaContentWidth(
-      this.layout,
-      horizontalPadding,
-      computed.writingMode,
-    )
-    let maxWidth = this.layout.columnWidth
-      ? `min(100%, ${mediaWidth}px)`
-      : '100%'
+    updateMediaMaxWidth(this.contents!.content, this.layout, computed)
 
     // Adapt pure image wrappers, so authored 100% images can continue to fill
     // their container instead of being shrunk independently of its bleed margins.
@@ -1092,7 +1083,7 @@ class IframeView extends EventEmitter<ViewEvents> {
           'box-sizing': 'border-box!important',
         },
         img: {
-          'max-width': maxWidth + '!important',
+          'max-width': mediaMaxWidthRule,
           'max-height': height + 'px' + '!important',
           'object-fit': 'contain',
           'page-break-inside': 'avoid',
@@ -1100,7 +1091,7 @@ class IframeView extends EventEmitter<ViewEvents> {
           'box-sizing': 'border-box',
         },
         svg: {
-          'max-width': maxWidth + '!important',
+          'max-width': mediaMaxWidthRule,
           'max-height': height + 'px' + '!important',
           'page-break-inside': 'avoid',
           'break-inside': 'avoid',
@@ -1504,6 +1495,10 @@ class IframeView extends EventEmitter<ViewEvents> {
         this.axis,
         this.settings.spreadSlot,
       )
+      const content = this.contents.content
+      if (pageWidthChanged && content.style.getPropertyValue(mediaMaxWidthProperty)) {
+        updateMediaMaxWidth(content, layout, this.contents.window.getComputedStyle(content))
+      }
       this.expand()
     }
   }
