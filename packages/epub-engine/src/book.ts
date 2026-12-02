@@ -279,6 +279,8 @@ class Book extends EventEmitter<{ openFailed: [Error] }> {
       this.loaded.resources,
       this.loaded.displayOptions,
     ])
+    // Consumers may await individual resources without ever awaiting ready.
+    void this.ready.catch(() => {})
 
     // Queue for methods used before opening
     this.isRendered = false
@@ -630,11 +632,12 @@ class Book extends EventEmitter<{ openFailed: [Error] }> {
       )
     }
 
-    this.loadNavigation(this.packaging).then(() => {
-      this.filterNavigationBySpine(this.packaging)
-      // this.toc = this.navigation.toc;
-      this.loading.navigation.resolve(this.navigation)
-    })
+    this.loading.navigation.resolve(
+      this.loadNavigation(this.packaging).then(() => {
+        this.filterNavigationBySpine(this.packaging)
+        return this.navigation
+      }),
+    )
 
     if (this.packaging.coverPath) {
       this.cover = this.resolve(this.packaging.coverPath)

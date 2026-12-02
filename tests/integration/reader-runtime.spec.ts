@@ -1480,6 +1480,18 @@ test.beforeEach(async ({ page, bookPackages }, testInfo) => {
   await expect(page.locator('ul.grid [data-flow-library-book-card]')).toHaveCount(3)
 })
 
+test('reports a missing EPUB table of contents while keeping the chapter readable', async ({ page }) => {
+  const errors: Error[] = []
+  page.on('pageerror', (error) => errors.push(error))
+  await page.route('**/OPS/toc.xhtml*', (route) => route.fulfill({ status: 404, body: '' }))
+  await page.locator('[data-flow-library-book-card]').first().click()
+
+  await expect(page.getByRole('heading', { name: msg('error.reader_toc_failed') })).toBeVisible()
+  const chapter = page.locator('[data-flow-reader-pane][aria-hidden="false"] iframe:visible').first().contentFrame()
+  await expect(chapter.getByRole('heading', { name: 'Down The Rabbit-Hole' })).toBeInViewport()
+  expect(errors).toEqual([])
+})
+
 test('[scriptless-svg] blocks scripts in an SVG spine document', async ({ page }) => {
   await openFixtureBook(page, 0)
   const frame = page.locator('[data-flow-reader-pane][aria-hidden="false"] iframe').filter({ visible: true })
