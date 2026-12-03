@@ -729,9 +729,9 @@ fn windows_fixed_volume_is_fast(root: &str) -> Option<bool> {
 
     let no_seek_penalty =
         query_storage_property::<DEVICE_SEEK_PENALTY_DESCRIPTOR>(handle, StorageDeviceSeekPenaltyProperty)
-            .map(|descriptor| !descriptor.IncursSeekPenalty);
+            .map(|descriptor| descriptor.IncursSeekPenalty == 0);
     let trim_enabled = query_storage_property::<DEVICE_TRIM_DESCRIPTOR>(handle, StorageDeviceTrimProperty)
-        .map(|descriptor| descriptor.TrimEnabled);
+        .map(|descriptor| descriptor.TrimEnabled != 0);
 
     unsafe {
         CloseHandle(handle);

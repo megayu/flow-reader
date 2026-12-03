@@ -1,7 +1,7 @@
 use std::{
-    cell::RefCell,
     io::{Seek, SeekFrom},
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::Mutex,
 };
 
 use flow_epub_thumbnail::{ThumbnailRequest, render_epub_thumbnail};
@@ -16,21 +16,21 @@ use windows::{
             WTSAT_UNKNOWN,
         },
     },
-    core::{Error, HRESULT, Ref, Result, implement},
+    core::{AgileReference, Error, Ref, Result, implement},
 };
 
 use crate::{bitmap::DibSection, module_state, stream::StreamReader};
 
 #[implement(IThumbnailProvider, IInitializeWithStream)]
 pub(crate) struct ThumbnailProvider {
-    stream: RefCell<Option<IStream>>,
+    stream: Mutex<Option<AgileReference<IStream>>>,
 }
 
 impl ThumbnailProvider {
     pub(crate) fn new() -> Self {
         module_state::add_object();
         Self {
-            stream: RefCell::new(None),
+            stream: Mutex::new(None),
         }
     }
 
@@ -38,12 +38,15 @@ impl ThumbnailProvider {
         if requested_edge == 0 {
             return Err(Error::from_hresult(E_INVALIDARG));
         }
-        let stream = self
+        // The stream has one seek cursor. Keep it exclusive throughout ZIP decoding.
+        let current = self
             .stream
-            .try_borrow()
-            .map_err(|_| Error::from_hresult(E_UNEXPECTED))?
-            .clone()
-            .ok_or_else(|| Error::from_hresult(E_UNEXPECTED))?;
+            .try_lock()
+            .map_err(|_| Error::from_hresult(E_UNEXPECTED))?;
+        let stream = current
+            .as_ref()
+            .ok_or_else(|| Error::from_hresult(E_UNEXPECTED))?
+            .resolve()?;
         let mut reader = StreamReader::new(&stream);
         reader
             .seek(SeekFrom::Start(0))
@@ -80,14 +83,12 @@ impl IInitializeWithStream_Impl for ThumbnailProvider_Impl {
             .ok_or_else(|| Error::from_hresult(E_POINTER))?;
         let mut current = self
             .stream
-            .try_borrow_mut()
+            .try_lock()
             .map_err(|_| Error::from_hresult(E_UNEXPECTED))?;
         if current.is_some() {
-            return Err(Error::from_hresult(HRESULT::from_win32(
-                ERROR_ALREADY_INITIALIZED.0,
-            )));
+            return Err(ERROR_ALREADY_INITIALIZED.into());
         }
-        *current = Some(stream);
+        *current = Some(AgileReference::new(&stream)?);
         Ok(())
     }
 }
