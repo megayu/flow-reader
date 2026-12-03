@@ -382,7 +382,7 @@
   "translation.auto_detect": "자동 감지",
 
   "typography.background_images": "배경 이미지",
-  "typography.background_images.description": "숨기면 페이지에 배경 테마 색상이 적용됩니다. 삽화는 그대로 표시됩니다.",
+  "typography.background_images.description": "숨기면 페이지에 배경 테마 색상이 적용됩니다. 책 속 이미지는 그대로 표시됩니다.",
   "typography.background_images.hide": "숨기기",
   "typography.background_images.show": "표시",
   "typography.copy_primary_font": "기본 글꼴 복사",

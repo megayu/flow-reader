@@ -382,7 +382,7 @@
   "translation.auto_detect": "自動検出",
 
   "typography.background_images": "背景画像",
-  "typography.background_images.description": "非表示にするとページに背景テーマの色が使われます。挿絵はそのまま表示されます。",
+  "typography.background_images.description": "非表示にするとページに背景テーマの色が使われます。本の中の画像はそのまま表示されます。",
   "typography.background_images.hide": "非表示",
   "typography.background_images.show": "表示",
   "typography.copy_primary_font": "主フォントをコピー",

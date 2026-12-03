@@ -382,7 +382,7 @@
   "translation.auto_detect": "自動偵測",
 
   "typography.background_images": "背景圖",
-  "typography.background_images.description": "隱藏後頁面使用背景主題的底色，插圖照常顯示。",
+  "typography.background_images.description": "隱藏後頁面使用背景主題的底色，書中圖片照常顯示。",
   "typography.background_images.hide": "隱藏",
   "typography.background_images.show": "顯示",
   "typography.copy_primary_font": "複製主字型",

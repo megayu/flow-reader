@@ -382,7 +382,7 @@
   "translation.auto_detect": "Wykryj automatycznie",
 
   "typography.background_images": "Obrazy tła",
-  "typography.background_images.description": "Po ich ukryciu strona przyjmuje kolor motywu tła. Ilustracje pozostają widoczne.",
+  "typography.background_images.description": "Po ich ukryciu strona przyjmuje kolor motywu tła. Obrazy w książce pozostają widoczne.",
   "typography.background_images.hide": "Ukryj",
   "typography.background_images.show": "Pokaż",
   "typography.copy_primary_font": "Kopiuj czcionkę główną",
