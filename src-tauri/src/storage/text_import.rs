@@ -118,7 +118,6 @@ pub(super) enum TextEncodingConfidence {
 #[derive(Debug, Clone)]
 pub(super) struct TextImportDocument<'a> {
     pub(super) title: String,
-    pub(super) creator: String,
     pub(super) sections: Vec<TextImportSection<'a>>,
     pub(super) chapters: Vec<TextImportChapterPreview>,
 }
@@ -703,7 +702,6 @@ pub(super) fn parse_text_import_document<'a>(
         let generated_chapters = text_sections_to_chapter_previews(&generated_sections);
         return TextImportDocument {
             title: title.to_string(),
-            creator: String::new(),
             sections: generated_sections,
             chapters: generated_chapters,
         };
@@ -730,7 +728,6 @@ pub(super) fn parse_text_import_document<'a>(
 
     TextImportDocument {
         title: title.to_string(),
-        creator: String::new(),
         sections,
         chapters,
     }
@@ -1390,17 +1387,7 @@ fn materialize_text_publication(
     }
 
     fs::write(oebps.join("nav.xhtml"), text_nav_xhtml(&document, language)).map_err(|error| error.to_string())?;
-    let opf = if creator == document.creator {
-        text_content_opf(&document, &prepared.decoded.encoding_label, language)
-    } else {
-        text_content_opf_with_metadata(
-            &document,
-            &document.title,
-            creator,
-            &prepared.decoded.encoding_label,
-            language,
-        )
-    };
+    let opf = text_content_opf(&document, creator, &prepared.decoded.encoding_label, language);
     fs::write(oebps.join("content.opf"), opf).map_err(|error| error.to_string())?;
 
     Ok(unpacked_dir.join("OEBPS/content.opf"))
@@ -1707,17 +1694,13 @@ pub(super) fn text_nav_xhtml(document: &TextImportDocument, language: Option<&st
     )
 }
 
-pub(super) fn text_content_opf(document: &TextImportDocument, encoding_label: &str, language: Option<&str>) -> String {
-    text_content_opf_with_metadata(document, &document.title, &document.creator, encoding_label, language)
-}
-
-fn text_content_opf_with_metadata(
+pub(super) fn text_content_opf(
     document: &TextImportDocument,
-    title: &str,
     creator: &str,
     encoding_label: &str,
     language: Option<&str>,
 ) -> String {
+    let title = escape_xml(&document.title);
     let language = escape_xml(language.unwrap_or("und"));
     let manifest_items = document
         .sections
@@ -1743,8 +1726,8 @@ fn text_content_opf_with_metadata(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="book-id">{}</dc:identifier>
-    <dc:title>{}</dc:title>
+    <dc:identifier id="book-id">{title}</dc:identifier>
+    <dc:title>{title}</dc:title>
     <dc:creator>{}</dc:creator>
     <dc:language>{language}</dc:language>
     <meta name="cover" content="cover-image"/>
@@ -1761,8 +1744,6 @@ fn text_content_opf_with_metadata(
     {}
   </spine>
 </package>"#,
-        escape_xml(title),
-        escape_xml(title),
         escape_xml(creator),
         escape_xml(encoding_label),
         if document.sections.iter().any(|section| section.is_group) {
