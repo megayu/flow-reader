@@ -19,4 +19,4 @@ windows = { version = "=0.62.2", features = [
 ] }
 windows-core = "=0.62.2"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-zip = { version = "=9.2.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
