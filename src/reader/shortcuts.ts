@@ -196,9 +196,7 @@ function handleFontSizeShortcut(event: KeyboardEvent, viewMode: ViewMode, dismis
   if (!isReaderShortcutTargetBlocked(event)) {
     const tab = reader.focusedBookTab
     if (tab) {
-      const changed = delta
-        ? tab.stepFontSize(delta) !== undefined
-        : tab.setTypographyField('fontSize', undefined, 'global')
+      const changed = delta ? tab.stepFontSize(delta) !== undefined : tab.updateTypography({ fontSize: undefined })
       if (changed) dismiss(typographyNotificationKey(tab.book.id))
     }
   }

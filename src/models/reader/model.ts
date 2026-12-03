@@ -1,4 +1,5 @@
 import { proxy, ref, type Snapshot, snapshot, useSnapshot } from 'valtio'
+import { shallow } from 'zustand/shallow'
 
 import type { Book, Contents, Location, Rendition } from '@flow/epub-engine'
 import ePub from '@flow/epub-engine'
@@ -23,6 +24,7 @@ import {
 import { setEpubBackgroundImagesHidden } from '@/reader/epubPageBackground'
 import { applyEpubTextPalette, createEpubTextPalette } from '@/reader/epubTextColor'
 import { emitReaderOpenError, type ReaderOpenErrorStage } from '@/reader/errorEvents'
+import { resolveBookSpreadPolicy } from '@/reader/spreadPolicy'
 import { getTypographyDefaults, isRecentReadingEnabled, loadSettings, useAppStore } from '@/state'
 import {
   type BookModeSwitchResolution,
@@ -816,24 +818,39 @@ export class BookTab {
     this.persistence.recordConfiguration(this.persistenceHost(), configuration)
   }
 
-  setTypographyField<Key extends keyof TypographyConfiguration>(
-    key: Key,
-    value: BookTypographyOverrides[Key],
-    source?: 'global' | 'original',
-  ) {
-    const currentDefault = this.typographyDefaults[key]
-    const nextDefault = source === 'global' ? getTypographyDefaults()[key] : currentDefault
-    const override =
-      value != null && Object.hasOwn(originalTypography, key) && value === currentDefault ? undefined : value
+  updateTypography(changes: BookTypographyOverrides | 'global') {
     const previous = this.book.configuration?.typography
-    if (nextDefault !== currentDefault) this.typographyDefaults = { ...this.typographyDefaults, [key]: nextDefault }
-    if (previous?.[key] === override) return nextDefault !== currentDefault
-
-    const typography = { ...previous }
-    if (override === undefined) delete typography[key]
-    else typography[key] = override
-    this.updateConfiguration({ ...this.book.configuration, typography })
-    return true
+    const globalDefaults = getTypographyDefaults()
+    const nextDefaults = changes === 'global' ? globalDefaults : { ...this.typographyDefaults }
+    let typography: BookTypographyOverrides | undefined
+    if (changes !== 'global') {
+      const next = { ...previous }
+      const applyField = <Key extends keyof TypographyConfiguration>(key: Key) => {
+        const value = changes[key]
+        const original = originalTypography[key]
+        const segmented =
+          key === 'spread' || key === 'pageAppearance' || key === 'textAlign' || key === 'backgroundImages'
+        if (segmented || (original === null && value === undefined)) nextDefaults[key] = globalDefaults[key]
+        const inherited =
+          key === 'spread'
+            ? resolveBookSpreadPolicy({
+                applicationDefault: nextDefaults.spread,
+                publicationSpread: this.book.metadata.spread,
+              })
+            : (nextDefaults[key] ?? original)
+        const matchesDefault =
+          key === 'pageAppearance' ? (value ?? undefined) === inherited : value !== null && value === inherited
+        if (value === undefined || matchesDefault) delete next[key]
+        else next[key] = value
+      }
+      for (const key of Object.keys(changes) as (keyof TypographyConfiguration)[]) applyField(key)
+      typography = next
+    }
+    const defaultsChanged = !shallow(this.typographyDefaults, nextDefaults)
+    const overridesChanged = !shallow(previous ?? {}, typography ?? {})
+    if (defaultsChanged) this.typographyDefaults = nextDefaults
+    if (overridesChanged) this.updateConfiguration({ ...this.book.configuration, typography })
+    return defaultsChanged || overridesChanged
   }
 
   currentFontSize() {
@@ -854,7 +871,7 @@ export class BookTab {
       return
     const next = direction > 0 ? Math.floor(current) + 1 : Math.ceil(current) - 1
     const size = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, next))
-    this.setTypographyField('fontSize', `${size}px`)
+    this.updateTypography({ fontSize: `${size}px` })
     return size
   }
 

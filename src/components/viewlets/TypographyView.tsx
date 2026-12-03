@@ -15,7 +15,6 @@ import {
   type TypographyConfiguration,
   typographyNotificationKey,
 } from '@/reader/configuration'
-import { resolveBookSpreadPolicy } from '@/reader/spreadPolicy'
 import { cssString, loadSystemFontCatalog, type SystemFont, useFontSelection } from '@/reader/systemFonts'
 import type { Settings } from '@/settings/configuration'
 import { SettingsItem } from '@/settings/SettingsItem'
@@ -101,14 +100,10 @@ const TypographyPane: React.FC = () => {
   const bookTypography = focusedBookTab?.book.configuration?.typography
   const isScrolledDocument = focusedBookTab?.isScrolledDocument ?? false
   const defaults = focusedBookTab?.typographyDefaults ?? {}
-  const inheritedSpread = resolveBookSpreadPolicy({
-    publicationSpread: focusedBookTab?.book.metadata.spread,
-    applicationDefault: defaults.spread,
-  })
-
-  const setTypography: SetTypography = (key, value, source) => {
+  const globalDefaults = getTypographyDefaults(useAppStore((state) => state.settings))
+  const setTypography: SetTypography = (key, value) => {
     const tab = reader.focusedBookTab
-    if (tab?.setTypographyField(key, value, source)) dismiss(typographyNotificationKey(tab.book.id))
+    if (tab?.updateTypography({ [key]: value })) dismiss(typographyNotificationKey(tab.book.id))
   }
 
   const applyAll = (source: TypographySource) => {
@@ -116,11 +111,9 @@ const TypographyPane: React.FC = () => {
     if (!tab) return
     const before = tab.book.configuration?.typography
     const beforeDefaults = tab.typographyDefaults
-    const nextDefaults = source === 'global' ? getTypographyDefaults() : beforeDefaults
-    const typography = source === 'global' ? undefined : { ...before, ...originalTypography }
-    const defaultsChanged = !shallow(beforeDefaults, nextDefaults)
-    const overridesChanged = !shallow(before ?? {}, typography ?? {})
-    if (!defaultsChanged && !overridesChanged) return
+    if (!tab.updateTypography(source === 'global' ? 'global' : originalTypography)) return
+    const applied = tab.book.configuration?.typography
+    const appliedDefaults = tab.typographyDefaults
 
     const zenTypography = useAppStore.getState().zenTypographyOverrides[tab.id]
     const effectiveTypography = (overrides: BookTypographyOverrides | undefined, defaults: TypographyConfiguration) => {
@@ -132,18 +125,13 @@ const TypographyPane: React.FC = () => {
         spread: tab.isScrolledDocument ? RenditionSpread.None : resolved.spread,
       }
     }
-    const changed = !shallow(effectiveTypography(before, beforeDefaults), effectiveTypography(typography, nextDefaults))
-
-    if (defaultsChanged) tab.typographyDefaults = nextDefaults
-    if (overridesChanged) tab.updateConfiguration({ ...tab.book.configuration, typography })
+    const changed = !shallow(effectiveTypography(before, beforeDefaults), effectiveTypography(applied, appliedDefaults))
     const notificationKey = typographyNotificationKey(tab.book.id)
     if (!changed) {
       dismiss(notificationKey)
       return
     }
 
-    const applied = tab.book.configuration?.typography
-    const appliedDefaults = tab.typographyDefaults
     notify({
       type: 'success',
       replaceKey: notificationKey,
@@ -171,7 +159,8 @@ const TypographyPane: React.FC = () => {
           <TypographyFields
             bookTypography={bookTypography}
             defaults={defaults}
-            inheritedSpread={inheritedSpread}
+            publicationSpread={focusedBookTab?.book.metadata.spread}
+            globalDefaults={globalDefaults}
             isScrolledDocument={isScrolledDocument}
             setTypography={setTypography}
             onFontSizeStep={(direction, current) => {
@@ -205,11 +194,7 @@ const TypographyPane: React.FC = () => {
   )
 }
 
-type SetTypography = <Key extends keyof TypographyConfiguration>(
-  key: Key,
-  value: BookTypographyOverrides[Key],
-  source?: TypographySource,
-) => void
+type SetTypography = <Key extends keyof TypographyConfiguration>(key: Key, value: BookTypographyOverrides[Key]) => void
 
 export function TypographySettings({
   settings,
@@ -226,8 +211,6 @@ export function TypographySettings({
     })
   }
   const defaults = getTypographyDefaults(settings)
-  defaults.spread = resolveBookSpreadPolicy({ applicationDefault: defaults.spread })
-  defaults.textAlign ??= 'default'
   return (
     <div data-flow-settings-panel className="m-0 space-y-5">
       <TypographyFields defaults={defaults} isGlobal setTypography={setTypography} />
@@ -239,7 +222,8 @@ interface TypographyFieldsProps {
   onFontSizeStep?: NumberFieldProps['onStep']
   bookTypography?: BookTypographyOverrides
   defaults: TypographyConfiguration
-  inheritedSpread?: RenditionSpread
+  globalDefaults?: TypographyConfiguration
+  publicationSpread?: string | null
   isGlobal?: boolean
   isScrolledDocument?: boolean
   setTypography: SetTypography
@@ -249,14 +233,19 @@ function TypographyFields({
   onFontSizeStep,
   bookTypography = {},
   defaults,
-  inheritedSpread,
+  publicationSpread,
+  globalDefaults = defaults,
   isGlobal = false,
   isScrolledDocument = false,
   setTypography,
 }: TypographyFieldsProps) {
   const t = useTranslation()
-  const fontFamily = resolveTypographyValue(bookTypography.fontFamily, defaults.fontFamily)
-  const secondaryFontFamily = resolveTypographyValue(bookTypography.secondaryFontFamily, defaults.secondaryFontFamily)
+  const global = resolveBookTypography(undefined, globalDefaults)
+  const current = isGlobal ? global : resolveBookTypography(bookTypography, defaults, publicationSpread)
+  global.textAlign ??= 'default'
+  current.textAlign ??= 'default'
+  if (isScrolledDocument) current.spread = RenditionSpread.None
+  const { fontFamily, secondaryFontFamily } = current
   const {
     fonts: localFonts,
     primary,
@@ -264,13 +253,28 @@ function TypographyFields({
     primaryMissing,
     secondaryMissing,
   } = useFontSelection(fontFamily, secondaryFontFamily)
-  const selected = isGlobal ? defaults : bookTypography
+  const segmentProps = <K extends 'spread' | 'textAlign' | 'backgroundImages' | 'pageAppearance'>(key: K) => {
+    const disabled = key === 'spread' && isScrolledDocument
+    const value = current[key]
+    const emphasized = isGlobal || (!disabled && bookTypography[key] != null && value !== global[key])
+    return {
+      isGlobal,
+      disabled,
+      value,
+      emphasized,
+      onSelect: (option: typeof value) => {
+        if (option === value && key === 'pageAppearance' && !emphasized) setTypography('pageAppearance', null)
+        else if (option !== value || !emphasized) setTypography(key, option)
+        else if (!isGlobal || key === 'pageAppearance') setTypography(key, undefined)
+      },
+    }
+  }
   const clearValue = isGlobal ? undefined : null
   const getCurrentBodyBaseline = () => {
     const tab = isGlobal ? undefined : reader.focusedBookTab
     return getBodyTypographyBaseline(tab?.view?.contents)
   }
-  const setOptionalTypography = <Key extends keyof typeof originalTypography>(
+  const setOptionalTypography = <Key extends keyof typeof optionalTypographyLabels>(
     key: Key,
     value: TypographyConfiguration[Key] | undefined,
   ) => setTypography(key, value ?? clearValue)
@@ -290,7 +294,7 @@ function TypographyFields({
             className="size-6 text-muted-foreground aria-pressed:bg-(--flow-bg-control-active) aria-pressed:text-(--flow-text)"
             size={14}
             Icon={Icon}
-            onClick={() => setTypography(key, override, source)}
+            onClick={() => setTypography(key, override)}
           />
         ))}
       </div>
@@ -309,8 +313,7 @@ function TypographyFields({
   return (
     <>
       <SegmentedField
-        isGlobal={isGlobal}
-        disabled={isScrolledDocument}
+        {...segmentProps('spread')}
         options={[
           {
             label: t('typography.page_view.single_page'),
@@ -323,56 +326,34 @@ function TypographyFields({
         ]}
         name={t('typography.page_view')}
         description={t('typography.page_view.description')}
-        value={isScrolledDocument ? undefined : selected.spread}
-        inheritedValue={isScrolledDocument ? RenditionSpread.None : inheritedSpread}
-        unsetOnSelected={!isGlobal}
-        onChange={(value) => {
-          setTypography('spread', value)
-        }}
       />
       <SegmentedField
-        isGlobal={isGlobal}
+        {...segmentProps('backgroundImages')}
         options={[
           { label: t('typography.background_images.show'), value: 'show' },
           { label: t('typography.background_images.hide'), value: 'hide' },
         ]}
         name={t('typography.background_images')}
         description={t('typography.background_images.description')}
-        value={isGlobal ? (selected.backgroundImages ?? 'show') : (selected.backgroundImages ?? undefined)}
-        inheritedValue={defaults.backgroundImages ?? 'show'}
-        unsetOnSelected={!isGlobal}
-        onChange={(value) => setTypography('backgroundImages', value)}
       />
       <SegmentedField
-        isGlobal={isGlobal}
+        {...segmentProps('textAlign')}
         options={[
           { label: t('typography.text_align.default'), value: 'default' },
           { label: t('typography.text_align.justify'), value: 'justify' },
         ]}
         name={t('typography.text_align')}
         description={t('typography.text_align.description')}
-        value={selected.textAlign ?? undefined}
-        inheritedValue={resolveTypographyValue(bookTypography.textAlign, defaults.textAlign) ?? 'default'}
-        unsetOnSelected={!isGlobal}
-        onChange={(value) => {
-          setTypography('textAlign', value)
-        }}
       />
       <SegmentedField
-        isGlobal={isGlobal}
+        {...segmentProps('pageAppearance')}
         options={[
           { label: t('typography.page_appearance.cards'), value: 'cards' },
           { label: t('typography.page_appearance.book'), value: 'book' },
           { label: t('typography.page_appearance.divider'), value: 'divider' },
         ]}
-        unsetOnSelected
         name={t('typography.page_appearance')}
         description={t('typography.page_appearance.description')}
-        value={selected.pageAppearance ?? undefined}
-        inheritedValue={resolveTypographyValue(bookTypography.pageAppearance, defaults.pageAppearance)}
-        onChange={(value) => {
-          setTypography('pageAppearance', value)
-        }}
       />
       <NumberField {...numberProps('zoom')} min={1} max={ZOOM_MAX} step={0.1} baseValue={() => 1} />
       <FontField
@@ -442,10 +423,9 @@ interface SegmentedFieldOption<T extends string> {
 interface SegmentedFieldProps<T extends string> extends FieldFrameProps {
   disabled?: boolean
   value?: T
-  inheritedValue?: T
-  unsetOnSelected?: boolean
+  emphasized: boolean
   options: SegmentedFieldOption<T>[]
-  onChange: (value?: T) => void
+  onSelect: (value: T) => void
 }
 
 function SegmentedField<T extends string>({
@@ -454,29 +434,23 @@ function SegmentedField<T extends string>({
   isGlobal,
   disabled,
   value,
-  inheritedValue,
-  unsetOnSelected = false,
+  emphasized,
   options,
-  onChange,
+  onSelect,
 }: SegmentedFieldProps<T>) {
   return (
     <FieldFrame name={name} description={description} isGlobal={isGlobal}>
       <SegmentedControl role="group" aria-label={name} className={isGlobal ? undefined : 'flex w-full bg-background'}>
         {options.map((option) => {
-          const selected = option.value === value
-          const inherited = !isGlobal && value === undefined && option.value === inheritedValue
-
+          const active = option.value === value
           return (
             <SegmentedControlItem
               key={option.value}
               disabled={disabled}
-              selected={selected}
-              inherited={inherited}
+              selected={active && emphasized}
+              inherited={active && !emphasized}
               className={isGlobal ? 'px-5' : 'flex-1 px-2 leading-none'}
-              onClick={() => {
-                if (!selected) onChange(option.value)
-                else if (unsetOnSelected) onChange(undefined)
-              }}
+              onClick={() => onSelect(option.value)}
             >
               {option.label}
             </SegmentedControlItem>

@@ -1534,6 +1534,10 @@ test('hides page and element backgrounds without changing layout or illustration
   const sidebar = page.locator('.SideBar')
   const field = sidebar.getByRole('group', { name: msg('typography.background_images'), exact: true })
   const hide = field.getByRole('button', { name: msg('typography.background_images.hide'), exact: true })
+  const show = field.getByRole('button', { name: msg('typography.background_images.show'), exact: true })
+  const defaultAlign = sidebar.getByRole('button', { name: msg('typography.text_align.default'), exact: true })
+  const inheritedColor = await show.evaluate((button) => getComputedStyle(button).backgroundColor)
+  const original = sidebar.getByRole('button', { name: msg('typography.original'), exact: true })
 
   await expect(paintedPage).toHaveCSS('background-image', /cover_th\.jpg/)
   await expect(pageBackgrounds).toHaveCSS('opacity', '1')
@@ -1555,8 +1559,6 @@ test('hides page and element backgrounds without changing layout or illustration
   await expect(footer).toHaveText(location)
   expect(await text.boundingBox()).toEqual(bounds)
 
-  await sidebar.getByRole('button', { name: msg('typography.original'), exact: true }).click()
-  await expect(background).toHaveCSS('background-size', '0px 0px')
   const iframe = pane.locator('iframe').first()
   const initialWidth = (await iframe.boundingBox())?.width
   await page.setViewportSize({ width: 1000, height: 720 })
@@ -1565,7 +1567,32 @@ test('hides page and element backgrounds without changing layout or illustration
   await expect(pageBackgrounds).toHaveCSS('opacity', '0')
   await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
 
-  await hide.click()
+  await original.click()
+  for (const button of [show, defaultAlign]) {
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    await expect(button).toHaveCSS('background-color', inheritedColor)
+  }
+  await expect(pageBackgrounds).toHaveCSS('opacity', '1')
+  await show.click()
+  await defaultAlign.click()
+  for (const button of [show, defaultAlign]) {
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    await expect(button).toHaveCSS('background-color', inheritedColor)
+  }
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Comma' : 'Control+Comma')
+  const settings = page.getByRole('dialog', { name: msg('settings.title') })
+  await settings.getByRole('button', { name: msg('typography.title'), exact: true }).click()
+  await settings.getByRole('button', { name: msg('typography.text_align.justify'), exact: true }).click()
+  await settings.getByRole('button', { name: msg('typography.background_images.hide'), exact: true }).click()
+  await settings.getByRole('button', { name: msg('action.close'), exact: true }).click()
+  await sidebar.getByRole('button', { name: msg('typography.global'), exact: true }).click()
+  await expect(text).toHaveCSS('text-align', 'justify')
+  await expect(pageBackgrounds).toHaveCSS('opacity', '0')
+
+  await original.click()
+  await expect(defaultAlign).toHaveAttribute('aria-pressed', 'true')
+  await expect(show).toHaveAttribute('aria-pressed', 'true')
+  await expect(text).not.toHaveCSS('text-align', 'justify')
   await expect(background).not.toHaveCSS('background-size', '0px 0px')
   await expect(paintedPage).toHaveCSS('background-image', /cover_th\.jpg/)
   await expect(pageBackgrounds).toHaveCSS('opacity', '1')
@@ -1574,6 +1601,24 @@ test('hides page and element backgrounds without changing layout or illustration
   await expect(panel).toHaveCSS('padding-top', '30px')
   await expect(text).not.toHaveCSS('color', 'rgb(255, 255, 255)')
   await expect(text).toHaveCSS('padding-top', '20px')
+
+  await defaultAlign.click()
+  await show.click()
+  await expect(defaultAlign).toHaveAttribute('aria-pressed', 'false')
+  await expect(show).toHaveAttribute('aria-pressed', 'false')
+  await expect(text).toHaveCSS('text-align', 'justify')
+  await expect(pageBackgrounds).toHaveCSS('opacity', '0')
+
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Comma' : 'Control+Comma')
+  await settings.getByRole('button', { name: msg('typography.title'), exact: true }).click()
+  await settings.getByRole('button', { name: msg('typography.background_images.show'), exact: true }).click()
+  await settings.getByRole('button', { name: msg('action.close'), exact: true }).click()
+  await original.click()
+  await expect(show).toHaveAttribute('aria-pressed', 'false')
+  await expect(show).toHaveCSS('background-color', inheritedColor)
+  await expect(defaultAlign).toHaveAttribute('aria-pressed', 'true')
+  await expect(text).not.toHaveCSS('text-align', 'justify')
+  await expect(pageBackgrounds).toHaveCSS('opacity', '1')
 })
 
 test('hides pseudo-element backgrounds regardless of size while preserving image-filled text', async ({ page }) => {

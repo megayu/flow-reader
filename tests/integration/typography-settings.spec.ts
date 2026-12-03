@@ -41,6 +41,40 @@ test('opens the chapter after the first settings read fails', async ({ page }) =
   await expect(frame.getByRole('heading', { name: 'Down The Rabbit-Hole' })).toBeVisible()
 })
 
+test('opens matching book options without emphasis and lets a book clear its inherited appearance', async ({
+  page,
+}) => {
+  const sidebar = await openTypography(
+    page,
+    { pageAppearance: 'cards' },
+    {
+      spread: 'always',
+      textAlign: 'default',
+      backgroundImages: 'show',
+      pageAppearance: 'cards',
+    },
+  )
+  const cards = sidebar.getByRole('button', { name: msg('typography.page_appearance.cards'), exact: true })
+  for (const label of [
+    'typography.page_view.double_page',
+    'typography.text_align.default',
+    'typography.background_images.show',
+    'typography.page_appearance.cards',
+  ] as const) {
+    const button = sidebar.getByRole('button', { name: msg(label), exact: true })
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    await expect(button).toHaveClass(/\bbg-muted\b/)
+  }
+  const decoration = page.locator('[data-flow-page-appearance]')
+  await expect(decoration).toHaveAttribute('data-flow-page-appearance', 'cards')
+  await cards.click()
+  await expect(decoration).toHaveCount(0)
+  await expect(cards).not.toHaveClass(/\bbg-muted\b/)
+  await cards.click()
+  await expect(decoration).toHaveAttribute('data-flow-page-appearance', 'cards')
+  await expect(cards).toHaveClass(/\bbg-muted\b/)
+})
+
 test('clears inherited typography values for just the current book', async ({ page }) => {
   const sidebar = await openTypography(
     page,

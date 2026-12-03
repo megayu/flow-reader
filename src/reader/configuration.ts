@@ -26,7 +26,9 @@ export type BookTypographyOverrides = {
   [Key in keyof TypographyDefaults | 'textAlign']?: TypographyConfiguration[Key] | null
 } & Pick<TypographyConfiguration, 'spread'>
 
-export const originalTypography = {
+export const originalTypography: Readonly<BookTypographyOverrides> = {
+  textAlign: 'default',
+  backgroundImages: 'show',
   zoom: null,
   fontFamily: null,
   secondaryFontFamily: null,
@@ -34,7 +36,7 @@ export const originalTypography = {
   fontWeight: null,
   lineHeight: null,
   textIndent: null,
-} satisfies BookTypographyOverrides
+}
 
 export const FONT_SIZE_MIN = 14
 export const FONT_SIZE_MAX = 28
@@ -50,7 +52,7 @@ export function resolveTypographyValue<T>(
 export function resolveBookTypography(
   overrides: BookTypographyOverrides | undefined,
   defaults: TypographyConfiguration,
-  publicationSpread: string | null | undefined,
+  publicationSpread?: string | null,
   temporaryOverride?: TypographyConfiguration,
 ): TypographyConfiguration {
   return {
