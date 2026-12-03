@@ -14,8 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: 24.18.0
-  PNPM_VERSION: 11.25.0
+  NODE_VERSION: 24.23.0
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -27,11 +26,11 @@ jobs:
       matrix: ${{ steps.filter.outputs.matrix }}
       has_checks: ${{ steps.filter.outputs.has_checks }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Classify changed files
@@ -51,15 +50,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-          run_install: false
+        uses: pnpm/action-setup@v6
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: ${{ matrix.dependencies && 'pnpm' || '' }}
@@ -79,7 +75,7 @@ jobs:
 
       - name: Cache Cargo dependencies
         if: matrix.lock
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -113,7 +109,7 @@ jobs:
 
       - name: Upload browser failure diagnostics
         if: failure() && matrix.browser
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browser-diagnostics-${{ matrix.area }}-${{ github.run_attempt }}
           path: test-results/
