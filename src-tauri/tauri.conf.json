@@ -23,6 +23,7 @@
         "visible": false,
         "backgroundColor": "#ffffff",
         "dragDropEnabled": true,
+        "browserAcceleratorKeys": false,
         "resizable": true,
         "fullscreen": false
       }

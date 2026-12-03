@@ -57,7 +57,6 @@ export function installReloadShortcut(target: Document, reload: () => Promise<vo
     if (event.code !== 'KeyR' && event.key.toLowerCase() !== 'r') return
 
     event.preventDefault()
-    event.stopPropagation()
     event.stopImmediatePropagation()
     if (
       event.repeat ||
