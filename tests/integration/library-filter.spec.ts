@@ -300,7 +300,10 @@ test('library facet searches stay scoped and exit on blur without clearing appli
   })
   await page.goto('/')
   await expect(page.locator('#layout')).toBeVisible()
-  await openLibraryFilterPanel(page)
+  const filterPanel = page.getByTestId('library-filter-panel')
+  const filterButton = page.getByRole('button', { name: msg('library_filter.title'), exact: true })
+  await filterButton.click()
+  await expect(filterPanel).toBeHidden()
 
   await page.keyboard.press(authorSearchShortcut)
   const authorSearch = page.getByRole('textbox', { name: msg('home.library_filter.search_authors') })
@@ -319,6 +322,8 @@ test('library facet searches stay scoped and exit on blur without clearing appli
   await expect(authorChip(page, 'Anne Able')).toHaveAttribute('aria-pressed', 'true')
   await expect(authorChip(page, 'Clara Cove')).toBeVisible()
 
+  await filterButton.click()
+  await expect(filterPanel).toBeHidden()
   await page.keyboard.press(tagSearchShortcut)
   const tagSearch = page.getByRole('textbox', { name: msg('tag.search') })
   await expect(tagSearch).toBeFocused()

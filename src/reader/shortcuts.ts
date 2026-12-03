@@ -1,7 +1,7 @@
 import { isDevtoolsShortcutEnabled, toggleDevtools } from '../devtools'
 import { hasKeyboardCaptureLayer, isGlobalKeyboardShortcutBlocked } from '../keyboard'
 import { type BookTab, reader } from '../models/reader'
-import type { SetterOrUpdater, TypographyConfiguration, ViewMode } from '../state'
+import { type SetterOrUpdater, type TypographyConfiguration, useAppStore, type ViewMode } from '../state'
 import { notePopoverClass } from '../styles'
 
 import { FONT_SIZE_MAX, FONT_SIZE_MIN, typographyNotificationKey } from './configuration'
@@ -50,7 +50,7 @@ export function createReaderKeyDownHandler(
         return
       }
 
-      if (handleCommandShortcut(event, viewMode, enterReaderMode, shortcuts)) {
+      if (handleCommandShortcut(event, tab, viewMode, enterReaderMode, shortcuts)) {
         return
       }
       if (handleAppShortcut(event, tab, viewMode, setZenMode, shortcuts)) {
@@ -91,11 +91,27 @@ async function toggleFullscreenIfAvailable() {
 
 function handleCommandShortcut(
   event: KeyboardEvent,
+  tab: BookTab | undefined,
   viewMode: ViewMode,
   enterReaderMode: () => void,
   shortcuts: ReaderShortcutContext,
 ) {
   if (!hasCommandModifier(event) || event.altKey) return false
+
+  if (event.shiftKey && (event.code === 'KeyF' || event.key.toLowerCase() === 'f')) {
+    if (
+      !tab ||
+      viewMode !== 'reader' ||
+      event.isComposing ||
+      event.defaultPrevented ||
+      isReaderShortcutTargetBlocked(event)
+    ) {
+      return false
+    }
+    consumeShortcut(event)
+    if (!event.repeat) useAppStore.getState().openTocSearch()
+    return true
+  }
 
   if (!event.shiftKey && (event.key === ',' || event.code === 'Comma')) {
     consumeShortcut(event)

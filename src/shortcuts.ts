@@ -52,6 +52,7 @@ export type ShortcutActionId =
   | 'switchLastTab'
   | 'switchTabIndex'
   | 'tocPanel'
+  | 'tocSearch'
   | 'typographyPanel'
   | 'decreaseFontSize'
   | 'zenMode'
@@ -99,6 +100,10 @@ const shortcutDefinitions: Record<ShortcutActionId, ShortcutDefinition> = {
   chapterFind: {
     labelKey: 'reader.find_current_chapter',
     shortcuts: [[commandToken, 'F']],
+  },
+  tocSearch: {
+    labelKey: 'toc.search',
+    shortcuts: [[commandToken, 'Shift', 'F']],
   },
   selectionCopy: {
     labelKey: 'action.copy',
@@ -297,6 +302,7 @@ const shortcutGroups: ShortcutGroupDefinition[] = [
       shortcutDefinitions.chapterFind,
       shortcutDefinitions.nextFindResult,
       shortcutDefinitions.previousFindResult,
+      shortcutDefinitions.tocSearch,
     ],
   },
   {

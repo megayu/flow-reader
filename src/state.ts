@@ -54,6 +54,7 @@ interface AppStore {
   storageMigrating: boolean
   settingsReady: boolean
   textImportRuleDefaults: TextImportRulesConfiguration
+  tocSearchRequest: number
   viewMode: ViewMode
   zenMode: boolean
   zenTypographyOverrides: Record<string, TypographyConfiguration>
@@ -74,6 +75,7 @@ interface AppStore {
   setViewMode: SetterOrUpdater<ViewMode>
   setZenMode: SetterOrUpdater<boolean>
   setZenTypographyOverrides: SetterOrUpdater<Record<string, TypographyConfiguration>>
+  openTocSearch(): void
 }
 
 function resolveUpdate<T>(value: T | ((prev: T) => T), prev: T) {
@@ -101,10 +103,20 @@ export const useAppStore = create<AppStore>((set) => ({
     chapterPatterns: [],
     filenamePatterns: [],
   },
+  tocSearchRequest: 0,
   viewMode: 'library',
   zenMode: false,
   zenTypographyOverrides: {},
   setAction: (value) => set((state) => ({ action: resolveUpdate(value, state.action) })),
+  openTocSearch: () =>
+    set((state) => {
+      const pane = state.panes?.readerToc
+      return {
+        action: 'toc',
+        panes: pane?.expanded === false ? { ...state.panes, readerToc: { ...pane, expanded: true } } : state.panes,
+        tocSearchRequest: state.tocSearchRequest + 1,
+      }
+    }),
   setBookCacheClearing: (value) =>
     set((state) => ({ bookCacheClearing: resolveUpdate(value, state.bookCacheClearing) })),
   setLibraryAction: (value) =>

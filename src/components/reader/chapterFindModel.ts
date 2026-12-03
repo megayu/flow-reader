@@ -39,7 +39,12 @@ export const initialChapterFind: ChapterFindState = {
 }
 
 export function isFindShortcut(event: KeyboardEvent) {
-  return (event.ctrlKey || event.metaKey) && !event.altKey && (event.key.toLowerCase() === 'f' || event.code === 'KeyF')
+  return (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (event.key.toLowerCase() === 'f' || event.code === 'KeyF')
+  )
 }
 
 export function visibleFindPageIndexes(sectionIndex: number, session: ChapterFindPagination | undefined) {

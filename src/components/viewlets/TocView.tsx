@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { FoldVerticalIcon, ListOrderedIcon, LocateFixedIcon, SearchIcon, UnfoldVerticalIcon } from 'lucide-react'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSnapshot } from 'valtio'
 
 import { compareBookDisplayTitle, getBookDisplayTitle, getBookTooltip } from '@/book'
@@ -20,6 +20,7 @@ import { sameHref } from '@/noteLinks'
 import { isReaderShortcutTargetBlocked } from '@/reader/shortcuts'
 import { getTocDescendantCounts } from '@/reader/tocCounts'
 import { flattenToc, getTocStickyRows, tocItemIdentity, tocStickyRowLimit } from '@/reader/tocLayout'
+import { getShortcutChords } from '@/shortcuts'
 import { useAppStore, useSetViewMode, useShowLibraryInTocValue } from '@/state'
 import { backgroundClassNames } from '@/styles/theme'
 
@@ -38,14 +39,30 @@ export const TocView: React.FC<PaneViewProps> = (props) => {
   const active = props.active ?? true
   const showLibrary = useShowLibraryInTocValue()
   const [keyword, setKeyword] = useState<string | undefined>(undefined)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const closeSearch = useCallback(() => setKeyword(undefined), [])
+
+  useLayoutEffect(
+    () =>
+      useAppStore.subscribe((next, previous) => {
+        if (next.tocSearchRequest === previous.tocSearchRequest) return
+        setKeyword((current) => current ?? '')
+        searchInputRef.current?.focus()
+      }),
+    [],
+  )
 
   return (
     <PaneView {...props}>
       {active && (
         <>
           {showLibrary && <LibraryPane />}
-          <TocPane keyword={keyword} setKeyword={setKeyword} onCloseSearch={closeSearch} />
+          <TocPane
+            keyword={keyword}
+            setKeyword={setKeyword}
+            onCloseSearch={closeSearch}
+            searchInputRef={searchInputRef}
+          />
         </>
       )}
     </PaneView>
@@ -163,6 +180,7 @@ const LibraryPane = memo(function LibraryPane() {
 
 interface TocPaneProps {
   keyword: string | undefined
+  searchInputRef: RefObject<HTMLInputElement | null>
   setKeyword: (keyword: string) => void
   onCloseSearch: () => void
 }
@@ -193,7 +211,7 @@ interface BookTocPaneProps extends TocPaneProps {
   tab: BookTab
 }
 
-const BookTocPane: React.FC<BookTocPaneProps> = ({ keyword, onCloseSearch, setKeyword, tab }) => {
+const BookTocPane: React.FC<BookTocPaneProps> = ({ keyword, onCloseSearch, searchInputRef, setKeyword, tab }) => {
   const t = useTranslation()
   const tabSnapshot = useSnapshot(tab)
   const toc = tab.nav?.toc as INavItem[] | undefined
@@ -282,7 +300,13 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ keyword, onCloseSearch, setKe
       headline={t('toc.title')}
       headerEditor={
         keyword !== undefined ? (
-          <TocSearchInput tab={tab} keyword={keyword} onChange={setKeyword} onClose={onCloseSearch} />
+          <TocSearchInput
+            inputRef={searchInputRef}
+            tab={tab}
+            keyword={keyword}
+            onChange={setKeyword}
+            onClose={onCloseSearch}
+          />
         ) : undefined
       }
       alternateBody={
@@ -304,14 +328,14 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ keyword, onCloseSearch, setKe
       actions={[
         {
           id: 'search',
-          Icon: SearchIcon,
-          title: t('toc.search'),
-          handle() {
-            const { panes, setPaneState } = useAppStore.getState()
-            const pane = panes?.readerToc
-            if (pane?.expanded === false) setPaneState('readerToc', { ...pane, expanded: true })
-            setKeyword('')
-          },
+          content: (
+            <IconButton
+              Icon={SearchIcon}
+              title={t('toc.search')}
+              shortcut={getShortcutChords('tocSearch')[0]}
+              onClick={() => useAppStore.getState().openTocSearch()}
+            />
+          ),
         },
         {
           id: 'toggle-chapter-count',
@@ -430,13 +454,14 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ keyword, onCloseSearch, setKe
 }
 
 interface TocSearchInputProps {
+  inputRef: RefObject<HTMLInputElement | null>
   keyword: string
   tab: BookTab
   onChange: (keyword: string) => void
   onClose: () => void
 }
 
-function TocSearchInput({ keyword, tab, onChange, onClose }: TocSearchInputProps) {
+function TocSearchInput({ inputRef, keyword, tab, onChange, onClose }: TocSearchInputProps) {
   const t = useTranslation()
   const { viewVersion } = useSnapshot(tab)
   const frames = useMemo(() => {
@@ -469,6 +494,7 @@ function TocSearchInput({ keyword, tab, onChange, onClose }: TocSearchInputProps
     <LibraryFilterInput
       Icon={SearchIcon}
       autoFocus
+      inputRef={inputRef}
       aria-label={t('toc.search')}
       placeholder={t('toc.search')}
       value={keyword}

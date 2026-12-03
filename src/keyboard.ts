@@ -23,12 +23,17 @@ function eventTargetDocuments(target: EventTarget | null) {
   return [...docs]
 }
 
+function keyboardTargetMatches(target: EventTarget | null, selector: string) {
+  // Reader iframe elements have their own Element constructor.
+  return !!(target && 'closest' in target && typeof target.closest === 'function' && target.closest(selector))
+}
+
 export function isEditableKeyboardTarget(target: EventTarget | null) {
-  return target instanceof Element && !!target.closest(KEYBOARD_EDITABLE_SELECTOR)
+  return keyboardTargetMatches(target, KEYBOARD_EDITABLE_SELECTOR)
 }
 
 export function isKeyboardCaptureTarget(target: EventTarget | null) {
-  return target instanceof Element && !!target.closest(KEYBOARD_CAPTURE_SELECTOR)
+  return keyboardTargetMatches(target, KEYBOARD_CAPTURE_SELECTOR)
 }
 
 export function hasBlockingKeyboardOverlay(target: EventTarget | null) {

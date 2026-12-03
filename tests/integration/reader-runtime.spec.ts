@@ -5605,6 +5605,33 @@ test('long-book keeps chapter find bar out of the reading content', async ({ pag
   expect(metrics.findBarBottom).toBeLessThanOrEqual(metrics.contentTop)
 })
 
+test('directory search shortcut opens and focuses the TOC from the reader', async ({ page }) => {
+  await openFixtureBook(page, 0)
+  await waitForStableReaderLayout(page, { header: false })
+
+  const sidebar = page.locator('.SideBar')
+  const search = page.getByRole('textbox', { name: msg('toc.search') })
+  const shortcut = process.platform === 'darwin' ? 'Meta+Shift+F' : 'Control+Shift+F'
+  await page.getByRole('button', { name: msg('toc.title'), exact: true }).click()
+  await expect(sidebar).toBeHidden()
+  await page.keyboard.press(shortcut)
+  await expect(search).toBeFocused()
+  await expect(page.getByRole('textbox', { name: msg('reader.find_current_chapter') })).toBeHidden()
+  await search.fill('chapter')
+
+  await page.getByRole('button', { name: msg('annotation.title'), exact: true }).click()
+  await expect(search).toBeHidden()
+  const frame = page.locator('[data-flow-reader-content] iframe:visible').first()
+  await frame
+    .contentFrame()
+    .locator('body')
+    .click({ position: { x: 10, y: 10 } })
+  await expect(frame).toBeFocused()
+  await page.keyboard.press(shortcut)
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('chapter')
+})
+
 async function displayFocusedSectionIndex(page: Page, sectionIndex: number) {
   await page.evaluate(async (targetIndex) => {
     const tab = (window as any).reader.focusedBookTab
