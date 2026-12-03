@@ -374,7 +374,7 @@ class IframeView extends EventEmitter<ViewEvents> {
     return this.iframe
   }
 
-  render(request?: SectionRequest, show?: boolean) {
+  render(request?: SectionRequest) {
     // view.onLayout = this.layout.format.bind(this.layout);
     this.create()
 
@@ -1201,7 +1201,7 @@ class IframeView extends EventEmitter<ViewEvents> {
     return contentWidth
   }
 
-  expand(force?: boolean) {
+  expand() {
     var width = this.lockedWidth!
     var height = this.lockedHeight!
 
