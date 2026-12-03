@@ -769,8 +769,7 @@ fn hash_file(path: &Path) -> Result<String, String> {
         hasher.update(&buffer[..read]);
     }
 
-    let digest = hasher.finalize();
-    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(hex::encode(hasher.finalize()))
 }
 
 fn id_from_hash(hash: &str) -> String {

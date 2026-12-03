@@ -638,7 +638,7 @@ fn find_record_mut<'a>(
 fn dictionary_id(path: &Path) -> String {
     let mut hasher = Sha256::new();
     hasher.update(path.to_string_lossy().as_bytes());
-    let digest = format!("{:x}", hasher.finalize());
+    let digest = hex::encode(hasher.finalize());
     format!("dict-{}", &digest[..20])
 }
 

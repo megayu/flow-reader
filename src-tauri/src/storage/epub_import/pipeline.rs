@@ -26,8 +26,7 @@ pub(super) fn copy_epub_and_hash(source: &Path, target: &Path) -> Result<String,
     }
     output.flush().map_err(|error| error.to_string())?;
 
-    let digest = hasher.finalize();
-    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(hex::encode(hasher.finalize()))
 }
 
 pub(super) fn remove_epub_import_temp(path: &Path) {

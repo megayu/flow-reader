@@ -1015,8 +1015,7 @@ fn text_import_rules_hash(rules: Option<&TextImportRulesInput>) -> String {
             hasher.update(b"\0");
         }
     }
-    let digest = hasher.finalize();
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    hex::encode(hasher.finalize())
 }
 
 fn text_import_modified_nanos(metadata: &fs::Metadata) -> u128 {
@@ -1058,8 +1057,7 @@ pub(super) fn text_import_prepared_key(
 fn hash_text_import_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    let digest = hasher.finalize();
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    hex::encode(hasher.finalize())
 }
 
 pub(super) fn create_text_import_error_preview(
@@ -1183,7 +1181,7 @@ fn scan_referenced_text(path: &Path, encoding: Option<&str>) -> io::Result<(Stri
             .ok_or_else(|| io::Error::other("Unable to decode text file"))?
             .0
     };
-    Ok((format!("{:x}", hasher.finalize()), id))
+    Ok((hex::encode(hasher.finalize()), id))
 }
 
 fn decode_import_source(bytes: Vec<u8>, encoding: Option<&str>) -> (DecodedText, Option<Vec<u8>>) {

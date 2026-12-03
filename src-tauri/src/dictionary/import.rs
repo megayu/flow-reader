@@ -245,7 +245,7 @@ fn fingerprint(path: &Path) -> Result<SourceFingerprint, DictionaryImportError> 
     Ok(SourceFingerprint {
         size: metadata.len(),
         modified_ms,
-        sample_hash: format!("{:x}", hasher.finalize()),
+        sample_hash: hex::encode(hasher.finalize()),
     })
 }
 
@@ -265,7 +265,7 @@ fn fingerprint_group<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> Result<Sou
     Ok(SourceFingerprint {
         size,
         modified_ms,
-        sample_hash: format!("{:x}", hasher.finalize()),
+        sample_hash: hex::encode(hasher.finalize()),
     })
 }
 
