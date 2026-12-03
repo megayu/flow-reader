@@ -20,11 +20,9 @@ export const bodyTextFontSelector = `${bodyTextSelector}:not([${bodyTextPreserve
 export const bodyTextCandidateSelector = 'p, blockquote > p, div'
 const bodyTextStructuralDescendantSelector = 'p, div, blockquote, table, figure, img, h1, h2, h3, h4, h5, h6, ol, ul'
 const bodyTextDetectedAttribute = 'data-flow-body-text-detected'
-export const noteTextAttribute = 'data-flow-note-text'
-export const noteTextSelector = `[${noteTextAttribute}="true"]`
 export const noteContentAttribute = 'data-flow-note-content'
 export const noteContentSelector = `[${noteContentAttribute}="true"]`
-const noteTextDetectedAttribute = 'data-flow-note-text-detected'
+const noteContentDetectedAttribute = 'data-flow-note-content-detected'
 const originalTextIndents = new WeakMap<Document, number>()
 
 export function createHiddenNoteContentSelector(excludedClass: string) {
@@ -97,12 +95,12 @@ export function ensureBodyTextMarkers(contents: Contents, bodyTextCache?: BodyTe
   if (!document || !body) return
 
   const bodyTextDetected = body.getAttribute(bodyTextDetectedAttribute) === 'true'
-  const noteTextDetected = body.getAttribute(noteTextDetectedAttribute) === 'true'
-  if (bodyTextDetected && noteTextDetected) return
+  const noteContentDetected = body.getAttribute(noteContentDetectedAttribute) === 'true'
+  if (bodyTextDetected && noteContentDetected) return
 
-  if (!noteTextDetected) {
-    applyNoteTextMarkers(document)
-    body.setAttribute(noteTextDetectedAttribute, 'true')
+  if (!noteContentDetected) {
+    applyNoteContentMarkers(document)
+    body.setAttribute(noteContentDetectedAttribute, 'true')
   }
 
   if (!bodyTextDetected) {
@@ -428,22 +426,14 @@ function applyNoteTypographyMarkers(
   }
 }
 
-function applyNoteTextMarkers(document: Document) {
-  document
-    .querySelectorAll<HTMLElement>(`[${noteTextAttribute}]`)
-    .forEach((el) => el.removeAttribute(noteTextAttribute))
+function applyNoteContentMarkers(document: Document) {
   document
     .querySelectorAll<HTMLElement>(`[${noteContentAttribute}]`)
     .forEach((el) => el.removeAttribute(noteContentAttribute))
 
-  const noteIndex = getNoteIndex(document)
-
-  noteIndex.getHideTargets().forEach((el) => {
+  for (const el of getNoteIndex(document).getHideTargets()) {
     el.setAttribute(noteContentAttribute, 'true')
-  })
-  noteIndex.getTextTargets().forEach((el) => {
-    el.setAttribute(noteTextAttribute, 'true')
-  })
+  }
 }
 
 interface BodyTextCandidate {

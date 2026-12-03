@@ -18,7 +18,6 @@ const {
   ensureBodyTextMarkers,
   getBodyTextCandidates,
   noteContentAttribute,
-  noteTextAttribute,
 } = bodyTextModule as Record<string, any>
 const { findNoteItem: findReciprocalNoteItem, getNoteIndex } = noteIndexModule as Record<string, any>
 const { createBodyTextTypographyCss } = stylesModule as Record<string, any>
@@ -732,7 +731,6 @@ function testReciprocalNoteContentIsMarkedStructurally() {
   ensureBodyTextMarkers(contents)
 
   assert.strictEqual(linkedNote.getAttribute(noteContentAttribute), 'true')
-  assert.strictEqual(linkedNote.getAttribute(noteTextAttribute), 'true')
   assert.strictEqual(classOnlyFootnote.getAttribute(noteContentAttribute), null)
   assert.strictEqual(bodyParagraph.getAttribute(noteContentAttribute), null)
 }
@@ -762,7 +760,6 @@ function testSemanticNoteFallbackMarksNamedNoteContent() {
   ensureBodyTextMarkers(contents)
 
   assert.strictEqual(findReciprocalNoteItem(source, footnoteItem), footnoteItem)
-  assert.strictEqual(footnoteItem.getAttribute(noteTextAttribute), 'true')
   assert.strictEqual(footnoteList.getAttribute(noteContentAttribute), 'true')
   assert.strictEqual(bodyParagraph.getAttribute(noteContentAttribute), null)
 }
@@ -792,7 +789,6 @@ function testLinkedNoteResolutionUsesHashTargetItem() {
   assert.strictEqual(heading.getAttribute(noteContentAttribute), null)
   assert.strictEqual(bodyParagraph.getAttribute(noteContentAttribute), null)
   assert.strictEqual(footnotes.getAttribute(noteContentAttribute), 'true')
-  assert.strictEqual(footnote.getAttribute(noteTextAttribute), 'true')
 }
 
 function testReciprocalNoteItemRequiresBacklinkToSourceAnchor() {

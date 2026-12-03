@@ -363,9 +363,7 @@ function verticalChapterMarkup(index: number, paragraphCount = 56) {
     return `<p${anchor}>${selection}${note}　${token}　天地玄黄宇宙洪荒日月盈昃辰宿列张。${token}</p>`
   }).join('\n')
   const note =
-    index === 1
-      ? '<aside epub:type="footnote" id="note-1"><p data-flow-note-text="true">注释甲乙丙丁，内容按直排阅读。</p></aside>'
-      : ''
+    index === 1 ? '<aside epub:type="footnote" id="note-1"><p>注释甲乙丙丁，内容按直排阅读。</p></aside>' : ''
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
