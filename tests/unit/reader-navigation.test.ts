@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 
-import { test } from 'vitest'
+import { expect, test } from 'vitest'
+
+import { EpubCFI } from '@flow/epub-engine'
+import Navigation from '@flow/epub-engine/navigation'
 
 import * as annotationModule from '../../src/annotation.ts'
 import { BookLayoutTransactionController } from '../../src/models/reader/layoutTransaction.ts'
@@ -11,6 +14,44 @@ import { createTestBook } from '../support/book-fixtures.ts'
 const annotation = annotationModule as Record<string, any>
 const readerModel = readerModelModule as Record<string, any>
 const readerSearch = readerSearchModule as Record<string, any>
+
+test('resolves TOC paths and reading locations with cyclic parents and duplicate targets', async () => {
+  const href = 'chapter.xhtml'
+  const leaf = { id: 'leaf', parent: 'chapter', href: `${href}#later`, title: 'Later' }
+  const duplicate = { id: 'chapter', parent: 'chapter', href, title: 'Duplicate' }
+  const group = { id: 'chapter', parent: 'root', href, title: 'Chapter', children: [duplicate, leaf] }
+  const root = { id: 'root', href: '', title: 'Root', children: [group] }
+  const cyclic = { id: 'cycle', parent: 'cycle', href: '', title: 'Cycle' }
+  const nav = new Navigation([root, cyclic])
+  const tab = new readerModel.BookTab(createTestBook())
+  tab.nav = nav
+  const start = 'epubcfi(/6/2!/4/2:0)'
+  const later = 'epubcfi(/6/2!/4/6:0)'
+  const body = {}
+  const heading = {}
+  tab.sections = [
+    {
+      index: 0,
+      href,
+      document: { body, getElementById: (id: string) => (id === 'later' ? heading : null) },
+      cfiFromElement: (element: object) => (element === body ? start : later),
+    },
+  ]
+  tab.rendition = { epubcfi: new EpubCFI() }
+
+  const labels = (item: (typeof nav.toc)[number]) => tab.getNavPath(item).map((entry: { label: string }) => entry.label)
+  assert.deepEqual(labels(nav.toc[1]!), ['Cycle'])
+  const chapter = nav.toc[0]!.subitems[0]!
+  assert.deepEqual(labels(chapter.subitems[0]!), ['Root', 'Chapter', 'Duplicate'])
+  assert.deepEqual(labels(chapter.subitems[1]!), ['Root', 'Chapter', 'Later'])
+  tab.expandNavPath(chapter.subitems[0])
+  expect(nav.toc[0]).toMatchObject({ expanded: true })
+  expect(chapter).toMatchObject({ expanded: true })
+  assert.equal(tab.mapSectionToNavItem(href)?.label, 'Chapter')
+  const anchorAt = async (cfi: string) => (await tab.navAnchorForLocationPoint({ index: 0, href, cfi }))?.item.label
+  assert.equal(await anchorAt('epubcfi(/6/2!/4/4:0)'), 'Chapter')
+  assert.equal(await anchorAt(later), 'Later')
+})
 
 function testAnnotationSpineDoesNotRequireNavItem() {
   assert.strictEqual(
