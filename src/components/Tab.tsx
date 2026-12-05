@@ -100,7 +100,13 @@ export function Tab({
   )
 
   return (
-    <AppTooltip content={tooltipContent} disabled={tooltipDisabled} label={tooltip ?? children}>
+    <AppTooltip
+      content={tooltipContent}
+      disabled={tooltipDisabled}
+      label={tooltip ?? children}
+      side="bottom"
+      sideOffset={0}
+    >
       {tab}
     </AppTooltip>
   )

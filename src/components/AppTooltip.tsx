@@ -14,6 +14,7 @@ interface AppTooltipProps {
   label: string
   shortcut?: ShortcutChordValue
   side?: ComponentProps<typeof TooltipContent>['side']
+  sideOffset?: number
   align?: ComponentProps<typeof TooltipContent>['align']
   contentStyle?: CSSProperties
 }
@@ -29,6 +30,7 @@ export function AppTooltip({
   label,
   shortcut,
   side,
+  sideOffset = 6,
 }: AppTooltipProps) {
   if (disabled && !disabledReason) return children
 
@@ -41,7 +43,7 @@ export function AppTooltip({
         align={align}
         className="max-w-[min(25rem,var(--radix-tooltip-content-available-width))]"
         side={side}
-        sideOffset={6}
+        sideOffset={sideOffset}
         style={contentStyle}
       >
         {content ?? (
