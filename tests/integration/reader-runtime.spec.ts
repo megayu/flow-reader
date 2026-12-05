@@ -5632,6 +5632,26 @@ test('directory search shortcut opens and focuses the TOC from the reader', asyn
   await expect(search).toHaveValue('chapter')
 })
 
+test('directory search stays with its book tab across new tabs and library mode', async ({ page }) => {
+  await openFixtureBook(page, 0)
+  await waitForStableReaderLayout(page, { header: false })
+
+  const search = page.getByRole('textbox', { name: msg('toc.search') })
+  const shortcut = process.platform === 'darwin' ? 'Meta+Shift+F' : 'Control+Shift+F'
+  await page.keyboard.press(shortcut)
+  await search.fill('chapter')
+
+  await openFixtureBookByName(page, 'Tab Layout B')
+  await expect(search).toBeHidden()
+
+  await readerTab(page, 'Tab Layout A').click()
+  await expect(search).toHaveValue('chapter')
+
+  await page.getByRole('button', { name: msg('mode.back_to_library') }).click()
+  await page.getByRole('button', { name: msg('mode.resume_reading') }).click()
+  await expect(search).toHaveValue('chapter')
+})
+
 async function displayFocusedSectionIndex(page: Page, sectionIndex: number) {
   await page.evaluate(async (targetIndex) => {
     const tab = (window as any).reader.focusedBookTab

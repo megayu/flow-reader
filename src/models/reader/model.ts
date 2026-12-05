@@ -283,6 +283,7 @@ export class BookTab {
   }
   rendition?: RuntimeRef<Rendition>
   nav?: RuntimeRef<Navigation>
+  tocSearchKeyword?: string
   locationsToReturn: ReturnLocation[] = []
   section?: ISection
   sections?: ISection[]

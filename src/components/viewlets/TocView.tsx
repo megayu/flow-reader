@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { FoldVerticalIcon, ListOrderedIcon, LocateFixedIcon, SearchIcon, UnfoldVerticalIcon } from 'lucide-react'
-import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useSnapshot } from 'valtio'
 
 import { compareBookDisplayTitle, getBookDisplayTitle, getBookTooltip } from '@/book'
@@ -38,15 +38,15 @@ import { TocSearchResults } from './TocSearchResults'
 export const TocView: React.FC<PaneViewProps> = (props) => {
   const active = props.active ?? true
   const showLibrary = useShowLibraryInTocValue()
-  const [keyword, setKeyword] = useState<string | undefined>(undefined)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const closeSearch = useCallback(() => setKeyword(undefined), [])
 
   useLayoutEffect(
     () =>
       useAppStore.subscribe((next, previous) => {
         if (next.tocSearchRequest === previous.tocSearchRequest) return
-        setKeyword((current) => current ?? '')
+        const tab = reader.focusedBookTab
+        if (!tab) return
+        tab.tocSearchKeyword ??= ''
         searchInputRef.current?.focus()
       }),
     [],
@@ -57,12 +57,7 @@ export const TocView: React.FC<PaneViewProps> = (props) => {
       {active && (
         <>
           {showLibrary && <LibraryPane />}
-          <TocPane
-            keyword={keyword}
-            setKeyword={setKeyword}
-            onCloseSearch={closeSearch}
-            searchInputRef={searchInputRef}
-          />
+          <TocPane searchInputRef={searchInputRef} />
         </>
       )}
     </PaneView>
@@ -179,10 +174,7 @@ const LibraryPane = memo(function LibraryPane() {
 })
 
 interface TocPaneProps {
-  keyword: string | undefined
   searchInputRef: RefObject<HTMLInputElement | null>
-  setKeyword: (keyword: string) => void
-  onCloseSearch: () => void
 }
 
 const TocPane: React.FC<TocPaneProps> = (props) => {
@@ -211,9 +203,10 @@ interface BookTocPaneProps extends TocPaneProps {
   tab: BookTab
 }
 
-const BookTocPane: React.FC<BookTocPaneProps> = ({ keyword, onCloseSearch, searchInputRef, setKeyword, tab }) => {
+const BookTocPane: React.FC<BookTocPaneProps> = ({ searchInputRef, tab }) => {
   const t = useTranslation()
   const tabSnapshot = useSnapshot(tab)
+  const keyword = tabSnapshot.tocSearchKeyword
   const toc = tab.nav?.toc as INavItem[] | undefined
   const showChapterCount = tabSnapshot.book.configuration?.showTocChapterCount !== false
   const chapterCounts = showChapterCount && toc ? getTocDescendantCounts(toc) : undefined
@@ -299,15 +292,7 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ keyword, onCloseSearch, searc
     <Pane
       headline={t('toc.title')}
       headerEditor={
-        keyword !== undefined ? (
-          <TocSearchInput
-            inputRef={searchInputRef}
-            tab={tab}
-            keyword={keyword}
-            onChange={setKeyword}
-            onClose={onCloseSearch}
-          />
-        ) : undefined
+        keyword !== undefined ? <TocSearchInput inputRef={searchInputRef} tab={tab} keyword={keyword} /> : undefined
       }
       alternateBody={
         showingResults ? (
@@ -457,17 +442,18 @@ interface TocSearchInputProps {
   inputRef: RefObject<HTMLInputElement | null>
   keyword: string
   tab: BookTab
-  onChange: (keyword: string) => void
-  onClose: () => void
 }
 
-function TocSearchInput({ inputRef, keyword, tab, onChange, onClose }: TocSearchInputProps) {
+function TocSearchInput({ inputRef, keyword, tab }: TocSearchInputProps) {
   const t = useTranslation()
   const { viewVersion } = useSnapshot(tab)
   const frames = useMemo(() => {
     void viewVersion
     return getBookTabFrameWindows(tab)
   }, [tab, viewVersion])
+  const onClose = useCallback(() => {
+    tab.tocSearchKeyword = undefined
+  }, [tab])
   const cancelSearch = useCallback(
     (event: KeyboardEvent) => {
       if (
@@ -501,7 +487,9 @@ function TocSearchInput({ inputRef, keyword, tab, onChange, onClose }: TocSearch
       escapeBehavior="exit"
       focusBehavior="native"
       onExitEditing={onClose}
-      onValueChange={onChange}
+      onValueChange={(value) => {
+        tab.tocSearchKeyword = value
+      }}
       clearLabel={t('action.close')}
       onClear={onClose}
     />
