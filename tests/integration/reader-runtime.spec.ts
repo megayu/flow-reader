@@ -3635,6 +3635,25 @@ verticalBookTest('reuses chapter find after returning focus to the book', async 
   await expect(page.getByText('1/3', { exact: true })).toBeVisible()
 })
 
+verticalBookTest('closes chapter find on Escape after returning focus to the book', async ({ page }) => {
+  await openVerticalFixtureBook(page)
+  await page.keyboard.press(findShortcut)
+  const input = page.getByRole('textbox', { name: msg('reader.find_current_chapter') })
+  await expect(input).toBeFocused()
+
+  const body = page
+    .locator('[data-flow-reader-pane][aria-hidden="false"] iframe')
+    .first()
+    .contentFrame()
+    .locator('body')
+  await body.click({ position: { x: 10, y: 10 } })
+  await expect(input).not.toBeFocused()
+  await expect(input).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(input).toBeHidden()
+})
+
 test('closes chapter find when switching to the library', async ({ page }) => {
   await openFixtureBook(page, 0)
   await waitForStableReaderLayout(page, { header: false })

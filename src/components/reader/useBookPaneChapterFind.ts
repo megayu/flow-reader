@@ -1,9 +1,18 @@
-import { type Dispatch, type SetStateAction, useCallback, useEffect, useEffectEvent, useRef } from 'react'
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+} from 'react'
 
 import type { Rendition } from '@flow/epub-engine/rendition'
 
+import { isEditableKeyboardTarget } from '../../keyboard'
 import { type BookTab, readingOrderStartSectionIndex } from '../../models/reader'
-import { isReaderShortcutTargetBlocked } from '../../reader/shortcuts'
+import { hasKeyboardCapturingLayer, isReaderShortcutTargetBlocked } from '../../reader/shortcuts'
 
 import {
   type ChapterFindState,
@@ -80,6 +89,29 @@ export function useBookPaneChapterFind({
     }
   }, [active])
   useFrameEvent(activeFrameWindows, 'keydown', handleShortcut, CAPTURE_EVENT_OPTIONS)
+
+  useLayoutEffect(() => {
+    if (!active || !state.open) return
+
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      const input = inputRef.current
+      if (event.target !== input && isEditableKeyboardTarget(event.target)) return
+      const findBar = input?.closest('[data-flow-chapter-find-bar]')
+      if (hasKeyboardCapturingLayer(event.target, findBar)) return
+
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      close()
+    }
+
+    // Let controls handle Escape before the fallback, in either document.
+    const documents = [document, ...activeFrameWindows.map((frame) => frame.document)]
+    for (const doc of documents) doc.addEventListener('keydown', onEscape)
+    return () => {
+      for (const doc of documents) doc.removeEventListener('keydown', onEscape)
+    }
+  }, [active, activeFrameWindows, close, inputRef, state.open])
 
   return {
     close,

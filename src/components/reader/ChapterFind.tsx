@@ -107,14 +107,11 @@ export const ChapterFindBar: React.FC<ChapterFindBarProps> = ({
         value={find.query}
         onValueChange={onChange}
         onKeyDown={(e) => {
+          if (e.key === 'Escape') return
           e.stopPropagation()
           if (e.key === 'Enter') {
             e.preventDefault()
             e.shiftKey ? onPrevious() : onNext()
-          }
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            onClose()
           }
         }}
       />
