@@ -39,7 +39,7 @@ export const originalTypography: Readonly<BookTypographyOverrides> = {
 }
 
 export const FONT_SIZE_MIN = 14
-export const FONT_SIZE_MAX = 28
+export const FONT_SIZE_MAX = 50
 export const typographyNotificationKey = (bookId: string) => `typography:${bookId}`
 
 export function resolveTypographyValue<T>(

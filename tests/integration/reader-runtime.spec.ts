@@ -2926,7 +2926,7 @@ test('normalizes typography number fields when editing ends', async ({ page }) =
   }
 
   await setAndBlur(msg('typography.zoom'), '0', '1')
-  await setAndBlur(msg('typography.font_size'), '40', '28')
+  await setAndBlur(msg('typography.font_size'), '60', '50')
   await setAndBlur(msg('typography.font_weight'), '155', '200')
   await setAndBlur(msg('typography.line_height'), '0.5', '1')
   await setAndBlur(msg('typography.text_indent'), '-2', '0')
