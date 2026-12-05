@@ -17,6 +17,7 @@ const {
   detectBodyTextIndexes,
   ensureBodyTextMarkers,
   getBodyTextCandidates,
+  getBodyTypographyBaseline,
   noteContentAttribute,
 } = bodyTextModule as Record<string, any>
 const { findNoteItem: findReciprocalNoteItem, getNoteIndex } = noteIndexModule as Record<string, any>
@@ -69,7 +70,7 @@ class FakeElement {
     this.style = {
       backgroundColor: 'rgba(0, 0, 0, 0)',
       color: 'rgb(0, 0, 0)',
-      display: 'block',
+      display: ['span', 'em', 'strong', 'a'].includes(tagName) ? 'inline' : 'block',
       fontFamily: 'serif',
       fontSize: '16px',
       fontStyle: 'normal',
@@ -93,6 +94,14 @@ class FakeElement {
       this.childNodes.push(child)
     })
     return this
+  }
+
+  get localName() {
+    return this.tagName.toLowerCase()
+  }
+
+  matches(selector: string) {
+    return matchesAnySelector(this, selector)
   }
 
   get textContent(): string {
@@ -253,6 +262,23 @@ function anchor(href: string, text: string, attributes: Record<string, string> =
 function createContents(body: FakeElement) {
   const document = {
     body,
+    createRange: () => {
+      let start: FakeElement
+      let end: FakeElement
+      return {
+        setStart(el: FakeElement) {
+          start = el
+        },
+        setEnd(el: FakeElement) {
+          end = el
+        },
+        get commonAncestorContainer() {
+          let ancestor = start
+          while (!ancestor.contains(end) && ancestor.parentElement) ancestor = ancestor.parentElement
+          return ancestor
+        },
+      }
+    },
     getElementById: (id: string) => {
       let result: FakeElement | undefined
       walkElements(body, (el) => {
@@ -316,14 +342,23 @@ function testBodyParagraphOwnsReadableInlineTypography() {
 
   const selectedClasses = bodyIndexes.map((index: number) => candidates[index]!.className)
 
-  assert.deepStrictEqual(selectedClasses, ['variant', 'variant', 'main', 'main', 'main', 'main'])
+  assert.deepStrictEqual(selectedClasses, [
+    'variant',
+    'variant',
+    'main',
+    'main',
+    'main',
+    'main',
+    'commentary-body',
+    'emphasis',
+  ])
 
   ensureBodyTextMarkers(contents)
   assert.strictEqual(annotation.getAttribute(bodyTextFontSizeRatioAttribute), '0.75')
-  assert.strictEqual(annotation.getAttribute(bodyTextInlineFollowFontAttribute), 'true')
+  assert.strictEqual(annotation.getAttribute(bodyTextAttribute), 'true')
   assert.strictEqual(annotation.getAttribute(bodyTextFontWeightOffsetAttribute), '0')
   assert.strictEqual(emphasized.getAttribute(bodyTextFontSizeRatioAttribute), '1.25')
-  assert.strictEqual(emphasized.getAttribute(bodyTextInlineFollowFontAttribute), null)
+  assert.strictEqual(emphasized.getAttribute(bodyTextPreserveFontAttribute), 'true')
   assert.strictEqual(emphasized.getAttribute(bodyTextFontWeightOffsetAttribute), '300')
   for (const variant of variants) {
     assert.strictEqual(variant.getAttribute(bodyTextFontSizeRatioAttribute), '0.9')
@@ -348,11 +383,13 @@ function testBodyParagraphOwnsReadableInlineTypography() {
   ensureBodyTextMarkers(contents)
   const changedCss = createBodyTextTypographyCss(contents.document, { fontSize: '20px', fontWeight: 800 })
   assert.match(changedCss, /font-size:\s*18px\s*!important/)
+  const lightCss = createBodyTextTypographyCss(contents.document, { fontWeight: 1 })
+  assert.match(lightCss, /data-flow-body-text-font-weight-offset="-50"\]\s*\{\s*font-weight:\s*1\s*!important/)
   assert.match(changedCss, /font-weight:\s*750\s*!important/)
   assert.match(changedCss, /font-weight:\s*1000\s*!important/)
 }
 
-function testInlineWrappedParagraphsFollowReaderFont() {
+function testEmptyParagraphWrappersLeaveFontSelectionToTheirSpans() {
   const body = new FakeElement('body')
   const wrappers = [
     new FakeElement('span', {
@@ -391,13 +428,18 @@ function testInlineWrappedParagraphsFollowReaderFont() {
   const contents = createContents(body)
   ensureBodyTextMarkers(contents)
 
+  paragraphs.forEach((paragraph) => assert.strictEqual(paragraph.getAttribute(bodyTextAttribute), null))
   wrappers.forEach((wrapper) => {
-    assert.strictEqual(wrapper.getAttribute(bodyTextInlineFollowFontAttribute), 'true')
+    assert.strictEqual(wrapper.getAttribute(bodyTextAttribute), 'true')
+    assert.strictEqual(wrapper.getAttribute(bodyTextPreserveFontAttribute), 'true')
   })
-  assert.strictEqual((wrappers[0]!.childNodes[1] as FakeElement).getAttribute(bodyTextInlineFollowFontAttribute), null)
+  assert.strictEqual(
+    (wrappers[0]!.childNodes[1] as FakeElement).getAttribute(bodyTextInlineSecondaryFontAttribute),
+    'true',
+  )
 }
 
-function testVisibleNestedTextDefinesTypographyBaseline() {
+function testLongInlineTextKeepsParagraphBaseline() {
   const body = new FakeElement('body')
   const visible = new FakeElement('span', {
     style: { fontFamily: 'cursive', fontSize: '20px', fontWeight: '500' },
@@ -412,10 +454,10 @@ function testVisibleNestedTextDefinesTypographyBaseline() {
   body.append(nested, paragraph('', 'x'), paragraph('', 'y'))
   const contents = createContents(body)
   ensureBodyTextMarkers(contents)
-  assert.strictEqual(visible.getAttribute(bodyTextFontSizeRatioAttribute), '1')
-  assert.strictEqual(visible.getAttribute(bodyTextFontWeightOffsetAttribute), '0')
-  assert.strictEqual(visible.getAttribute(bodyTextInlineFollowFontAttribute), null)
-  assert.strictEqual(emphasis.getAttribute(bodyTextFontSizeRatioAttribute), '1.4')
+  assert.strictEqual(visible.getAttribute(bodyTextFontSizeRatioAttribute), '1.25')
+  assert.strictEqual(visible.getAttribute(bodyTextFontWeightOffsetAttribute), '100')
+  assert.strictEqual(visible.getAttribute(bodyTextPreserveFontAttribute), 'true')
+  assert.strictEqual(emphasis.getAttribute(bodyTextFontSizeRatioAttribute), '1.75')
 }
 
 function testBookNotesShareRelativeTypographyWithoutParagraphLayout() {
@@ -468,33 +510,17 @@ function testSameBaseStyleParagraphsAreCountedAsBodyText() {
 
   const selectedClasses = bodyIndexes.map((index: number) => candidates[index]!.className)
 
-  assert.deepStrictEqual(selectedClasses, ['first', '', ''])
+  assert.deepStrictEqual(selectedClasses, ['first', 'first', '', ''])
 }
 
 function testBodyTextIgnoresClassNameWhenComputedStyleMatches() {
   const body = new FakeElement('body')
-  const dominantText = '这是正文主段落，内容较长，用来形成当前聚类算法中的明显赢家。'.repeat(4)
-  const paragraphs = [
-    paragraph('calibre1', dominantText),
-    paragraph('calibre1', dominantText),
-    paragraph('calibre2', '这是第三段正文，class 名称不同，但不应该因此被拆成另一个正文候选族群。'),
-    paragraph('calibre2', '这是第四段正文，继续使用第二个 class，用来避免单例兜底掩盖问题。'),
-    paragraph('calibre3', '这是第五段正文，视觉特征才应该决定正文聚类，而不是 class 命名。'),
-    paragraph('calibre3', '这是第六段正文，继续使用第三个 class，但 computed CSS 与其他段落一致。'),
-    paragraph('calibre4', '这是第七段正文，用来保证多个不同 class 的同样式段落都能被识别。'),
-    paragraph('calibre4', '这是第八段正文，继续使用第四个 class，防止只选前三个聚类。'),
-  ]
-
-  body.append(...paragraphs)
-
-  const contents = createContents(body)
-  const candidates = getBodyTextCandidates(contents.document)
-  const bodyIndexes = detectBodyTextIndexes(contents, candidates)
-
-  assert.deepStrictEqual(
-    bodyIndexes.map((index: number) => candidates[index]!.className),
-    ['calibre1', 'calibre1', 'calibre2', 'calibre2', 'calibre3', 'calibre3', 'calibre4', 'calibre4'],
-  )
+  for (const name of ['a', 'b', 'c', 'd']) {
+    for (let i = 0; i < 2; i++) body.append(styledParagraph(name, 'Repeated prose. '.repeat(5), { fontSize: '20px' }))
+  }
+  for (let i = 0; i < 3; i++) body.append(styledParagraph('note', 'Repeated notes. '.repeat(5), { fontSize: '14px' }))
+  // Splitting the eight paragraphs by class would let the three notes win.
+  assert.strictEqual(getBodyTypographyBaseline(createContents(body)).fontSize, 20)
 }
 
 function testBodyTextIgnoresBlockMarginsWhenComputedStyleMatches() {
@@ -696,11 +722,12 @@ function testBodyTextFontVariantsUseSecondaryFont() {
     assert.strictEqual(el.getAttribute(bodyTextAttribute), 'true')
     assert.strictEqual(el.getAttribute(bodyTextPreserveFontAttribute), null)
   })
-  assert.strictEqual(matchingInline.getAttribute(bodyTextInlineSecondaryFontAttribute), 'true')
-  assert.strictEqual(otherMatchingInline.getAttribute(bodyTextInlineSecondaryFontAttribute), 'true')
-  for (const inline of [alternateInline, mainInline, matchingChild, returningChild]) {
-    assert.strictEqual(inline.getAttribute(bodyTextInlineFollowFontAttribute), null)
-    assert.strictEqual(inline.getAttribute(bodyTextInlineSecondaryFontAttribute), 'true')
+  for (const el of [matchingInline, otherMatchingInline, alternateInline, returningChild]) {
+    assert.strictEqual(el.getAttribute(bodyTextPreserveFontAttribute), 'true')
+  }
+  for (const el of [mainInline, matchingChild]) {
+    assert.strictEqual(el.getAttribute(bodyTextAttribute), 'true')
+    assert.strictEqual(el.getAttribute(bodyTextPreserveFontAttribute), null)
   }
   const primaryOnly = createBodyTextTypographyCss(contents.document, { fontFamily: 'Primary+ Serif' })
   const secondaryOnly = createBodyTextTypographyCss(contents.document, {}, 'Secondary+ Serif')
@@ -1045,21 +1072,31 @@ function testExplicitFootnoteReferenceAndOrdinaryLinkClassification() {
   assert.strictEqual(getNoteIndex(contents.document).getHideTargets().includes(authoredNote), true)
 }
 
-function testComputedTypographyIdentifiesBodyTextAcrossDomVariants() {
-  testSameBaseStyleParagraphsAreCountedAsBodyText()
-  testBodyTextIgnoresClassNameWhenComputedStyleMatches()
-  testBodyTextIgnoresBlockMarginsWhenComputedStyleMatches()
-  testBodyTextIncludesSameFontStyleVariants()
-  testBodyTextIncludesLeadingDifferentFontCandidates()
-  testBodyTextFontVariantsUseSecondaryFont()
+// Each pair is chosen so the competing style would win under a different rule.
+for (const [rule, primaryLengths, secondaryLengths] of [
+  ['total length', [125, 125], [20, 20, 20, 20, 20]],
+  ['paragraph count', [100, 100], [360]],
+  ['weighted score', [10, 10], [60]],
+] as const) {
+  test(`paragraph ranking by ${rule}`, () => {
+    const body = new FakeElement('body')
+    for (const length of secondaryLengths) body.append(styledParagraph('', 'b'.repeat(length), { fontSize: '14px' }))
+    for (const length of primaryLengths) body.append(styledParagraph('', 'a'.repeat(length), { fontSize: '20px' }))
+    assert.strictEqual(getBodyTypographyBaseline(createContents(body)).fontSize, 20)
+  })
 }
 
 for (const run of [
   testBodyParagraphOwnsReadableInlineTypography,
-  testInlineWrappedParagraphsFollowReaderFont,
-  testVisibleNestedTextDefinesTypographyBaseline,
+  testEmptyParagraphWrappersLeaveFontSelectionToTheirSpans,
+  testLongInlineTextKeepsParagraphBaseline,
   testBookNotesShareRelativeTypographyWithoutParagraphLayout,
-  testComputedTypographyIdentifiesBodyTextAcrossDomVariants,
+  testSameBaseStyleParagraphsAreCountedAsBodyText,
+  testBodyTextIgnoresClassNameWhenComputedStyleMatches,
+  testBodyTextIgnoresBlockMarginsWhenComputedStyleMatches,
+  testBodyTextIncludesSameFontStyleVariants,
+  testBodyTextIncludesLeadingDifferentFontCandidates,
+  testBodyTextFontVariantsUseSecondaryFont,
   testIndentUsesFirstRankedProseInsteadOfMostCommonIndent,
   testReciprocalNoteContentIsMarkedStructurally,
   testSemanticNoteFallbackMarksNamedNoteContent,

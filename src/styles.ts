@@ -5,7 +5,6 @@ import type { ReaderView } from '@flow/epub-engine/rendition'
 
 import {
   type BodyTextDetectionCache,
-  bodyTextCandidateSelector,
   bodyTextFontFallbackAttribute,
   bodyTextFontSelector,
   bodyTextFontSizeRatioAttribute,
@@ -17,6 +16,8 @@ import {
   bodyTextSelector,
   createHiddenNoteContentSelector,
   ensureBodyTextMarkers,
+  ensureNoteContentMarkers,
+  getBodyTextCandidates,
   notePopoverClass,
 } from './bodyText'
 import type { TypographyConfiguration } from './reader/configuration'
@@ -183,8 +184,10 @@ export function updateCustomStyle(
   const writingMode = view?.writingMode ?? contents.writingMode()
   let css = createVerticalWritingCss(writingMode) || ' '
 
-  if (hasBodyTypography || settings.hideEndnotes) {
+  if (hasBodyTypography) {
     ensureBodyTextMarkers(contents, bodyTextCache)
+  } else if (settings.hideEndnotes && contents.document.body) {
+    ensureNoteContentMarkers(contents.document)
   }
 
   setDefaultJustification(contents.document, settings.textAlign === 'justify')
@@ -243,7 +246,7 @@ function logStyleDiagnostics(
 
   console.info('[flow-style]', {
     sectionIndex: (contents as any).sectionIndex,
-    candidateCount: contents.document.querySelectorAll(bodyTextCandidateSelector).length,
+    candidateCount: getBodyTextCandidates(contents.document).length,
     markedCount: contents.document.querySelectorAll(bodyTextSelector).length,
     settings: {
       fontFamily: settings.fontFamily,

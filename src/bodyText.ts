@@ -17,8 +17,9 @@ export const bodyTextInlineFollowFontAttribute = 'data-flow-body-text-inline-fol
 export const bodyTextInlineSecondaryFontAttribute = 'data-flow-body-text-inline-secondary-font'
 export const bodyTextFontWeightOffsetAttribute = 'data-flow-body-text-font-weight-offset'
 export const bodyTextFontSelector = `${bodyTextSelector}:not([${bodyTextPreserveFontAttribute}="true"])`
-export const bodyTextCandidateSelector = 'p, blockquote > p, div'
-const bodyTextStructuralDescendantSelector = 'p, div, blockquote, table, figure, img, h1, h2, h3, h4, h5, h6, ol, ul'
+const listTextCandidateSelector = 'ol, ul, li'
+export const bodyTextCandidateSelector = `p, div, section, span, ${listTextCandidateSelector}`
+const explicitHeadingSelector = 'h1,h2,h3,h4,h5,h6'
 const bodyTextDetectedAttribute = 'data-flow-body-text-detected'
 export const noteContentAttribute = 'data-flow-note-content'
 export const noteContentSelector = `[${noteContentAttribute}="true"]`
@@ -31,7 +32,7 @@ export function createHiddenNoteContentSelector(excludedClass: string) {
 
 interface BodyTextDetection {
   bodyMarkers: BodyTextMarker[]
-  baseline?: { fontFamily: string; fontSize?: number; fontWeight?: number }
+  baseline: { fontFamily: string; fontSize?: number; fontWeight?: number }
   textIndent?: number
 }
 
@@ -44,7 +45,6 @@ export type BodyTextDetectionCache = Map<string, BodyTextDetectionCacheEntry>
 export interface BodyTextMarker {
   index: number
   indent: boolean
-  heading: boolean
   preserveFont: boolean
   fontFallback: BodyTextFontFallback
   fontSizeRatio?: number
@@ -63,23 +63,15 @@ export function getBodyTypographyBaseline(contents: Contents | undefined): BodyT
   if (!contents) return {}
 
   const candidates = getBodyTextCandidates(contents.document)
-  const { bodyMarkers } = detectBodyText(contents, candidates)
-  const marker = bodyMarkers.find((marker) => !marker.heading && !marker.preserveFont) ?? bodyMarkers[0]
-  const el = (marker ? candidates[marker.index] : undefined) ?? contents.document.body
-  if (!el) return {}
-
-  const style = contents.window.getComputedStyle(el)
-  const originalSize = parseCssPixel(style.fontSize)
-  const originalWeight = parseCssFontWeight(style.fontWeight)
-  const fontSize =
-    originalSize !== undefined && marker?.fontSizeRatio ? originalSize / marker.fontSizeRatio : originalSize
-  const fontWeight = originalWeight !== undefined ? originalWeight - (marker?.fontWeightOffset ?? 0) : undefined
-  const lineHeight = parseCssLineHeight(style.lineHeight, originalSize)
-
+  const { winner } = withBookAlignment(contents.document, () => rankBodyText(contents, candidates))
+  const body = contents.document.body
+  if (!winner && !body) return {}
+  const style = winner?.rootStyle ?? contents.window.getComputedStyle(body)
+  const fontSize = parseCssPixel(style.fontSize)
   return {
     fontSize,
-    fontWeight,
-    lineHeight,
+    fontWeight: parseCssFontWeight(style.fontWeight),
+    lineHeight: parseCssLineHeight(style.lineHeight, fontSize),
   }
 }
 
@@ -94,32 +86,24 @@ export function ensureBodyTextMarkers(contents: Contents, bodyTextCache?: BodyTe
   const body = document?.body
   if (!document || !body) return
 
-  const bodyTextDetected = body.getAttribute(bodyTextDetectedAttribute) === 'true'
-  const noteContentDetected = body.getAttribute(noteContentDetectedAttribute) === 'true'
-  if (bodyTextDetected && noteContentDetected) return
+  ensureNoteContentMarkers(document)
+  if (body.getAttribute(bodyTextDetectedAttribute) === 'true') return
+  const candidates = getBodyTextCandidates(document)
+  const cacheKey = getBodyTextCacheKey(contents)
+  const cached = cacheKey ? bodyTextCache?.get(cacheKey) : undefined
 
-  if (!noteContentDetected) {
-    applyNoteContentMarkers(document)
-    body.setAttribute(noteContentDetectedAttribute, 'true')
-  }
+  clearBodyTextMarkers(candidates)
 
-  if (!bodyTextDetected) {
-    const candidates = getBodyTextCandidates(document)
-    const cacheKey = getBodyTextCacheKey(contents)
-    const cached = cacheKey ? bodyTextCache?.get(cacheKey) : undefined
-
-    clearBodyTextMarkers(candidates)
-
-    const detection =
-      cached && cached.candidateCount === candidates.length && cached.bodyMarkers.length
-        ? cached
-        : detectBodyText(contents, candidates)
-    applyBodyTextMarkers(contents, candidates, detection)
-    body.setAttribute(bodyTextDetectedAttribute, 'true')
-    if (detection.textIndent !== undefined) originalTextIndents.set(document, detection.textIndent)
-    if (detection !== cached && cacheKey && detection.bodyMarkers.length) {
-      bodyTextCache?.set(cacheKey, { candidateCount: candidates.length, ...detection })
-    }
+  const detection =
+    cached?.candidateCount === candidates.length
+      ? cached
+      : withBookAlignment(document, () => classifyBodyText(contents, candidates))
+  const opening = chapterOpening(contents, detection.baseline)
+  applyBodyTextMarkers(contents, candidates, detection, opening)
+  body.setAttribute(bodyTextDetectedAttribute, 'true')
+  if (detection.textIndent !== undefined) originalTextIndents.set(document, detection.textIndent)
+  if (detection !== cached && cacheKey && detection.bodyMarkers.length) {
+    bodyTextCache?.set(cacheKey, { candidateCount: candidates.length, ...detection })
   }
 }
 
@@ -128,65 +112,60 @@ export function getBodyTextCandidates(document: Document) {
 }
 
 export function detectBodyTextIndexes(contents: Contents, candidates: HTMLElement[]) {
-  return detectBodyText(contents, candidates).bodyMarkers.map((marker) => marker.index)
+  return withBookAlignment(contents.document, () => rankBodyText(contents, candidates)).bodyTextCandidates.map(
+    (candidate) => candidate.index,
+  )
 }
 
-function detectBodyText(contents: Contents, candidates: HTMLElement[]): BodyTextDetection {
-  return withBookAlignment(contents.document, () => classifyBodyText(contents, candidates))
-}
-
-function classifyBodyText(contents: Contents, candidates: HTMLElement[]): BodyTextDetection {
+function rankBodyText(contents: Contents, candidates: HTMLElement[]) {
   const window = contents.window
   const bodyTextCandidates = candidates.flatMap((el, index) => {
-    if (isFactuallyExcludedElement(el)) return []
-    if (isStructuralDiv(el)) return []
+    if (isFactuallyExcludedElement(el, true, window)) return []
+    if (el.closest(protectedInlineSelector)) return []
     const rootStyle = window.getComputedStyle(el)
     if (isInvisible(rootStyle)) return []
-    const readable = getReadableParagraphStyle(contents, el, rootStyle)
-    if (!readable) return []
-    const { style, textLength } = readable
-
+    const groups = getReadableStyleGroups(contents, el, rootStyle)
+    if (!groups.length) return []
     return [
       {
-        fontFallback: getBodyTextFontFallback(style.fontFamily),
-        fontSignature: createBodyTextFontSignature(style),
+        fontFallback: getBodyTextFontFallback(rootStyle.fontFamily),
         index,
-        fontSize: style.fontSize,
-        fontWeight: style.fontWeight,
         rootStyle,
-        indentLayout: getIndentLayout(el, rootStyle),
-        textLength,
-        signature: createBodyTextSignature(el, style),
+        indentLayout: groups.some((group) => !group.inline) ? getIndentLayout(el, rootStyle) : undefined,
+        groups,
       },
     ]
   })
 
-  if (!bodyTextCandidates.length) return { bodyMarkers: [] }
-
   let winner: BodyTextCluster | undefined
   let indentBaseline: IndentLayout | undefined
-  for (const cluster of rankBodyTextClusters(createBodyTextClusters(bodyTextCandidates))) {
+  for (const cluster of rankParagraphStyles(bodyTextCandidates)) {
     winner ??= cluster
     if (cluster.firstIndentLayout) {
       indentBaseline = cluster.firstIndentLayout
       break
     }
   }
-  const baselineFontSize = parseCssPixel(winner?.fontSize ?? '')
-  const baselineFontWeight = parseCssFontWeight(winner?.fontWeight ?? '')
+  return { bodyTextCandidates, winner, indentBaseline }
+}
 
+function classifyBodyText(contents: Contents, candidates: HTMLElement[]): BodyTextDetection {
+  const { bodyTextCandidates, winner, indentBaseline } = rankBodyText(contents, candidates)
+  const style = winner?.rootStyle ?? contents.window.getComputedStyle(contents.document.body)
+  const baselineFontSize = parseCssPixel(style.fontSize)
+  const baselineFontWeight = parseCssFontWeight(style.fontWeight)
+  const baselineFamily = createBodyTextFontSignature(style)
   const bodyMarkers = bodyTextCandidates.map((candidate) => ({
-    heading: !!winner && hasHeadingLayout(candidate, winner),
     fontFallback: candidate.fontFallback,
     index: candidate.index,
     indent: matchesBodyIndent(candidate.indentLayout, indentBaseline),
-    preserveFont: !!winner && createBodyTextFontSignature(candidate.rootStyle) !== winner.fontSignature,
+    preserveFont: createBodyTextFontSignature(candidate.rootStyle) !== baselineFamily,
     ...getRelativeTypography(candidate.rootStyle, baselineFontSize, baselineFontWeight),
   }))
   return {
     bodyMarkers,
-    baseline: winner && {
-      fontFamily: winner.fontSignature,
+    baseline: {
+      fontFamily: baselineFamily,
       fontSize: baselineFontSize,
       fontWeight: baselineFontWeight,
     },
@@ -218,16 +197,16 @@ function clearBodyTextMarkers(candidates: HTMLElement[]) {
   })
 }
 
-function applyBodyTextMarkers(contents: Contents, candidates: HTMLElement[], detection: BodyTextDetection) {
+function applyBodyTextMarkers(
+  contents: Contents,
+  candidates: HTMLElement[],
+  detection: BodyTextDetection,
+  opening: HTMLElement[],
+) {
   const { baseline, bodyMarkers } = detection
   bodyMarkers.forEach((marker) => {
     const candidate = candidates[marker.index]
-    if (!candidate) return
-
-    if (marker.heading && baseline) {
-      applyHeadingTypography(contents, candidate, baseline)
-      return
-    }
+    if (!candidate || opening.some((block) => block.contains(candidate))) return
     candidate.setAttribute(bodyTextAttribute, 'true')
     if (marker.indent) candidate.setAttribute(bodyTextIndentAttribute, 'true')
     candidate.setAttribute(bodyTextFontFallbackAttribute, marker.fontFallback)
@@ -235,30 +214,19 @@ function applyBodyTextMarkers(contents: Contents, candidates: HTMLElement[], det
       candidate.setAttribute(bodyTextPreserveFontAttribute, 'true')
     }
     applyRelativeTypographyMarkers(candidate, marker)
-    applyBodyTextInlineTypographyMarkers(contents, candidate, marker)
+    applyBodyTextInlineTypographyMarkers(contents, candidate, marker, opening)
   })
-  if (baseline) {
-    for (const heading of contents.document.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')) {
-      if (!heading.parentElement || isFactuallyExcludedElement(heading.parentElement)) continue
-      applyHeadingTypography(contents, heading, baseline)
-    }
-    applyNoteTypographyMarkers(contents, baseline.fontFamily, baseline.fontSize, baseline.fontWeight)
-  } else if (contents.document.body) {
-    const style = contents.window.getComputedStyle(contents.document.body)
-    applyNoteTypographyMarkers(
-      contents,
-      normalizeFontFamily(style.fontFamily),
-      parseCssPixel(style.fontSize),
-      parseCssFontWeight(style.fontWeight),
-    )
+  for (const block of opening) {
+    if (!block.matches(explicitHeadingSelector)) applyHeadingTypography(contents, block, baseline)
   }
+  for (const heading of contents.document.querySelectorAll<HTMLElement>(explicitHeadingSelector)) {
+    if (!heading.parentElement || isFactuallyExcludedElement(heading.parentElement)) continue
+    applyHeadingTypography(contents, heading, baseline)
+  }
+  applyNoteTypographyMarkers(contents, baseline.fontFamily, baseline.fontSize, baseline.fontWeight)
 }
 
-function applyHeadingTypography(
-  contents: Contents,
-  root: HTMLElement,
-  baseline: NonNullable<BodyTextDetection['baseline']>,
-) {
+function applyHeadingTypography(contents: Contents, root: HTMLElement, baseline: BodyTextDetection['baseline']) {
   const primary = baseline.fontFamily.split(fontFamilySeparator, 1)[0]
   function visit(el: HTMLElement) {
     const style = contents.window.getComputedStyle(el)
@@ -303,7 +271,12 @@ function applyRelativeTypographyMarkers(
   }
 }
 
-function applyBodyTextInlineTypographyMarkers(contents: Contents, candidate: HTMLElement, marker: BodyTextMarker) {
+function applyBodyTextInlineTypographyMarkers(
+  contents: Contents,
+  candidate: HTMLElement,
+  marker: BodyTextMarker,
+  opening: HTMLElement[],
+) {
   const parentStyle = contents.window.getComputedStyle(candidate)
   const fontContext = {
     family: normalizeFontFamily(parentStyle.fontFamily),
@@ -320,23 +293,34 @@ function applyBodyTextInlineTypographyMarkers(contents: Contents, candidate: HTM
       ? parentFontWeight - marker.fontWeightOffset
       : undefined
 
-  walkBodyTextInlineElements(candidate, fontContext, (inline, parentContext) => {
-    const style = contents.window.getComputedStyle(inline)
-    applyRelativeTypographyMarkers(inline, getRelativeTypography(style, baselineFontSize, baselineFontWeight))
-    const family = normalizeFontFamily(style.fontFamily)
-    // A different authored font starts a secondary subtree. Descendants keep
-    // that role even if they return to the paragraph's original font.
-    const attribute = family === parentContext.family ? parentContext.attribute : bodyTextInlineSecondaryFontAttribute
-    inline.setAttribute(bodyTextFontFallbackAttribute, getBodyTextFontFallback(style.fontFamily))
-    inline.setAttribute(attribute, 'true')
-    return { family, attribute }
-  })
+  walkBodyTextInlineElements(
+    candidate,
+    fontContext,
+    (inline, parentContext) => {
+      const style = contents.window.getComputedStyle(inline)
+      applyRelativeTypographyMarkers(inline, getRelativeTypography(style, baselineFontSize, baselineFontWeight))
+      const family = normalizeFontFamily(style.fontFamily)
+      // A different authored font starts a secondary subtree. Descendants keep
+      // that role even if they return to the paragraph's original font.
+      const attribute = family === parentContext.family ? parentContext.attribute : bodyTextInlineSecondaryFontAttribute
+      inline.setAttribute(bodyTextFontFallbackAttribute, getBodyTextFontFallback(style.fontFamily))
+      inline.setAttribute(attribute, 'true')
+      return { family, attribute }
+    },
+    opening,
+  )
 }
 
-function walkBodyTextInlineElements<T>(root: HTMLElement, context: T, visit: (el: HTMLElement, context: T) => T) {
+function walkBodyTextInlineElements<T>(
+  root: HTMLElement,
+  context: T,
+  visit: (el: HTMLElement, context: T) => T,
+  skip?: HTMLElement[],
+) {
   const walk = (node: Node, parentContext: T) => {
     if (!isHTMLElement(node)) return
-    if (isInlineTypographyExcludedElement(node)) return
+    if (skip?.includes(node) || node.matches(bodyTextCandidateSelector) || isInlineTypographyExcludedElement(node))
+      return
 
     const childContext = hasNonWhitespaceText(node.textContent) ? visit(node, parentContext) : parentContext
     node.childNodes.forEach((child) => walk(child, childContext))
@@ -381,10 +365,11 @@ function formatTypographyRatio(value: number) {
   return String(Math.round(value * 10000) / 10000)
 }
 
-const protectedTypographySelector =
-  'h1,h2,h3,h4,h5,h6,pre,code,table,thead,tbody,tfoot,tr,td,th,caption,figure,figcaption,nav,script,style'
+const protectedTextSelector = 'pre,code,table,thead,tbody,tfoot,tr,td,th,caption,figure,figcaption,nav,script,style'
+const protectedTypographySelector = `${explicitHeadingSelector},${protectedTextSelector}`
 const noteTypographyExcludedTags = new Set(`${protectedTypographySelector},aside,ol,ul`.split(','))
-const inlineTypographyExcludedTags = new Set(['br', 'img', 'svg', 'math', 'ruby', 'rt', 'rp', 'sup', 'sub'])
+const protectedInlineSelector = 'br,img,svg,math,ruby,rt,rp,sup,sub'
+const inlineTypographyExcludedTags = new Set(protectedInlineSelector.split(','))
 
 function applyNoteTypographyMarkers(
   contents: Contents,
@@ -426,7 +411,8 @@ function applyNoteTypographyMarkers(
   }
 }
 
-function applyNoteContentMarkers(document: Document) {
+export function ensureNoteContentMarkers(document: Document) {
+  if (document.body.getAttribute(noteContentDetectedAttribute) === 'true') return
   document
     .querySelectorAll<HTMLElement>(`[${noteContentAttribute}]`)
     .forEach((el) => el.removeAttribute(noteContentAttribute))
@@ -434,57 +420,100 @@ function applyNoteContentMarkers(document: Document) {
   for (const el of getNoteIndex(document).getHideTargets()) {
     el.setAttribute(noteContentAttribute, 'true')
   }
+  document.body.setAttribute(noteContentDetectedAttribute, 'true')
 }
 
 interface BodyTextCandidate {
   rootStyle: CSSStyleDeclaration
   fontFallback: BodyTextFontFallback
-  fontSignature: string
   index: number
   indentLayout?: IndentLayout
-  fontSize: string
-  fontWeight: string
-  textLength: number
-  signature: string
+  groups: ReadableStyleGroup[]
 }
 
 interface BodyTextCluster {
   rootStyle: CSSStyleDeclaration
   firstIndentLayout?: IndentLayout
-  fontSignature: string
   count: number
   totalText: number
-  fontSize: string
-  fontWeight: string
   score: number
 }
 
-function logicalTextAlign(style: CSSStyleDeclaration) {
-  const align = style.textAlign.replace(/^-(webkit|moz)-/, '')
-  if (align === 'left') return style.direction === 'rtl' ? 'end' : 'start'
-  if (align === 'right') return style.direction === 'rtl' ? 'start' : 'end'
-  return align
-}
-
-function relativeTextIndent(style: CSSStyleDeclaration) {
-  if (style.textIndent === '0%' || style.textIndent === '0px') return 0
-  const size = parseCssPixel(style.fontSize)
-  if (size && style.textIndent.endsWith('px')) return (Number.parseFloat(style.textIndent) / size).toFixed(3)
-  return style.textIndent
-}
-
-function hasHeadingLayout(candidate: BodyTextCandidate, baseline: BodyTextCluster) {
-  const style = candidate.rootStyle
+// Visit each element that owns visible text once, in reading order. Returning
+// false stops the scan, including when the opening already exceeded its limit.
+function visitOpeningText(el: HTMLElement, window: Window, visit: (el: HTMLElement) => boolean): boolean {
   if (
-    logicalTextAlign(style) === logicalTextAlign(baseline.rootStyle) &&
-    relativeTextIndent(style) === relativeTextIndent(baseline.rootStyle)
+    el.hidden ||
+    el.matches('img,picture,svg,script,style,noscript,template') ||
+    isInvisible(window.getComputedStyle(el))
   )
-    return false
-  const sizeChanged = candidate.fontSize !== baseline.fontSize
-  const weightChanged = candidate.fontWeight !== baseline.fontWeight
-  const fontChanged =
-    candidate.fontSignature.split(fontFamilySeparator, 1)[0] !== baseline.fontSignature.split(fontFamilySeparator, 1)[0]
-  return Number(sizeChanged) + Number(weightChanged) + Number(fontChanged) >= 2
+    return true
+  let visited = false
+  for (const node of el.childNodes) {
+    if (isHTMLElement(node)) {
+      if (!visitOpeningText(node, window, visit)) return false
+    } else if (!visited && isReadableTextNode(node)) {
+      if (!visit(el)) return false
+      visited = true
+    }
+  }
+  return true
+}
+
+// The third visible unit tells whether the first two share an opening wrapper.
+function openingBlocks(contents: Contents) {
+  const { document, window } = contents
+  const blocks: HTMLElement[] = []
+  visitOpeningText(document.body, window, (el) => blocks.push(el) < 3)
+  const [first, second, third] = blocks
+  if (!first || first === document.body) return []
+  if (second) {
+    if (first.contains(second)) return [first]
+    if (second.contains(first)) return second === document.body ? [] : [second]
+    const range = document.createRange()
+    range.setStart(first, 0)
+    range.setEnd(second, second.childNodes.length)
+    const group = range.commonAncestorContainer
+    if (group !== document.body && (!third || !group.contains(third))) return [first, second]
+  }
+  return [first]
+}
+
+function titleLength(text: string, candidate = false) {
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u.test(text)) {
+    return Array.from(candidate ? text.replace(/[\s\p{P}]/gu, '') : text).length
+  }
+  if (typeof Intl.Segmenter !== 'function') return text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0
+  let count = 0
+  for (const word of new Intl.Segmenter('en', { granularity: 'word' }).segment(text)) {
+    if (word.isWordLike) count++
+  }
+  return count
+}
+
+function chapterOpening(contents: Contents, baseline: BodyTextDetection['baseline']) {
+  const { document, window } = contents
+  const blocks = openingBlocks(contents)
+  if (!blocks.length) return []
+  const title = document.head?.querySelector('title')?.textContent?.trim()
+  const limit = title ? titleLength(title) : 20
+  const family = baseline.fontFamily.split(fontFamilySeparator, 1)[0]
+  let distinctFont = false
+  function withinLimit(el: HTMLElement) {
+    if (el.closest(listTextCandidateSelector) || isFactuallyExcludedElement(el, false)) return false
+    const ownText = Array.from(el.childNodes)
+      .filter(isReadableTextNode)
+      .map((node) => node.textContent)
+      .join('')
+    if (titleLength(ownText, true) > limit) return false
+    const style = window.getComputedStyle(el)
+    distinctFont ||=
+      parseCssPixel(style.fontSize) !== baseline.fontSize ||
+      parseCssFontWeight(style.fontWeight) !== baseline.fontWeight ||
+      normalizedFontFamilies(style.fontFamily)[0] !== family
+    return true
+  }
+  return blocks.every((el) => visitOpeningText(el, window, withinLimit)) && distinctFont ? blocks : []
 }
 
 interface IndentLayout {
@@ -492,18 +521,13 @@ interface IndentLayout {
   indent?: { absolute: string; relative: string; inEm?: number }
 }
 
-function isFactuallyExcludedElement(el: HTMLElement) {
+function isFactuallyExcludedElement(el: HTMLElement, excludeHeadings = true, window?: Window) {
+  if (excludeHeadings && el.closest(explicitHeadingSelector)) return true
   if (
     el.closest(
       [
         `.${notePopoverClass}`,
         noteContentSelector,
-        'h1',
-        'h2',
-        'h3',
-        'h4',
-        'h5',
-        'h6',
         'pre',
         'code',
         'table',
@@ -518,21 +542,19 @@ function isFactuallyExcludedElement(el: HTMLElement) {
         'figcaption',
         'nav',
         'aside',
-        'ol',
-        'ul',
       ].join(','),
     )
   ) {
     return true
   }
 
-  return hasNoteBacklinkContentAncestor(el)
-}
-
-function hasNoteBacklinkContentAncestor(el: HTMLElement) {
   let cur: HTMLElement | null = el
 
-  while (cur && cur !== cur.ownerDocument.body) {
+  while (cur) {
+    // A child of display:none can still report its own display as block.
+    // Reuse the existing ancestor walk when checking ranking candidates.
+    if (window && cur !== el && window.getComputedStyle(cur).display === 'none') return true
+    if (cur === cur.ownerDocument.body) break
     if (isNoteBacklinkContentElement(cur)) return true
     cur = cur.parentElement
   }
@@ -587,12 +609,6 @@ function getFirstMeaningfulChild(el: HTMLElement) {
 
 function isHTMLElement(node: Node): node is HTMLElement {
   return node.nodeType === 1 && typeof (node as HTMLElement).tagName === 'string'
-}
-
-function isStructuralDiv(el: HTMLElement) {
-  if (el.tagName.toLowerCase() !== 'div') return false
-
-  return !!el.querySelector(bodyTextStructuralDescendantSelector)
 }
 
 function createBodyTextSignature(el: HTMLElement, style: CSSStyleDeclaration) {
@@ -674,62 +690,86 @@ function hasDistinctInlineMargins(layout: IndentLayout, baseline: IndentLayout) 
   })
 }
 
-function getReadableParagraphStyle(contents: Contents, root: HTMLElement, rootStyle: CSSStyleDeclaration) {
-  const groups = new Map<string, { style: CSSStyleDeclaration; textLength: number }>()
-  let textLength = 0
+interface ReadableStyleGroup {
+  style: CSSStyleDeclaration
+  signature: string
+  textLength: number
+  inline: boolean
+}
+
+function getReadableStyleGroups(contents: Contents, root: HTMLElement, rootStyle: CSSStyleDeclaration) {
+  const groups = new Map<string, ReadableStyleGroup>()
+  const rootFont = createBodyTextFontSignature(rootStyle)
   const walk = (el: HTMLElement) => {
-    if (el !== root && isInlineTypographyExcludedElement(el)) return
+    if (el !== root && (el.matches(bodyTextCandidateSelector) || isInlineTypographyExcludedElement(el))) {
+      return
+    }
     const style = el === root ? rootStyle : contents.window.getComputedStyle(el)
     if (isInvisible(style)) return
     let ownLength = 0
     for (const child of el.childNodes) {
-      if (child.nodeType === 3) ownLength += (child.textContent ?? '').replace(/\s+/g, '').length
+      if (child.nodeType === 3 || child.nodeType === 4)
+        ownLength += (child.textContent ?? '').replace(/\s+/g, '').length
       else if (isHTMLElement(child)) walk(child)
     }
     if (!ownLength) return
-    const key = [normalizeFontFamily(style.fontFamily), style.fontSize, style.fontWeight].join('|')
-    const group = groups.get(key) ?? { style, textLength: 0 }
+    const sameTypography =
+      style.fontSize === rootStyle.fontSize &&
+      style.fontWeight === rootStyle.fontWeight &&
+      createBodyTextFontSignature(style) === rootFont
+    const groupStyle = sameTypography ? rootStyle : style
+    const signature = createBodyTextSignature(root, groupStyle)
+    const group = groups.get(signature) ?? { style: groupStyle, signature, textLength: 0, inline: !sameTypography }
     group.textLength += ownLength
-    groups.set(key, group)
-    textLength += ownLength
+    groups.set(signature, group)
   }
   walk(root)
-  let winner: { style: CSSStyleDeclaration; textLength: number } | undefined
-  for (const group of groups.values()) {
-    if (!winner || group.textLength > winner.textLength) winner = group
+  const result = [...groups.values()]
+  if (root.localName === 'span' && rootStyle.display !== 'block') {
+    for (const group of result) group.inline = true
+    return result
   }
-  return winner ? { style: winner.style, textLength } : undefined
+  const [only] = result
+  if (only?.inline && result.length === 1) {
+    // A uniform non-candidate inline wrapper represents its paragraph's text.
+    return [
+      {
+        style: rootStyle,
+        signature: createBodyTextSignature(root, rootStyle),
+        textLength: only.textLength,
+        inline: false,
+      },
+    ]
+  }
+  return result
 }
 
-function createBodyTextClusters(candidates: BodyTextCandidate[]) {
-  const clusters = new Map<string, BodyTextCluster>()
-
-  candidates.forEach((candidate) => {
-    const { signature } = candidate
-    const cluster = clusters.get(signature) ?? {
-      rootStyle: candidate.rootStyle,
-      firstIndentLayout: undefined,
-      fontSignature: candidate.fontSignature,
-      count: 0,
-      totalText: 0,
-      fontSize: candidate.fontSize,
-      fontWeight: candidate.fontWeight,
-      score: 0,
+function* rankParagraphStyles(candidates: BodyTextCandidate[]) {
+  const paragraphs = new Map<string, BodyTextCluster>()
+  const inline = new Map<string, BodyTextCluster>()
+  for (const candidate of candidates) {
+    for (const group of candidate.groups) {
+      const clusters = group.inline ? inline : paragraphs
+      const cluster = clusters.get(group.signature) ?? { rootStyle: group.style, count: 0, totalText: 0, score: 0 }
+      const indent = candidate.indentLayout
+      if (
+        !group.inline &&
+        indent &&
+        (!cluster.firstIndentLayout || hasDistinctInlineMargins(cluster.firstIndentLayout, indent))
+      ) {
+        cluster.firstIndentLayout = indent
+      }
+      cluster.count++
+      cluster.totalText += group.textLength
+      cluster.score = cluster.totalText + cluster.count * 80
+      clusters.set(group.signature, cluster)
     }
-
-    if (
-      candidate.indentLayout &&
-      (!cluster.firstIndentLayout || hasDistinctInlineMargins(cluster.firstIndentLayout, candidate.indentLayout))
-    ) {
-      cluster.firstIndentLayout = candidate.indentLayout
-    }
-    cluster.count += 1
-    cluster.totalText += candidate.textLength
-    cluster.score = cluster.totalText + cluster.count * 80
-    clusters.set(signature, cluster)
-  })
-
-  return [...clusters.values()]
+  }
+  const ranked = rankBodyTextClusters([...paragraphs.values()])
+  const first = ranked.next()
+  if (first.done) return
+  yield first.value
+  yield* rankBodyTextClusters([...ranked, ...inline.values()])
 }
 
 function* rankBodyTextClusters(clusters: BodyTextCluster[]) {
@@ -742,7 +782,11 @@ function* rankBodyTextClusters(clusters: BodyTextCluster[]) {
   const byTotalText = [...clusters].sort((a, b) => b.totalText - a.totalText)
   const totalTextWinner = byTotalText[0]!
   const totalTextRunnerUp = byTotalText[1]!
-  if (totalTextWinner.totalText >= totalTextRunnerUp.totalText * 2 && totalTextWinner.count >= 2) {
+  if (
+    totalTextWinner.totalText > 0 &&
+    totalTextWinner.totalText >= totalTextRunnerUp.totalText * 2 &&
+    totalTextWinner.count >= 2
+  ) {
     preferred = totalTextWinner
   } else {
     const byCount = [...clusters].sort((a, b) => b.count - a.count)
@@ -764,6 +808,10 @@ function isElementWithTag(node: Node, tagName: string) {
 
 function isInvisible(style: CSSStyleDeclaration) {
   return style.display === 'none' || style.visibility === 'hidden'
+}
+
+function isReadableTextNode(node: Node) {
+  return (node.nodeType === 3 || node.nodeType === 4) && hasNonWhitespaceText(node.textContent)
 }
 
 function hasNonWhitespaceText(value: string | null | undefined) {
