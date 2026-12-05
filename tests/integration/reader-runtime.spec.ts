@@ -4470,7 +4470,8 @@ test('long-book note return links use the note destination without resolving a b
         <p><a id="repeat-ref" href="#note-marker">Open note</a>
         <a id="ordinary-note-ref" href="#ordinary-note">Open explanatory note</a></p>
         ${'<p>Ordinary reading content.</p>'.repeat(30)}
-        <aside role="doc-footnote"><p><a id="note-marker" href="chapter_002.xhtml#original-reference">Return</a> Synthetic note.</p>
+        <aside role="doc-footnote"><p><a id="note-marker" href="chapter_002.xhtml#original-reference">Return</a>
+        <a href="#repeat-ref"></a>Synthetic note.</p>
         <p><a href="chapter_003.xhtml#ordinary">Ordinary link</a></p></aside>
         <ol class="duokan-footnote-content"><li class="duokan-footnote-item" id="ordinary-note"><p class="footnote">
         For details see <a href="chapter_003.xhtml#ordinary">Figure</a>.</p></li></ol>
@@ -4487,27 +4488,29 @@ test('long-book note return links use the note destination without resolving a b
     'href',
     'chapter_001.xhtml#note-marker',
   )
+  await expect(popup().getByRole('link', { name: '※', exact: true })).toHaveAttribute(
+    'href',
+    'chapter_001.xhtml#note-marker',
+  )
   await expect(popup().getByRole('link', { name: 'Ordinary link', exact: true })).toHaveAttribute(
     'href',
     'chapter_003.xhtml#ordinary',
   )
   await page.keyboard.press('Escape')
   await frame().locator('#ordinary-note-ref').click()
-  await expect(popup().getByRole('link', { name: '↩', exact: true })).toHaveAttribute(
-    'href',
-    'chapter_001.xhtml#ordinary-note',
-  )
-  expect(
-    await popup()
-      .getByRole('link', { name: '↩', exact: true })
-      .evaluate((link) => link.parentElement?.localName),
-  ).toBe('p')
-  await expect(popup()).toContainText('↩ For details see')
+  const noteLink = popup().getByRole('link', { name: '※', exact: true })
+  await expect(noteLink).toHaveAttribute('href', 'chapter_001.xhtml#ordinary-note')
+  await expect(popup().locator('p').filter({ hasText: '※ For details see' })).toBeVisible()
   await expect(popup().getByRole('link', { name: 'Figure', exact: true })).toHaveAttribute(
     'href',
     'chapter_003.xhtml#ordinary',
   )
-  await page.keyboard.press('Escape')
+  await noteLink.click()
+  await expect(popup()).toHaveCount(0)
+  const backlink = frame().locator('#ordinary-note').getByRole('link', { name: '※', exact: true })
+  await expect(backlink).toHaveAttribute('href', '#ordinary-note-ref')
+  await backlink.click()
+  await expect(frame().locator('#ordinary-note-ref')).toBeVisible()
   await page.getByRole('button', { name: msg('settings.title') }).click()
   const settings = page.getByRole('dialog', { name: msg('settings.title') })
   await settings.getByRole('button', { name: msg('settings.tabs.reading'), exact: true }).click()
@@ -4518,7 +4521,7 @@ test('long-book note return links use the note destination without resolving a b
   await expect(popup().getByText('Return', { exact: true })).not.toHaveAttribute('href')
   await page.keyboard.press('Escape')
   await frame().locator('#ordinary-note-ref').click()
-  await expect(popup().getByText('↩', { exact: true })).toHaveCount(0)
+  await expect(popup().getByRole('link', { name: '※', exact: true })).toHaveCount(0)
   await expect(popup().getByRole('link', { name: 'Figure', exact: true })).toHaveAttribute(
     'href',
     'chapter_003.xhtml#ordinary',

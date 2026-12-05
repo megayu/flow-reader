@@ -9,6 +9,7 @@ import {
 } from './noteSemantics'
 
 export interface NoteIndex {
+  ensureBacklinks(): void
   getHideTargets(): HTMLElement[]
   getItemForAnchor(anchor: HTMLAnchorElement): HTMLElement | undefined
   getItemForTarget(target: HTMLElement): HTMLElement | undefined
@@ -17,6 +18,7 @@ export interface NoteIndex {
 
 const indexCache = new WeakMap<Document, NoteIndex>()
 type NoteTargetLookup = typeof getElementByIdOrName
+type NoteReference = { anchor: HTMLAnchorElement; target: HTMLElement; backlinks: HTMLAnchorElement[] }
 
 export function getNoteIndex(document: Document) {
   const cached = indexCache.get(document)
@@ -36,7 +38,7 @@ export function findNoteItem(anchor: HTMLAnchorElement, target: HTMLElement, tar
 }
 
 function createNoteIndex(document: Document): NoteIndex {
-  const { items, itemsByTarget } = collectLinkedNoteItems(document)
+  const { items, itemsByTarget, referenceByItem } = collectLinkedNoteItems(document)
   const semanticRoots = Array.from(
     document.querySelectorAll<HTMLElement>('[data-type], [role], [epub\\:type], [type]'),
   ).filter(hasDeclaredNoteSemantics)
@@ -47,6 +49,11 @@ function createNoteIndex(document: Document): NoteIndex {
   const textTargets = uniqueElements([...items, ...semanticRoots])
 
   return {
+    ensureBacklinks: () => {
+      if (!referenceByItem.size) return
+      addNoteBacklinks(document, referenceByItem)
+      referenceByItem.clear()
+    },
     getHideTargets: () => hideTargets,
     getItemForAnchor: (anchor) => findAncestorInSet(anchor, itemSet),
     getItemForTarget: (target) => itemsByTarget.get(target),
@@ -101,12 +108,16 @@ function adjacentContentNode(element: HTMLElement, direction: 'previousSibling' 
 function collectLinkedNoteItems(document: Document) {
   const items: HTMLElement[] = []
   const itemsByTarget = new Map<HTMLElement, HTMLElement>()
+  const referenceByItem = new Map<HTMLElement, NoteReference>()
   const getTarget = createNoteTargetLookup()
+  const canonical = document.querySelector?.('link[rel="canonical"]')?.getAttribute('href')
+  const hashLinks: [HTMLAnchorElement, HTMLElement | null | undefined][] = []
 
   document.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((anchor) => {
-    if (!isUsableHashLink(anchor) || isNoteBacklink(anchor)) return
+    if (!isUsableHashLink(anchor)) return
 
-    const target = getLinkedHashTarget(anchor, getTarget)
+    const target = isNoteBacklink(anchor) ? undefined : getLinkedHashTarget(anchor, getTarget, canonical)
+    hashLinks.push([anchor, target])
     if (!target) return
     // Known limitation: preceding class-only notes are excluded from hiding,
     // although popup resolution can still recognize their container semantics.
@@ -116,10 +127,76 @@ function collectLinkedNoteItems(document: Document) {
     if (item) {
       items.push(item)
       itemsByTarget.set(target, item)
+      // Multiple references can share an endnote. Use the first for a missing backlink.
+      if (!referenceByItem.has(item)) referenceByItem.set(item, { anchor, target, backlinks: [] })
     }
   })
 
-  return { items: uniqueElements(items), itemsByTarget }
+  indexNoteBacklinks(referenceByItem, hashLinks)
+  return { items: uniqueElements(items), itemsByTarget, referenceByItem }
+}
+
+function indexNoteBacklinks(
+  referenceByItem: Map<HTMLElement, NoteReference>,
+  hashLinks: readonly [HTMLAnchorElement, HTMLElement | null | undefined][],
+) {
+  if (!referenceByItem.size) return
+
+  // Descendant links share their nearest note, so each ancestor path is resolved once.
+  const owners = new WeakMap<HTMLElement, NoteReference | null>()
+  function findOwner(element: HTMLElement | null): NoteReference | null {
+    if (!element) return null
+    const cached = owners.get(element)
+    if (cached !== undefined) return cached
+    const owner = referenceByItem.get(element) ?? findOwner(element.parentElement)
+    owners.set(element, owner)
+    return owner
+  }
+
+  for (const [link, destination] of hashLinks) {
+    const note = findOwner(link)
+    if (!note || link === note.anchor) continue
+    if (link === note.target || isNoteBacklink(link) || (destination && isReferenceTarget(destination, note.anchor))) {
+      note.backlinks.push(link)
+    }
+  }
+}
+
+function addNoteBacklinks(document: Document, referenceByItem: Map<HTMLElement, NoteReference>) {
+  const getTarget = createNoteTargetLookup()
+  let generatedId = 0
+  for (const [item, { anchor, backlinks }] of referenceByItem) {
+    if (findAncestorInSet(anchor, referenceByItem) || item.closest('a[href]')) continue
+
+    for (const link of backlinks) {
+      if (link.textContent?.trim() || link.querySelector('img, svg, math, picture')) continue
+      link.setAttribute('role', 'doc-backlink')
+      link.append('※')
+    }
+    if (backlinks.length) continue
+
+    let id = anchor.id || anchor.getAttribute('name')
+    if (!id || getTarget(document, id) !== anchor) {
+      do {
+        id = `flow-note-ref-${++generatedId}`
+      } while (getTarget(document, id))
+      anchor.id = id
+    }
+    const backlink = document.createElementNS(item.namespaceURI, 'a')
+    backlink.setAttribute('href', `#${encodeURIComponent(id)}`)
+    backlink.setAttribute('role', 'doc-backlink')
+    backlink.textContent = '※ '
+    const walker = document.createTreeWalker(item, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
+      if (isHTMLElement(node)) {
+        return referenceByItem.has(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP
+      }
+      return node.textContent?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+    })
+    const text = walker.nextNode() as Text | null
+    const firstContent = text?.parentElement?.closest('a[href]') ?? text
+    if (firstContent) firstContent.before(backlink)
+    else item.prepend(backlink)
+  }
 }
 
 function isUsableHashLink(anchor: HTMLAnchorElement) {
@@ -128,11 +205,14 @@ function isUsableHashLink(anchor: HTMLAnchorElement) {
   return href.includes('#')
 }
 
-function getLinkedHashTarget(anchor: HTMLAnchorElement, getTarget: NoteTargetLookup) {
+function getLinkedHashTarget(
+  anchor: HTMLAnchorElement,
+  getTarget: NoteTargetLookup,
+  canonical: string | null | undefined,
+) {
   const { path, hash } = splitLinkedHref(anchor.getAttribute('href')?.trim() ?? '')
   if (!hash) return
 
-  const canonical = anchor.ownerDocument.querySelector?.('link[rel="canonical"]')?.getAttribute('href')
   if (path && canonical && !sameHref(resolveLinkedHrefPath(canonical, path), canonical)) return
 
   return getTarget(anchor.ownerDocument, safeDecodeHref(hash))
@@ -424,7 +504,10 @@ export function backlinkTargetsAnchor(
   if (sourceHref && noteHref && !sameHref(resolveLinkedHrefPath(noteHref, path), sourceHref)) return false
 
   const target = getTarget(anchor.ownerDocument, safeDecodeHref(hash))
-  if (!target) return false
+  return !!target && isReferenceTarget(target, anchor)
+}
+
+function isReferenceTarget(target: HTMLElement, anchor: HTMLAnchorElement) {
   if (target === anchor || anchor.contains(target)) return true
 
   // An empty ID anchor immediately before a reference marks that reference's position.
@@ -495,7 +578,7 @@ function isEmptyPositionTarget(el: HTMLElement) {
   return isTagName(el, 'A', 'SPAN') && !!(el.id || el.getAttribute('name')) && !el.textContent?.trim()
 }
 
-function findAncestorInSet<T extends HTMLElement>(element: HTMLElement, set: Set<T>) {
+function findAncestorInSet<T extends HTMLElement>(element: HTMLElement, set: Pick<Set<T>, 'has'>) {
   let cur: HTMLElement | null = element
 
   while (cur && cur !== cur.ownerDocument.body) {

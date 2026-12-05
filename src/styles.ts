@@ -20,6 +20,7 @@ import {
   getBodyTextCandidates,
   notePopoverClass,
 } from './bodyText'
+import { getNoteIndex } from './noteIndex'
 import type { TypographyConfiguration } from './reader/configuration'
 import { setDefaultJustification } from './reader/defaultAlignment'
 import { cssString, type SystemFont } from './reader/systemFonts'
@@ -177,6 +178,8 @@ export function updateCustomStyle(
   view?: ReaderView,
 ) {
   if (!contents || !settings) return
+
+  getNoteIndex(contents.document).ensureBacklinks()
 
   const secondaryFamily = fonts.secondary?.family ?? settings.secondaryFontFamily
   const bodyTypography = pickBodyTypography(settings, fonts.primary?.family ?? settings.fontFamily)
