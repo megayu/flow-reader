@@ -1,3 +1,4 @@
+// biome-ignore-all lint/performance/useDomNodeTextContent: Reader snapshots compare rendered text in visible frames.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 

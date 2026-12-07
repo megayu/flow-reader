@@ -73,8 +73,7 @@ interface ReturnLocation {
 }
 
 function updateIndex<T>(array: readonly T[], deletedItemIndex: number) {
-  const last = array.length - 1
-  return deletedItemIndex > last ? last : deletedItemIndex
+  return Math.min(deletedItemIndex, array.length - 1)
 }
 
 function splitHrefTarget(href: string | undefined) {

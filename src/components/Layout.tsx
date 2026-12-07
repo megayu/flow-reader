@@ -1,3 +1,4 @@
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import clsx from 'clsx'
 import {
   BookOpen,
@@ -283,7 +284,6 @@ function useFullscreenAction() {
 
   const updateFullscreen = useCallback(async () => {
     try {
-      const { getCurrentWindow } = await import('@tauri-apps/api/window')
       const nextFullscreen = await getCurrentWindow().isFullscreen()
       commitFullscreen(nextFullscreen)
     } catch {
@@ -298,7 +298,6 @@ function useFullscreenAction() {
 
     const initialize = async () => {
       try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window')
         const win = getCurrentWindow()
 
         await updateFullscreen()
@@ -338,7 +337,6 @@ function useFullscreenAction() {
       e.stopPropagation()
 
       try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window')
         await getCurrentWindow().setFullscreen(false)
       } finally {
         commitFullscreen(false)
@@ -354,7 +352,6 @@ function useFullscreenAction() {
 
   const toggleFullscreen = useCallback(async () => {
     try {
-      const { getCurrentWindow } = await import('@tauri-apps/api/window')
       const win = getCurrentWindow()
       const nextFullscreen = !(await win.isFullscreen())
       await win.setFullscreen(nextFullscreen)

@@ -1,3 +1,4 @@
+// biome-ignore-all lint/performance/useDomNodeTextContent: Client checks read rendered labels, footer line breaks, and page text.
 import fs from 'node:fs'
 import path from 'node:path'
 

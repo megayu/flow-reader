@@ -1,4 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 
 import { bookCollator } from './collation'
 import { waitForBookCacheClearing } from './state'
@@ -242,8 +244,6 @@ export async function setupNativeOpenFiles({
 
   let unlistenOpen: (() => void) | undefined
   try {
-    const { listen } = await import('@tauri-apps/api/event')
-
     const openPaths = async (paths: string[]) => {
       if (!paths.length) return
 
@@ -295,7 +295,6 @@ export async function setupNativeOpenFiles({
 
     let unlistenDrop: (() => void) | undefined
     try {
-      const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow')
       unlistenDrop = await getCurrentWebviewWindow().onDragDropEvent((event) => {
         if (event.payload.type !== 'drop') return
         const paths = sortDroppedFilePaths(event.payload.paths)

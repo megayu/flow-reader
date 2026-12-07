@@ -1,3 +1,5 @@
+import { getCurrentWindow } from '@tauri-apps/api/window'
+
 import { isDevtoolsShortcutEnabled, toggleDevtools } from '../devtools'
 import { hasKeyboardCaptureLayer, isGlobalKeyboardShortcutBlocked } from '../keyboard'
 import { type BookTab, reader } from '../models/reader'
@@ -68,7 +70,6 @@ export function createReaderKeyDownHandler(
 
 async function exitFullscreenIfActive() {
   try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window')
     const win = getCurrentWindow()
 
     if (await win.isFullscreen()) {
@@ -81,7 +82,6 @@ async function exitFullscreenIfActive() {
 
 async function toggleFullscreenIfAvailable() {
   try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window')
     const win = getCurrentWindow()
     await win.setFullscreen(!(await win.isFullscreen()))
   } catch {

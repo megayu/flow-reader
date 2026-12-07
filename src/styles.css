@@ -215,6 +215,44 @@ body,
   display: none;
 }
 
+[data-flow-page-appearance="book"] [data-flow-reader-page-frame="start"] {
+  inset: 0;
+  display: block;
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--flow-border-strong) 78%, transparent) 0%,
+      color-mix(in srgb, var(--flow-border-strong) 34%, transparent) 28%,
+      color-mix(in srgb, var(--flow-border-strong) 12%, transparent) 58%,
+      transparent 100%
+    )
+    top / 100% 12px no-repeat,
+    linear-gradient(
+      to top,
+      color-mix(in srgb, var(--flow-border-strong) 78%, transparent) 0%,
+      color-mix(in srgb, var(--flow-border-strong) 34%, transparent) 28%,
+      color-mix(in srgb, var(--flow-border-strong) 12%, transparent) 58%,
+      transparent 100%
+    )
+    bottom / 100% 12px no-repeat,
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--flow-border-strong) 78%, transparent) 0%,
+      color-mix(in srgb, var(--flow-border-strong) 34%, transparent) 28%,
+      color-mix(in srgb, var(--flow-border-strong) 12%, transparent) 58%,
+      transparent 100%
+    )
+    left / 12px 100% no-repeat,
+    linear-gradient(
+      to left,
+      color-mix(in srgb, var(--flow-border-strong) 78%, transparent) 0%,
+      color-mix(in srgb, var(--flow-border-strong) 34%, transparent) 28%,
+      color-mix(in srgb, var(--flow-border-strong) 12%, transparent) 58%,
+      transparent 100%
+    )
+    right / 12px 100% no-repeat;
+}
+
 [data-flow-page-appearance="cards"] [data-flow-reader-page-frame="start"] {
   inset: 4px var(--flow-reader-page-half-gap, 8px);
   display: block;
@@ -264,44 +302,6 @@ body,
     0 6px 18px rgb(0 0 0 / 55%),
     0 0 0 1px rgb(255 255 255 / 10%),
     inset 0 0 0 1px color-mix(in srgb, var(--flow-border-strong) 55%, transparent);
-}
-
-[data-flow-page-appearance="book"] [data-flow-reader-page-frame="start"] {
-  inset: 0;
-  display: block;
-  background:
-    linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--flow-border-strong) 78%, transparent) 0%,
-      color-mix(in srgb, var(--flow-border-strong) 34%, transparent) 28%,
-      color-mix(in srgb, var(--flow-border-strong) 12%, transparent) 58%,
-      transparent 100%
-    )
-    top / 100% 12px no-repeat,
-    linear-gradient(
-      to top,
-      color-mix(in srgb, var(--flow-border-strong) 78%, transparent) 0%,
-      color-mix(in srgb, var(--flow-border-strong) 34%, transparent) 28%,
-      color-mix(in srgb, var(--flow-border-strong) 12%, transparent) 58%,
-      transparent 100%
-    )
-    bottom / 100% 12px no-repeat,
-    linear-gradient(
-      to right,
-      color-mix(in srgb, var(--flow-border-strong) 78%, transparent) 0%,
-      color-mix(in srgb, var(--flow-border-strong) 34%, transparent) 28%,
-      color-mix(in srgb, var(--flow-border-strong) 12%, transparent) 58%,
-      transparent 100%
-    )
-    left / 12px 100% no-repeat,
-    linear-gradient(
-      to left,
-      color-mix(in srgb, var(--flow-border-strong) 78%, transparent) 0%,
-      color-mix(in srgb, var(--flow-border-strong) 34%, transparent) 28%,
-      color-mix(in srgb, var(--flow-border-strong) 12%, transparent) 58%,
-      transparent 100%
-    )
-    right / 12px 100% no-repeat;
 }
 
 [data-flow-page-appearance="book"]
