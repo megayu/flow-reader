@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "flow-epub-cover"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "roxmltree",
  "thiserror 2.0.21",
@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "flow-reader"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "encoding_rs",

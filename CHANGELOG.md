@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+- Added global reader typography settings, with per-book overrides and an option to restore the book's original formatting.
+- Added table of contents search with a keyboard shortcut, match highlighting, and support for pinyin initials and Chinese chapter numbers.
+- Added a setting to hide EPUB background images while keeping pictures in the book visible.
+- Improved EPUB typography by raising the maximum font size to 50 and better preserving headings, alignment, and relative text styles.
+- Improved EPUB readability across reading themes, especially on dark themes and pages with colored backgrounds or artwork.
+- Improved EPUB endnote navigation by making empty return links visible and adding missing ones.
+- Improved font selection by grouping installed fonts by family and preserving existing font choices.
+- Improved bookshelf and dropdown searches to match punctuation when entered and allow flexible matching when omitted.
+- Improved performance in areas such as loading font choices, displaying EPUB page backgrounds, handling books with many endnotes, etc.
+- Improved macOS and Linux compatibility in areas such as detecting installed fonts, displaying localized font names, matching font styles, etc.
+- Several bug fixes.
+- Several minor UI improvements.
+
 ## [0.1.7] - 2026-11-21
 
 - Added a setting to adjust annotation highlight opacity, with a live preview.

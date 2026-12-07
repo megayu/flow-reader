@@ -4,7 +4,7 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.1.7"
+version = "0.2.0"
 
 [workspace.dependencies]
 windows = { version = "=0.101.0", features = [
