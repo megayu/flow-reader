@@ -1385,7 +1385,7 @@ fn materialize_text_publication(
     }
 
     fs::write(oebps.join("nav.xhtml"), text_nav_xhtml(&document, language)).map_err(|error| error.to_string())?;
-    let opf = text_content_opf(&document, creator, &prepared.decoded.encoding_label, language);
+    let opf = text_content_opf(&document, creator, language);
     fs::write(oebps.join("content.opf"), opf).map_err(|error| error.to_string())?;
 
     Ok(unpacked_dir.join("OEBPS/content.opf"))
@@ -1692,14 +1692,10 @@ pub(super) fn text_nav_xhtml(document: &TextImportDocument, language: Option<&st
     )
 }
 
-pub(super) fn text_content_opf(
-    document: &TextImportDocument,
-    creator: &str,
-    encoding_label: &str,
-    language: Option<&str>,
-) -> String {
+pub(super) fn text_content_opf(document: &TextImportDocument, creator: &str, language: Option<&str>) -> String {
     let title = escape_xml(&document.title);
     let language = escape_xml(language.unwrap_or("und"));
+    let modified = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let manifest_items = document
         .sections
         .iter()
@@ -1729,8 +1725,7 @@ pub(super) fn text_content_opf(
     <dc:creator>{}</dc:creator>
     <dc:language>{language}</dc:language>
     <meta name="cover" content="cover-image"/>
-    <meta property="source-format">txt</meta>
-    <meta property="source-encoding">{}</meta>
+    <meta property="dcterms:modified">{modified}</meta>
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
@@ -1743,7 +1738,6 @@ pub(super) fn text_content_opf(
   </spine>
 </package>"#,
         escape_xml(creator),
-        escape_xml(encoding_label),
         if document.sections.iter().any(|section| section.is_group) {
             "\n    <item id=\"volumn-bg\" href=\"Styles/volumn-bg.css\" media-type=\"text/css\"/>"
         } else {

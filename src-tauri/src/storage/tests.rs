@@ -2948,13 +2948,14 @@ fn keeps_volume_intro_in_group_section() {
 #[test]
 fn generates_valid_text_import_opf_metadata() {
     let document = parse_text_import_document("第1章 开始\n正文。", "测试书", None);
-    let opf = text_content_opf(&document, "作者", "GB18030", Some("zh"));
+    let opf = text_content_opf(&document, "作者", Some("zh"));
 
     assert!(opf.contains(r#"<dc:title>测试书</dc:title>"#));
     assert!(opf.contains(r#"<dc:creator>作者</dc:creator>"#));
     assert!(opf.contains(r#"<meta name="cover" content="cover-image"/>"#));
-    assert!(opf.contains(r#"<meta property="source-format">txt</meta>"#));
-    assert!(opf.contains(r#"<meta property="source-encoding">GB18030</meta>"#));
+    let timestamp = opf.split_once(r#"<meta property="dcterms:modified">"#).unwrap().1;
+    let timestamp = timestamp.split_once("</meta>").unwrap().0;
+    chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%dT%H:%M:%SZ").unwrap();
     assert!(opf.contains(
         r#"<item id="cover-image" href="Images/cover.svg" media-type="image/svg+xml" properties="cover-image"/>"#
     ));
@@ -3175,7 +3176,7 @@ fn creates_standalone_centered_group_section_before_its_first_chapter() {
     let chapter = text_section_xhtml_for_volume(&document.sections[1], Some(1), None);
     let css = super::text_import::text_import_css();
     let nav = text_nav_xhtml(&document, None);
-    let opf = text_content_opf(&document, "", "UTF-8", None);
+    let opf = text_content_opf(&document, "", None);
 
     assert!(document.sections[0].paragraphs.is_empty());
     assert_eq!(document.sections[1].paragraphs, vec!["示例正文。".to_string()]);
