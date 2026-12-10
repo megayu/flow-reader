@@ -15,6 +15,8 @@ export class BookSearchController {
 
   setKeyword(tab: BookTab, keyword: string) {
     tab.searchFailed = false
+    tab.results = undefined
+    tab.activeResultID = undefined
     const requestVersion = this.nextRequestVersion()
     this.onKeywordChange(tab, keyword, requestVersion)
   }
@@ -35,8 +37,6 @@ export class BookSearchController {
   private async onKeywordChange(tab: BookTab, keyword: string, requestVersion: number) {
     if (this.requestVersion !== requestVersion) return
     tab.keyword = keyword
-    tab.results = undefined
-    tab.activeResultID = undefined
     await this.updateResults(tab, keyword, requestVersion)
   }
 
