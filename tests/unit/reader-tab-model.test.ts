@@ -123,3 +123,21 @@ test('mode switching blocks reopening until completion and releases the barrier 
     }
   }
 })
+
+test('a late library open preserves the focus of the newer book request', async () => {
+  const reader = new readerModel.Reader()
+  const first = createTestBook({ id: 'first' })
+  const second = createTestBook({ id: 'second' })
+  const delayed = Promise.withResolvers<typeof first>()
+  const get = vi.spyOn(db.books, 'get').mockImplementation(async (id) => (id === first.id ? delayed.promise : second))
+  try {
+    const opening = reader.openBookFromLibrary(first.id)
+    await reader.openBookFromLibrary(second.id)
+    delayed.resolve(first)
+    await opening
+    assert.equal(reader.focusedBookTab.book.id, second.id)
+    assert.deepEqual(new Set(reader.getOpenBookIds()), new Set([first.id, second.id]))
+  } finally {
+    get.mockRestore()
+  }
+})

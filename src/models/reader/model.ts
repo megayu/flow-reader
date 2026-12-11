@@ -2430,6 +2430,7 @@ export class Reader {
   selectedIndex = -1
   private closingBooks = new Map<string, Promise<BookTab>>()
   private switchingBooks = new Map<string, Promise<BookModeSwitchResult>>()
+  private requestedForegroundBookId?: string
   private imageWindowFocused = true
 
   get focusedBookTab() {
@@ -2505,6 +2506,7 @@ export class Reader {
 
   selectTab(index: number) {
     if (index < 0 || index >= this.tabs.length) return
+    this.requestedForegroundBookId = this.tabs[index]!.book.id
     if (index === this.selectedIndex) return
 
     this.setSelectedRuntimeActive(false)
@@ -2559,6 +2561,7 @@ export class Reader {
 
   openBookFromLibrary(bookId: string, options?: { activate?: boolean }) {
     const activate = options?.activate !== false
+    if (activate) this.requestedForegroundBookId = bookId
     if (activate && isRecentReadingEnabled()) db.recentBooks.record(bookId)
 
     const switching = this.switchingBooks.get(bookId)
@@ -2583,20 +2586,21 @@ export class Reader {
   }
 
   async openBookFromDeepLink(bookId: string, cfi?: string) {
+    this.requestedForegroundBookId = bookId
     while (this.switchingBooks.has(bookId)) {
       await this.switchingBooks.get(bookId)?.catch(() => undefined)
     }
     const existing = this.findBookTab(bookId)
     let tab: BookTab
     if (existing) {
-      tab = this.focusBookTab(existing)
+      tab = this.requestedForegroundBookId === bookId ? this.focusBookTab(existing) : existing.tab
       tab.beginRecentReadingSession()
       tab.recordOpened(true)
     } else {
       const book = await db.books.get(bookId)
       if (!book) return
 
-      tab = await this.addTab(book)
+      tab = await this.addRequestedTab(book, true)
     }
 
     if (tab.book.scope === 'library' && isRecentReadingEnabled()) db.recentBooks.record(bookId)
@@ -2606,6 +2610,11 @@ export class Reader {
 
   addTab(book: BookRecord, options?: { activate?: boolean }): BookTab | Promise<BookTab> {
     const activate = options?.activate !== false
+    if (activate) this.requestedForegroundBookId = book.id
+    return this.addRequestedTab(book, activate)
+  }
+
+  private addRequestedTab(book: BookRecord, activate: boolean): BookTab | Promise<BookTab> {
     if (!IS_SERVER && !useAppStore.getState().settingsReady) {
       return loadSettings().then(() => this.addTabWithSettings(book, activate))
     }
@@ -2623,7 +2632,7 @@ export class Reader {
       )
     const existing = this.findBookTab(bookId)
     if (existing) {
-      return activate ? this.focusBookTab(existing) : existing.tab
+      return activate && this.requestedForegroundBookId === bookId ? this.focusBookTab(existing) : existing.tab
     }
 
     const closingBook = this.closingBooks.get(bookId)
@@ -2631,7 +2640,7 @@ export class Reader {
       return this.loadAndAddBookTab(bookId, closingBook, activate)
     }
 
-    return this.attachTab(new BookTab(book), activate)
+    return this.attachTab(new BookTab(book), activate && this.requestedForegroundBookId === bookId)
   }
 
   private async loadAndAddBookTab(bookId: string, closingBook: Promise<unknown> | undefined, activate = true) {
@@ -2639,13 +2648,13 @@ export class Reader {
 
     const existing = this.findBookTab(bookId)
     if (existing) {
-      return this.addTab(existing.tab.book, { activate })
+      return this.addRequestedTab(existing.tab.book, activate)
     }
 
     const book = await db.books.get(bookId)
     if (!book) throw new Error(`Book not found: ${bookId}`)
 
-    return this.addTab(book, { activate })
+    return this.addRequestedTab(book, activate)
   }
 
   removeTab(index: number) {
