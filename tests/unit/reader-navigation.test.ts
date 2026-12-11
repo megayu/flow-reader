@@ -489,3 +489,19 @@ for (const run of [
 ]) {
   test(run.name, run)
 }
+
+test('gallery navigation locates the selected image when resource names overlap', async () => {
+  const tab = new readerModel.BookTab(createTestBook())
+  const images = ['art.jpg.webp', 'art.jpg'].map((name) => ({ src: new URL(name, 'https://book.test/').href }))
+  const section = {
+    document: { querySelectorAll: () => images },
+    cfiFromElement: (image: (typeof images)[number]) => image.src,
+  }
+  let destination: string | undefined
+  tab.ensureSectionInfo = async () => {}
+  tab.displayTarget = async (_section: unknown, cfi: string) => {
+    destination = cfi
+  }
+  await tab.displayImage(section, images[1]!.src, 1)
+  assert.equal(destination, images[1]!.src)
+})

@@ -206,7 +206,10 @@ export async function displayImage(tab: BookTab, section: ISection, src: string,
   try {
     await tab.ensureSectionInfo(section)
     const images = [...(section.document?.querySelectorAll('img') ?? [])] as HTMLImageElement[]
-    const element = images.find((image) => imageSourcesMatch(image.src, src)) ?? images[index]
+    const indexed = images[index]
+    const element = imageSourcesMatch(indexed?.src, src)
+      ? indexed
+      : (images.find((image) => imageSourcesMatch(image.src, src)) ?? indexed)
 
     if (element) {
       const cfi = section.cfiFromElement(element)

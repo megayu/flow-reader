@@ -9,11 +9,16 @@ export function normalizeImageSource(src: string) {
   }
 }
 
-export function imageSourcesMatch(a: string | undefined, b: string | undefined) {
-  if (!a || !b) return false
-  if (a === b) return true
+export function imageSourcesMatch(imageUrl: string | undefined, gallerySource: string | undefined) {
+  if (!imageUrl || !gallerySource) return false
+  if (imageUrl === gallerySource) return true
 
-  const normalizedA = normalizeImageSource(a)
-  const normalizedB = normalizeImageSource(b)
-  return normalizedA === normalizedB || normalizedA.includes(normalizedB) || normalizedB.includes(normalizedA)
+  const image = normalizeImageSource(imageUrl)
+  const source = normalizeImageSource(gallerySource)
+  if (image === source) return true
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(source)) return false
+
+  // The native index stores archive-relative paths without query strings or fragments.
+  const path = image.split(/[?#]/, 1)[0]!
+  return path === source || path.endsWith(`/${source}`)
 }
