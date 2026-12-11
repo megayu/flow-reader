@@ -85,21 +85,22 @@ test('native mixed open opens EPUB before committing direct TXT without previewi
     sourceFormat: 'txt',
     metadata: { title: 'Requested TXT' },
   })
+  const phases = { epub: Promise.withResolvers<void>(), text: Promise.withResolvers<void>() }
+  await page.exposeFunction('waitForImportPhase', (phase: keyof typeof phases) => phases[phase].promise)
   await installTauriMock(page, {
-    epubImportDelayMs: 150,
     externallyOpenedBooks: [epub],
     importedBooks: [text],
     pendingOpenPaths: [pendingEpubPath, textPath],
     settings: { directTextImport: true },
-    textImportDelayMs: 300,
-    textImportPreviewDelayMs: 20,
   })
 
   await page.goto('/')
 
   await expect(page.getByRole('status')).toContainText('0 / 2')
+  phases.epub.resolve()
   await expect.poll(() => getBookImportOperations(page)).toContain('txt-import:start')
   await expect(page.getByRole('status')).toContainText('1 / 2')
+  phases.text.resolve()
   await expect
     .poll(() => getBookImportOperations(page))
     .toEqual(['epub:start', 'epub:finish', 'txt-import:start', 'txt-import:finish'])

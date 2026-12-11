@@ -4099,6 +4099,8 @@ verticalBookTest(
   async ({ page }) => {
     await openVerticalFixtureBook(page)
     const initial = await readVerticalReadingState(page)
+    expect(initial.startSlot).toBe('right')
+
     await installBookTabRuntimeCounters(page)
     await resetBookTabRuntimeCounters(page)
 
@@ -4106,18 +4108,8 @@ verticalBookTest(
     await waitForStableReaderLayout(page, { header: false })
     await readerTab(page, 'Tab Layout B').click()
     await waitForVerticalReaderLoaded(page)
-    const afterTabSwitch = await readVerticalReadingState(page)
+    expect(await readVerticalReadingState(page)).toEqual(initial)
     const counters = (await readBookTabRuntimeCounters(page)).find((entry) => entry.id === 'tab-layout-b')
-
-    await toggleTocSidebar(page)
-    await page.waitForTimeout(250)
-    await toggleTocSidebar(page)
-    await page.waitForTimeout(250)
-    const afterSidebar = await readVerticalReadingState(page)
-
-    expect(initial.startSlot).toBe('right')
-    expect(afterTabSwitch).toEqual(initial)
-    expect(afterSidebar).toEqual(initial)
     expect(counters).toMatchObject({
       display: 0,
       next: 0,
@@ -4125,6 +4117,17 @@ verticalBookTest(
       relayoutCurrentView: 0,
       resizeRendition: 0,
     })
+
+    const { layoutSize } = await readReaderLayout(page)
+    await toggleTocSidebar(page)
+    const closed = await waitForStableReaderLayout(page, { sidebarVisible: false, header: false })
+    expect(closed.layoutSize.width).toBeGreaterThan(layoutSize.width)
+
+    await toggleTocSidebar(page)
+    const reopened = await waitForStableReaderLayout(page, { sidebarVisible: true, header: false })
+    expect(reopened.layoutSize).toEqual(layoutSize)
+    await page.evaluate(() => (window as any).reader.focusedBookTab.waitForPendingLayout())
+    expect(await readVerticalReadingState(page)).toEqual(initial)
   },
 )
 

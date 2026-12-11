@@ -115,6 +115,7 @@ interface TauriMockState {
 }
 
 type TauriMockWindow = typeof window & {
+  waitForImportPhase?: (phase: 'epub' | 'text') => Promise<void>
   __TAURI_EVENT_PLUGIN_INTERNALS__?: TauriEventInternals
   __FLOW_TEST_TAURI__?: TauriMockState
   __TAURI_INTERNALS__?: TauriInternals
@@ -790,6 +791,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
         }
         if (command === 'open_external_epub_paths') {
           globalWindow.__FLOW_TEST_TAURI__?.bookImportOperations.push('epub:start')
+          await globalWindow.waitForImportPhase?.('epub')
           if (fixtureEpubImportDelayMs > 0) {
             await new Promise((resolve) => window.setTimeout(resolve, fixtureEpubImportDelayMs))
           }
@@ -832,6 +834,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
         }
         if (command === 'import_text_paths') {
           globalWindow.__FLOW_TEST_TAURI__?.bookImportOperations.push('txt-import:start')
+          await globalWindow.waitForImportPhase?.('text')
           if (fixtureTextImportDelayMs > 0) {
             await new Promise((resolve) => window.setTimeout(resolve, fixtureTextImportDelayMs))
           }
