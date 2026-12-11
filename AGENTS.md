@@ -1,25 +1,12 @@
 # Repository Guidelines
 
-## Project Structure
+## Verification
 
-- App code lives in `src/`; `src/main.tsx` mounts the application from `src/app`.
-- Tauri native shell and storage code lives in `src-tauri/`.
-- `packages/epub-engine` is the internal EPUB rendering engine.
-- Node-level unit tests and pure source contracts live in `tests/unit/`; mocked browser integration tests live in `tests/integration/`; shared fixtures, mocks, and test runners live in `tests/support/`.
-- Keep tests and test-only helpers under `tests/`, not `scripts/`.
-
-## Commands
-
-- `pnpm verify --plan` previews checks and their triggering files; `pnpm verify` runs that plan. Selection is shared with CI in `scripts/verify.ts`.
-- Verification checks selected tools and browser launch readiness before running suites; `pnpm verify --preflight` runs only this environment check. `pnpm version:check` checks synchronized release versions without writing files.
-- Missing local actionlint defers workflow validation to CI with an explicit incomplete-verification notice. CI requires actionlint; an installed tool that fails is never silently skipped.
-- The default diff includes staged, unstaged, and untracked non-ignored files against HEAD. Use `--base <ref>` to include committed changes, or `--base <ref> --head <ref>` for an exact commit comparison. An empty working tree is not verification of the last commit.
-- `pnpm check` remains the standard web suite. `pnpm check:full` runs every host-compatible catalog check, including all three Rust workspaces, EPUB engine, both browsers, and script/configuration checks. Checks requiring another OS are explicitly deferred to CI; this is not cross-platform release approval.
-- `pnpm check:release` runs the full host suite and builds an unbundled application. Packaged-app and updater validation belong to the release workflow.
-- `pnpm exec playwright test <spec> --grep <pattern>` - run matching integration test cases in the specified Playwright spec; omit `--grep` to run the whole spec. Set `PLAYWRIGHT_PORT` if 7127 is busy.
-- `pnpm doctor:lines` - run after non-trivial React component/hook changes to catch render, hook, and state-flow issues on changed lines.
-- `pnpm --filter @flow/epub-engine test` - run the internal EPUB engine Vitest Browser Mode suite in headless Chromium.
-- `pnpm rust:test` - run native storage/Tauri tests.
+- Preview the change-specific checks with `pnpm verify --plan`, then run `pnpm verify`. For committed changes, supply `--base <ref>`. An empty working tree does not verify the last commit. Use `pnpm verify --help` for diff ranges and preflight options.
+- `pnpm check` covers web checks only. Use the selected verification plan before committing.
+- Use `--local` for explicitly host-only work. Report checks deferred to CI as incomplete. A host-only full run cannot establish cross-platform release readiness. Packaged-app and updater validation belong to the release workflow.
+- To focus integration checks, use `pnpm exec playwright test <spec> --grep <pattern>`. Set `PLAYWRIGHT_PORT` if 7127 is busy.
+- After non-trivial React component or hook changes, run `pnpm doctor:lines` to catch render, hook, and state-flow issues on changed lines.
 
 ## Repository Skills
 
@@ -50,9 +37,9 @@
 
 ## Testing Guidelines
 
+- Node-level unit tests and pure source contracts live in `tests/unit/`; mocked browser integration tests live in `tests/integration/`; shared fixtures, mocks, and test runners live in `tests/support/`.
+- Keep tests and test-only helpers under `tests/`, not `scripts/`.
 - Use `msg(...)` for localized UI labels in tests; never hard-code them.
-- Use `pnpm verify --plan` to select validation, then `pnpm verify` to execute it. For explicitly host-only work, `--local` reports checks deferred to another OS. Required tools include the selected browsers, Rust, Bash, PowerShell, actionlint, and Xcode for macOS-native checks.
-- `pnpm check` is a web-only convenience command and does not replace the selected verification plan.
 - Integration tests are expensive: whenever possible, run only the cases relevant to the change, using spec paths and `--grep`. Run the full integration suite or `pnpm check:full` only when the impact cannot reasonably be narrowed or a full run is explicitly required.
 - Browser failures retain screenshots and a JSON report under `test-results/`; CI uploads this directory on browser-job failure. Tracing is disabled by default; enable it explicitly for focused diagnosis and use `pnpm exec playwright show-trace <trace.zip>` to inspect a trace. These diagnostics are development/test tooling, not production error handling.
 - Use synthetic fixture text in tests; do not copy book text, user-provided context, or investigation-specific prose into test cases unless the exact text is required to reproduce a parser or encoding bug.
@@ -62,5 +49,4 @@
 ## Commit & Pull Request Guidelines
 
 - Use Conventional Commits (`feat:`, `fix:`, `chore:`).
-- Before committing, follow the validation scope in Testing Guidelines above.
 - PRs should summarize UX changes and include screenshots or recordings for visual reader tweaks.
