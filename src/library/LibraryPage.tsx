@@ -768,16 +768,10 @@ const Library: React.FC<LibraryProps> = ({
   const titleSearchQueryRef = useRef(returnState?.titleSearchQuery ?? '')
   const selectionAnchorIdRef = useRef<string | undefined>(undefined)
   const rangeSelectionSessionRef = useRef<LibraryRangeSelectionSession | undefined>(undefined)
-  const stableFilteredBooks = useMemo(
-    () =>
-      filterBooksByLibraryFilters(
-        sortBooks(books ?? [], sortField, sortDirection),
-        statusFilters,
-        authorFilters,
-        tagFilters,
-      ),
-    [authorFilters, books, sortDirection, sortField, statusFilters, tagFilters],
-  )
+  const stableFilteredBooks = useMemo(() => {
+    const filtered = filterBooksByLibraryFilters(books ?? [], statusFilters, authorFilters, tagFilters)
+    return filtered.length < 2 ? filtered : sortBooks(filtered, sortField, sortDirection)
+  }, [authorFilters, books, sortDirection, sortField, statusFilters, tagFilters])
   const sortedBooks = useTextSearch(stableFilteredBooks, debouncedTitleSearchQuery, getBookDisplayTitle)
   const visibleBookIds = useMemo(() => sortedBooks.map((book) => book.id), [sortedBooks])
   const recentBooks = useMemo(() => {
