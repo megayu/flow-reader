@@ -204,158 +204,57 @@ class Mapping {
     const first = startNode || startPrevious
     const last = endNode || endPrevious
     return {
-      start: this.findTextStartRange(first, start, end),
-      end: this.findTextEndRange(last, start, end),
+      start: this.findTextRange(first, start, end, 'start'),
+      end: this.findTextRange(last, start, end, 'end'),
       previous: startPrevious,
     }
   }
 
-  /**
-   * Find Text Start Range
-   * @private
-   * @param {Node} root root node
-   * @param {number} start position to start at
-   * @param {number} end position to end at
-   * @return {Range}
-   */
-  findTextStartRange(node: Node, start: number, end: number) {
-    var ranges = this.splitTextNodeIntoRanges(node)
-    var range
-    var pos
-    var left, top, right
-
-    for (var i = 0; i < ranges.length; i++) {
-      range = ranges[i]!
-
-      pos = range.getBoundingClientRect()
-
-      if (this.horizontal && this.direction === 'ltr') {
-        left = pos.left
-        if (left >= start) {
-          return range
-        }
-      } else if (this.horizontal && this.direction === 'rtl') {
-        right = pos.right
-        if (right <= end) {
-          return range
-        }
-      } else {
-        top = pos.top
-        if (top >= start) {
-          return range
-        }
-      }
-
-      // prev = range;
-    }
-
-    return ranges[0]
-  }
-
-  /**
-   * Find Text End Range
-   * @private
-   * @param {Node} root root node
-   * @param {number} start position to start at
-   * @param {number} end position to end at
-   * @return {Range}
-   */
-  findTextEndRange(node: Node, start: number, end: number) {
-    var ranges = this.splitTextNodeIntoRanges(node)
-    var prev
-    var range
-    var pos
-    var left, right, top, bottom
-
-    for (var i = 0; i < ranges.length; i++) {
-      range = ranges[i]!
-
-      pos = range.getBoundingClientRect()
-
-      if (this.horizontal && this.direction === 'ltr') {
-        left = pos.left
-        right = pos.right
-
-        if (left > end && prev) {
-          return prev
-        } else if (right > end) {
-          return range
-        }
-      } else if (this.horizontal && this.direction === 'rtl') {
-        left = pos.left
-        right = pos.right
-
-        if (right < start && prev) {
-          return prev
-        } else if (left < start) {
-          return range
-        }
-      } else {
-        top = pos.top
-        bottom = pos.bottom
-
-        if (top > end && prev) {
-          return prev
-        } else if (bottom > end) {
-          return range
-        }
-      }
-
-      prev = range
-    }
-
-    // Ends before limit
-    return ranges[ranges.length - 1]
-  }
-
-  /**
-   * Split up a text node into ranges for each word
-   * @private
-   * @param {Node} root root node
-   * @param {string} [_splitter] what to split on
-   * @return {Range[]}
-   */
-  splitTextNodeIntoRanges(node: Node, _splitter?: string) {
-    var ranges: Range[] = []
-    var textContent = node.textContent || ''
-    var text = textContent.trim()
-    var range: Range | false
-    var doc = node.ownerDocument!
-    var splitter = _splitter || ' '
-
-    var pos = text.indexOf(splitter)
-
-    if (pos === -1 || node.nodeType != Node.TEXT_NODE) {
-      range = doc.createRange()
+  private findTextRange(node: Node, start: number, end: number, edge: 'start' | 'end') {
+    const range = node.ownerDocument!.createRange()
+    const text = node.nodeType === Node.TEXT_NODE ? (node.textContent || '').trim() : ''
+    const firstEnd = text.indexOf(' ')
+    if (firstEnd === -1) {
       range.selectNodeContents(node)
-      return [range]
+      return range
     }
 
-    range = doc.createRange()
-    range.setStart(node, 0)
-    range.setEnd(node, pos)
-    ranges.push(range)
-    range = false
+    // Keep the original CFI boundaries: after the first range, resume at the next delimiter.
+    let next = text.indexOf(' ', firstEnd + 1)
+    let from = 0
+    let to = firstEnd
+    let fallbackStart = 0
+    let fallbackEnd = firstEnd
+    const ltr = this.horizontal && this.direction === 'ltr'
+    const rtl = this.horizontal && this.direction === 'rtl'
 
-    while (pos != -1) {
-      pos = text.indexOf(splitter, pos + 1)
-      if (pos > 0) {
-        if (range) {
-          range.setEnd(node, pos)
-          ranges.push(range)
-        }
+    while (true) {
+      range.setStart(node, from)
+      range.setEnd(node, to)
+      if (from === 0 && next === -1) return range
 
-        range = doc.createRange()
-        range.setStart(node, pos + 1)
+      const rect = range.getBoundingClientRect()
+      const leading = ltr ? rect.left : rtl ? rect.right : rect.top
+      if (edge === 'start') {
+        if (rtl ? leading <= end : leading >= start) return range
+        if (next === -1) break
+      } else {
+        if (from > 0 && (rtl ? leading < start : leading > end)) break
+        const trailing = ltr ? rect.right : rtl ? rect.left : rect.bottom
+        if (next === -1 || (rtl ? trailing < start : trailing > end)) return range
+        fallbackStart = from
+        fallbackEnd = to
       }
+
+      from = next + 1
+      next = text.indexOf(' ', from)
+      to = next === -1 ? text.length : next
     }
 
-    if (range) {
-      range.setEnd(node, text.length)
-      ranges.push(range)
-    }
-
-    return ranges
+    // Use the first span for a missed start and the previous span for an overshot end.
+    range.setStart(node, fallbackStart)
+    range.setEnd(node, fallbackEnd)
+    return range
   }
 
   /**
