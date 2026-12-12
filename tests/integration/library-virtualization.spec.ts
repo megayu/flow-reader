@@ -38,10 +38,9 @@ test('library find shortcut focuses the title search and selects its query', asy
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+F' : 'Control+F')
 
   await expect(titleSearch).toBeFocused()
-  expect(await titleSearch.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([
-    0,
-    query.length,
-  ])
+  await expect
+    .poll(() => titleSearch.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]))
+    .toEqual([0, query.length])
 })
 
 test('title search loads pinyin on demand and keeps both literal and initial matches', async ({ page }) => {

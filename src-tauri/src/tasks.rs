@@ -828,21 +828,32 @@ mod tests {
         let registry = Arc::new(TaskRegistry::<u32>::new());
         let runs = Arc::new(AtomicUsize::new(0));
         let key = TaskKey::new(TaskKind::SearchIndex, "book-1:version-1");
+        let (started, wait_started) = mpsc::channel();
 
         let first = {
             let registry = Arc::clone(&registry);
             let runs = Arc::clone(&runs);
             let key = key.clone();
             thread::spawn(move || {
-                registry.get_or_run(key, || {
+                registry.get_or_run(key.clone(), || {
                     runs.fetch_add(1, Ordering::SeqCst);
-                    thread::sleep(Duration::from_millis(100));
+                    let owners = || Arc::strong_count(&registry.in_flight.lock().unwrap()[&key]);
+                    let initial = owners();
+                    started.send(()).unwrap();
+                    // Complete only once the other caller has acquired this entry.
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while owners() == initial {
+                        if Instant::now() >= deadline {
+                            return Err("Second caller did not join the task".to_string());
+                        }
+                        thread::yield_now();
+                    }
                     Ok(42)
                 })
             })
         };
 
-        thread::sleep(Duration::from_millis(20));
+        wait_started.recv_timeout(Duration::from_secs(5)).unwrap();
 
         let second = {
             let registry = Arc::clone(&registry);
