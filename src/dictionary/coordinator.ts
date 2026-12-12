@@ -42,21 +42,25 @@ export interface DictionaryLookupSession {
 type SourceUpdateListener = (sources: DictionarySourceState[]) => void
 const MAX_DICTIONARY_INTERNAL_ENTRY_LENGTH = 128
 
+export interface DictionaryLookup {
+  query: DictionaryQuery
+  providers: DictionaryProvider[]
+}
+
+export function prepareDictionaryLookup(
+  text: string,
+  providers: DictionaryProvider[],
+  metadataLanguage?: string,
+): DictionaryLookup | null {
+  const query = normalizeDictionaryQuery(text, metadataLanguage)
+  if (!query) return null
+  return { query, providers: providers.filter((provider) => isProviderEligible(provider, query.language)) }
+}
+
 export class DictionaryCoordinator {
   private activeSession?: { controller: AbortController; id: number }
   private readonly localTasks = new AbortableTaskLimiter(2)
   private nextSessionId = 1
-
-  lookup(
-    rawText: string,
-    providers: DictionaryProvider[],
-    onUpdate?: SourceUpdateListener,
-    metadataLanguage?: string,
-  ): DictionaryLookupSession {
-    const query = normalizeDictionaryQuery(rawText, metadataLanguage)
-    const eligibleProviders = query ? providers.filter((provider) => isProviderEligible(provider, query.language)) : []
-    return this.startLookup(query, eligibleProviders, onUpdate)
-  }
 
   lookupInternalEntry(
     entry: string,
@@ -64,14 +68,12 @@ export class DictionaryCoordinator {
     onUpdate?: SourceUpdateListener,
   ): DictionaryLookupSession {
     const query = exactInternalEntryQuery(entry)
-    return this.startLookup(query, query ? [provider] : [], onUpdate)
+    return this.lookup(query ? { query, providers: [provider] } : null, onUpdate)
   }
 
-  private startLookup(
-    query: DictionaryQuery | null,
-    eligibleProviders: DictionaryProvider[],
-    onUpdate?: SourceUpdateListener,
-  ) {
+  lookup(lookup: DictionaryLookup | null, onUpdate?: SourceUpdateListener): DictionaryLookupSession {
+    const query = lookup?.query ?? null
+    const eligibleProviders = lookup?.providers ?? []
     this.activeSession?.controller.abort()
 
     const id = this.nextSessionId++
@@ -248,10 +250,7 @@ function externalUrlFromError(error: unknown) {
   }
 }
 
-export function isProviderEligible(
-  provider: Pick<DictionaryProvider, 'scope' | 'sourceLanguages'>,
-  queryLanguage: DictionaryQueryLanguage,
-) {
+function isProviderEligible(provider: DictionaryProvider, queryLanguage: DictionaryQueryLanguage) {
   return provider.sourceLanguages.some((language) => language === queryLanguage)
 }
 

@@ -2,35 +2,24 @@ import { ArrowLeftIcon, SquareIcon, Volume2Icon, XIcon } from 'lucide-react'
 import { ScrollArea as ScrollAreaPrimitive } from 'radix-ui'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { DictionaryCoordinator, type DictionaryProvider, type DictionarySourceState } from '../dictionary/coordinator'
-import { type DictionaryDetailLocation, pushDictionaryDetailHistory } from '../dictionary/detailHistory'
-import type { LocalDictionaryRecord } from '../dictionary/native'
-import { createMdictProvider } from '../dictionary/providers/mdict'
-import { createMerriamWebsterProvider } from '../dictionary/providers/merriamWebster'
-import { createStarDictProvider } from '../dictionary/providers/stardict'
-import { zdicProvider } from '../dictionary/providers/zdic'
-import { normalizeDictionaryQuery } from '../dictionary/query'
 import {
-  localDictionarySourceId,
-  merriamWebsterSourceId,
-  orderByDictionarySource,
-  reconcileDictionarySourceOrder,
-  zdicSourceId,
-} from '../dictionary/sourceOrder'
+  DictionaryCoordinator,
+  type DictionaryLookup,
+  type DictionaryProvider,
+  type DictionarySourceState,
+} from '../dictionary/coordinator'
+import { type DictionaryDetailLocation, pushDictionaryDetailHistory } from '../dictionary/detailHistory'
 import { useSelectionSpeech } from '../hooks/useSelectionSpeech'
 import { useTranslation } from '../hooks/useTranslation'
-import { useSettings } from '../state'
 
 import { DictionarySourceSection } from './DictionarySourceSection'
 import { IconButton } from './IconButton'
 
 interface DictionaryPopupProps {
   maxPopupHeight: number
-  metadataLanguage?: string
   onBack: () => void
   onClose: () => void
-  query: string
-  localDictionaries: LocalDictionaryRecord[]
+  lookup: DictionaryLookup
 }
 
 interface DictionaryScrollAnchor {
@@ -40,44 +29,11 @@ interface DictionaryScrollAnchor {
   sourceId?: string
 }
 
-export function DictionaryPopup({
-  maxPopupHeight,
-  metadataLanguage,
-  onBack,
-  onClose,
-  query,
-  localDictionaries,
-}: DictionaryPopupProps) {
+export function DictionaryPopup({ maxPopupHeight, onBack, onClose, lookup }: DictionaryPopupProps) {
+  const { query, providers } = lookup
   const t = useTranslation()
-  const [settings] = useSettings()
   const rootCoordinator = useMemo(() => new DictionaryCoordinator(), [])
   const detailCoordinator = useMemo(() => new DictionaryCoordinator(), [])
-  const zdic = settings.dictionary?.zdic
-  const merriamWebster = settings.dictionary?.merriamWebster
-  const providers = useMemo(() => {
-    const sourceOrder = reconcileDictionarySourceOrder(
-      settings.dictionary?.sourceOrder,
-      localDictionaries.map((dictionary) => dictionary.id),
-    )
-    const providerSources = [
-      ...(zdic?.enabled === true ? [{ sourceId: zdicSourceId, provider: zdicProvider }] : []),
-      ...(merriamWebster?.enabled && merriamWebster.apiKey
-        ? [
-            {
-              sourceId: merriamWebsterSourceId,
-              provider: createMerriamWebsterProvider(merriamWebster.apiKey),
-            },
-          ]
-        : []),
-      ...localDictionaries.map((dictionary) => ({
-        sourceId: localDictionarySourceId(dictionary.id),
-        provider: dictionary.format === 'mdict' ? createMdictProvider(dictionary) : createStarDictProvider(dictionary),
-      })),
-    ]
-    return orderByDictionarySource(providerSources, sourceOrder, (source) => source.sourceId).map(
-      (source) => source.provider,
-    )
-  }, [localDictionaries, merriamWebster, settings.dictionary?.sourceOrder, zdic])
   const [rootSources, setRootSources] = useState<DictionarySourceState[]>([])
   const [retrySources, setRetrySources] = useState<Record<string, DictionarySourceState>>({})
   const [detailHistory, setDetailHistory] = useState<readonly DictionaryDetailLocation[]>([])
@@ -120,24 +76,20 @@ export function DictionaryPopup({
     : (selectableNavigationSources.find((source) => source.providerId === currentSourceId) ??
       selectableNavigationSources[0] ??
       navigationSources[0])
-  const queryLanguage = normalizeDictionaryQuery(query, metadataLanguage)?.language ?? 'unknown'
-  const speech = useSelectionSpeech({
-    queryLanguage,
-    text: query,
-  })
+  const speech = useSelectionSpeech({ queryLanguage: query.language, text: query.text })
   useEffect(() => {
     const retryCoordinators = retryCoordinatorsRef.current
     retryCoordinators.forEach((coordinator) => coordinator.cancelActive())
     retryCoordinators.clear()
     setRetrySources({})
-    const session = rootCoordinator.lookup(query, providers, setRootSources, metadataLanguage)
+    const session = rootCoordinator.lookup(lookup, setRootSources)
     return () => {
       session.cancel()
       rootCoordinator.cancelActive()
       retryCoordinators.forEach((coordinator) => coordinator.cancelActive())
       retryCoordinators.clear()
     }
-  }, [metadataLanguage, providers, query, rootCoordinator])
+  }, [lookup, rootCoordinator])
 
   const captureScrollAnchor = useCallback((): DictionaryScrollAnchor | null => {
     const scroll = scrollRef.current
@@ -188,27 +140,20 @@ export function DictionaryPopup({
 
       const coordinator = retryCoordinatorsRef.current.get(provider.id) ?? new DictionaryCoordinator()
       retryCoordinatorsRef.current.set(provider.id, coordinator)
-      coordinator.lookup(
-        query,
-        [provider],
-        (sources) => {
-          const source = sources[0]
-          if (!source) return
-          const terminal = source.status === 'empty' || source.status === 'error' || source.status === 'success'
-          if (terminal) {
-            pendingScrollAnchorRef.current = captureScrollAnchor() ?? undefined
-          }
-          setRetrySources((current) => ({
-            ...current,
-            [provider.id]: source,
-          }))
-          if (terminal) {
-          }
-        },
-        metadataLanguage,
-      )
+      coordinator.lookup({ query, providers: [provider] }, (sources) => {
+        const source = sources[0]
+        if (!source) return
+        const terminal = source.status === 'empty' || source.status === 'error' || source.status === 'success'
+        if (terminal) {
+          pendingScrollAnchorRef.current = captureScrollAnchor() ?? undefined
+        }
+        setRetrySources((current) => ({
+          ...current,
+          [provider.id]: source,
+        }))
+      })
     },
-    [captureScrollAnchor, currentDetail, metadataLanguage, query],
+    [captureScrollAnchor, currentDetail, query],
   )
 
   useEffect(() => {
@@ -366,7 +311,7 @@ export function DictionaryPopup({
       <header className="border-border flex h-12 shrink-0 items-center gap-2 border-b px-2">
         <IconButton Icon={ArrowLeftIcon} className="shrink-0" onClick={handleBack} />
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1">
-          <div className="truncate text-center font-medium">{query}</div>
+          <div className="truncate text-center font-medium">{query.text}</div>
           {speech.isSupported && (
             <IconButton
               aria-pressed={speech.isSpeaking}

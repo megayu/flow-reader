@@ -25,8 +25,6 @@ export interface DictionaryQuery {
 export interface DictionaryResult {
   content: DictionaryContent
   externalUrl?: string
-  sourceId: string
-  sourceName: string
 }
 
 export type DictionaryContent =

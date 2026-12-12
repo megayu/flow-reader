@@ -1,6 +1,10 @@
 import { expect, test } from 'vitest'
 
-import { DictionaryCoordinator, type DictionaryProvider } from '../../src/dictionary/coordinator'
+import {
+  DictionaryCoordinator,
+  type DictionaryProvider,
+  prepareDictionaryLookup,
+} from '../../src/dictionary/coordinator'
 import { DICTIONARY_DETAIL_HISTORY_LIMIT, pushDictionaryDetailHistory } from '../../src/dictionary/detailHistory'
 import {
   MerriamWebsterParseError,
@@ -63,10 +67,8 @@ test.describe('dictionary coordinator contract', () => {
     const coordinator = new DictionaryCoordinator()
     const snapshots: string[][] = []
 
-    const session = coordinator.lookup('天空', providers, (sources) => {
-      snapshots.push(
-        sources.filter((source) => source.status === 'success').map((source) => source.result?.sourceName ?? ''),
-      )
+    const session = coordinator.lookup(prepareDictionaryLookup('天空', providers), (sources) => {
+      snapshots.push(sources.filter((source) => source.status === 'success').map((source) => source.providerName))
     })
 
     const completed = await session.done
@@ -89,19 +91,22 @@ test.describe('dictionary coordinator contract', () => {
         await new Promise<void>((resolve) => {
           releaseOldLookup = resolve
         })
-        return result('old', 'Old dictionary', query.text)
+        return result(query.text)
       },
     }
     const coordinator = new DictionaryCoordinator()
     const oldSnapshots: string[][] = []
     const newSnapshots: string[][] = []
 
-    const oldSession = coordinator.lookup('天空', [oldProvider], (sources) => {
+    const oldSession = coordinator.lookup(prepareDictionaryLookup('天空', [oldProvider]), (sources) => {
       oldSnapshots.push(sources.map((source) => source.status))
     })
-    const newSession = coordinator.lookup('sky', [provider('new', 'en', 0, 'New dictionary')], (sources) => {
-      newSnapshots.push(sources.map((source) => source.status))
-    })
+    const newSession = coordinator.lookup(
+      prepareDictionaryLookup('sky', [provider('new', 'en', 0, 'New dictionary')]),
+      (sources) => {
+        newSnapshots.push(sources.map((source) => source.status))
+      },
+    )
     releaseOldLookup?.()
 
     const [oldCompleted, newCompleted] = await Promise.all([oldSession.done, newSession.done])
@@ -122,12 +127,12 @@ test.describe('dictionary coordinator contract', () => {
       sourceLanguages: ['en'],
       async lookup(query) {
         onlineStarted = true
-        return result('online', 'Online dictionary', query.text)
+        return result(query.text)
       },
     }
     const coordinator = new DictionaryCoordinator()
 
-    const session = coordinator.lookup('sky', [...localHarness.providers, onlineProvider])
+    const session = coordinator.lookup(prepareDictionaryLookup('sky', [...localHarness.providers, onlineProvider]))
 
     await expect.poll(() => localHarness.started).toBe(2)
     expect(localHarness.maxActive).toBe(2)
@@ -147,7 +152,7 @@ test.describe('dictionary coordinator contract', () => {
     const localHarness = deferredLocalProviders(3)
     const coordinator = new DictionaryCoordinator()
 
-    const session = coordinator.lookup('sky', localHarness.providers)
+    const session = coordinator.lookup(prepareDictionaryLookup('sky', localHarness.providers))
     await expect.poll(() => localHarness.started).toBe(2)
 
     session.cancel()
@@ -182,7 +187,7 @@ test.describe('dictionary coordinator contract', () => {
       provider('success', 'en', 0, 'Successful dictionary'),
     ]
 
-    const completed = await new DictionaryCoordinator().lookup('sky', providers).done
+    const completed = await new DictionaryCoordinator().lookup(prepareDictionaryLookup('sky', providers)).done
 
     expect(completed.sources.map((source) => source.status)).toEqual(['error', 'empty', 'success'])
     expect(completed.sources[0]?.error).toBe('provider failed')
@@ -443,12 +448,12 @@ function provider(id: string, sourceLanguage: 'zh' | 'en', delayMs: number, sour
     sourceLanguages: [sourceLanguage],
     async lookup(query) {
       await new Promise((resolve) => setTimeout(resolve, delayMs))
-      return result(id, sourceName, query.text)
+      return result(query.text)
     },
   }
 }
 
-function result(sourceId: string, sourceName: string, headword: string) {
+function result(headword: string) {
   return {
     content: {
       entries: [
@@ -463,8 +468,6 @@ function result(sourceId: string, sourceName: string, headword: string) {
       ],
       kind: 'entries' as const,
     },
-    sourceId,
-    sourceName,
   }
 }
 
@@ -487,7 +490,7 @@ function deferredLocalProviders(count: number) {
         maxActive = Math.max(maxActive, active)
         await new Promise<void>((resolve) => releases.push(resolve))
         active -= 1
-        return result(id, sourceName, query.text)
+        return result(query.text)
       },
     }
   })

@@ -2,10 +2,9 @@ import { getErrorCode } from '../../errorMessage'
 import type { DictionaryProvider } from '../coordinator'
 import { fetchMerriamWebster } from '../native'
 import { beginDictionarySession } from '../session'
+import { merriamWebsterSourceId } from '../sourceOrder'
 import type { DictionaryEntry, DictionaryResult, DictionarySense, DictionaryText, DictionaryTextRun } from '../types'
 
-const SOURCE_ID = 'merriam-webster'
-const SOURCE_NAME = 'Merriam-Webster'
 const MAX_RESPONSE_LENGTH = 2_000_000
 const MAX_WALK_DEPTH = 32
 const MAX_WALK_NODES = 5_000
@@ -35,20 +34,15 @@ class MerriamWebsterLookupError extends Error {
 export function createMerriamWebsterProvider(apiKey: string): DictionaryProvider {
   return {
     externalUrl: (query) => merriamWebsterExternalUrl(query.text),
-    id: SOURCE_ID,
-    name: SOURCE_NAME,
+    id: merriamWebsterSourceId,
+    name: 'Merriam-Webster',
     scope: 'online',
     sourceLanguages: ['en'],
     async lookup(query, { signal }) {
       const externalUrl = merriamWebsterExternalUrl(query.text)
-      const key = apiKey.trim()
-      if (!key) {
-        throw new MerriamWebsterLookupError('Merriam-Webster API key is not configured.', externalUrl)
-      }
-
       const session = beginDictionarySession(signal)
       try {
-        const response = await fetchMerriamWebster(query.text, key, session.id)
+        const response = await fetchMerriamWebster(query.text, apiKey, session.id)
         session.throwIfCancelled()
         return parseMerriamWebsterResponse(response.body, query.text)
       } catch (error) {
@@ -98,8 +92,6 @@ export function parseMerriamWebsterResponse(body: string, query: string): Dictio
   return {
     content: { entries, kind: 'entries' },
     externalUrl,
-    sourceId: SOURCE_ID,
-    sourceName: SOURCE_NAME,
   }
 }
 

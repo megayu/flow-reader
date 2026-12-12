@@ -27,8 +27,6 @@ export function createMdictProvider(dictionary: LocalDictionaryRecord): Dictiona
       session.throwIfCancelled()
       return {
         content: { document, kind: 'rich' },
-        sourceId: `mdict:${dictionary.id}`,
-        sourceName: dictionary.name,
       }
     },
   }

@@ -15,8 +15,9 @@ import { useSnapshot } from 'valtio'
 import type { Rendition } from '@flow/epub-engine'
 
 import { type AnnotationColor, annotationColors, colorMap, orderRangeRectsForWritingMode } from '../annotation'
+import { prepareDictionaryLookup } from '../dictionary/coordinator'
 import { type LocalDictionaryRecord, listLocalDictionariesCached } from '../dictionary/native'
-import { normalizeDictionaryQuery } from '../dictionary/query'
+import { createDictionaryProviders } from '../dictionary/providers'
 import { useNotifyError } from '../hooks/useNotifyError'
 import { isForwardSelection, useTextSelection } from '../hooks/useTextSelection'
 import { useTranslation } from '../hooks/useTranslation'
@@ -508,7 +509,6 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     secondaryLanguage: translationSettings.secondaryLanguage,
     text: translationText,
   })
-  const dictionaryQuery = normalizeDictionaryQuery(text, dictionaryMetadataLanguage)
   useEffect(() => {
     let active = true
     void listLocalDictionariesCached()
@@ -522,19 +522,16 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
       active = false
     }
   }, [])
-  const dictionaryLanguage = dictionaryQuery?.language
-  const eligibleLocalDictionaries = useMemo(
+  const dictionaryLookup = useMemo(
     () =>
-      localDictionaries.filter(
-        (dictionary) =>
-          dictionaryLanguage && dictionary.language.value.some((language) => language === dictionaryLanguage),
+      prepareDictionaryLookup(
+        text,
+        createDictionaryProviders(settings.dictionary, localDictionaries),
+        dictionaryMetadataLanguage,
       ),
-    [dictionaryLanguage, localDictionaries],
+    [text, settings.dictionary, localDictionaries, dictionaryMetadataLanguage],
   )
-  const dictionaryAvailable =
-    (dictionaryQuery?.language === 'zh' && settings.dictionary?.zdic?.enabled === true) ||
-    (dictionaryQuery?.language === 'en' && settings.dictionary?.merriamWebster?.enabled === true) ||
-    eligibleLocalDictionaries.length > 0
+  const dictionaryAvailable = !!dictionaryLookup?.providers.length
   const defined = tab.isDefined(text)
 
   const handleActionShortcut = (event: KeyboardEvent) => {
@@ -742,12 +739,10 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
           }
         }}
       >
-        {view === 'dictionary' ? (
+        {view === 'dictionary' && dictionaryLookup ? (
           <DictionaryPopup
-            key={dictionaryQuery?.text ?? text}
-            metadataLanguage={dictionaryMetadataLanguage}
-            query={dictionaryQuery?.text ?? text}
-            localDictionaries={eligibleLocalDictionaries}
+            key={dictionaryLookup.query.text}
+            lookup={dictionaryLookup}
             maxPopupHeight={Math.max(0, containerRect.height - 22)}
             onBack={() => switchView('actions')}
             onClose={closeMenu}

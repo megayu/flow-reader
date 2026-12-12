@@ -2,10 +2,8 @@ import { getErrorCode } from '../../errorMessage'
 import type { DictionaryProvider } from '../coordinator'
 import { fetchZdic } from '../native'
 import { beginDictionarySession } from '../session'
+import { zdicSourceId } from '../sourceOrder'
 import type { DictionaryEntry, DictionaryResult, DictionarySense, DictionaryText } from '../types'
-
-const SOURCE_ID = 'zdic'
-const SOURCE_NAME = '汉典'
 
 export class ZdicParseError extends Error {
   externalUrl: string
@@ -31,8 +29,8 @@ class ZdicLookupError extends Error {
 
 export const zdicProvider: DictionaryProvider = {
   externalUrl: (query) => zdicExternalUrl(query.text),
-  id: SOURCE_ID,
-  name: SOURCE_NAME,
+  id: zdicSourceId,
+  name: '汉典',
   scope: 'online',
   sourceLanguages: ['zh'],
   async lookup(query, { signal }) {
@@ -75,8 +73,6 @@ export function parseZdicHtml(html: string, query: string): DictionaryResult {
   return {
     content: { entries, kind: 'entries' },
     externalUrl,
-    sourceId: SOURCE_ID,
-    sourceName: SOURCE_NAME,
   }
 }
 

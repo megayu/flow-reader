@@ -26,16 +26,3 @@ export function reconcileDictionarySourceOrder(
 
   return result
 }
-
-export function orderByDictionarySource<T>(
-  sources: readonly T[],
-  sourceOrder: readonly string[],
-  sourceId: (source: T) => string,
-) {
-  const positions = new Map(sourceOrder.map((currentSourceId, index) => [currentSourceId, index]))
-  return [...sources].sort(
-    (left, right) =>
-      (positions.get(sourceId(left)) ?? Number.MAX_SAFE_INTEGER) -
-      (positions.get(sourceId(right)) ?? Number.MAX_SAFE_INTEGER),
-  )
-}

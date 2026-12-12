@@ -31,8 +31,6 @@ export function createStarDictProvider(dictionary: LocalDictionaryRecord): Dicti
       if (!entries.length) return null
       return {
         content: { entries, kind: 'entries' },
-        sourceId: `stardict:${dictionary.id}`,
-        sourceName: dictionary.name,
       }
     },
   }
