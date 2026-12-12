@@ -718,7 +718,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
         if (command === 'search_book_text') {
           const query = args?.query as { keyword: string; positions?: [number, number][] }
           return query.positions
-            ? query.positions.map(() => query.keyword)
+            ? query.positions.map(([section, offset]) => `${query.keyword} ${section}-${offset}`)
             : (fixtureBookSearchResults[query.keyword] ?? [])
         }
         if (command === 'load_book_image_index') {

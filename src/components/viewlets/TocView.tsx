@@ -91,11 +91,11 @@ const LibraryPane = memo(function LibraryPane() {
       minSize={120}
       overlayScroll
       preferredSize={220}
-      scrollbar={{ ...scrollbar, scrollRef: outerRef }}
+      scrollbar={scrollbar}
       stateKey="libraryToc"
     >
       <div className="relative" style={{ height: totalSize }}>
-        {items.map(({ index, start, size }) => {
+        {items.map(({ index, style }) => {
           const book = sortedBooks[index]
           if (!book) return null
 
@@ -150,14 +150,7 @@ const LibraryPane = memo(function LibraryPane() {
           )
 
           return (
-            <div
-              key={book.id}
-              className="absolute top-0 right-0 left-0"
-              style={{
-                height: size,
-                transform: `translateY(${start}px)`,
-              }}
-            >
+            <div key={book.id} className="absolute top-0 right-0 left-0" style={style}>
               <AppTooltip
                 content={<BookTooltipContent book={book} />}
                 contentStyle={readerPageTooltipContentStyle}
@@ -308,7 +301,7 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ searchInputRef, tab }) => {
       }
       minSize={160}
       overlayScroll
-      scrollbar={{ ...scrollbar, scrollRef: outerRef }}
+      scrollbar={scrollbar}
       stateKey="readerToc"
       actions={[
         {
@@ -403,7 +396,7 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ searchInputRef, tab }) => {
         </div>
       </div>
       <div className="relative" style={{ height: totalSize }}>
-        {items.map(({ index, start, size }, slotIndex) => {
+        {items.map(({ index, style }, slotIndex) => {
           const row = rows[index]
           const item = row?.item
           const identity = tocItemIdentity(item)
@@ -414,8 +407,7 @@ const BookTocPane: React.FC<BookTocPaneProps> = ({ searchInputRef, tab }) => {
               key={`toc-slot:${slotIndex}`}
               className="absolute top-0 right-0 left-0"
               style={{
-                height: size,
-                transform: `translateY(${start}px)`,
+                ...style,
                 visibility: stickyIndices.has(index) ? 'hidden' : undefined,
               }}
             >

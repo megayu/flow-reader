@@ -32,9 +32,7 @@ export function useListSize(count = 0) {
       const index = startIndex + offset
       return {
         index,
-        key: index,
-        size: LIST_ITEM_SIZE,
-        start: index * LIST_ITEM_SIZE,
+        style: { height: LIST_ITEM_SIZE, transform: `translateY(${index * LIST_ITEM_SIZE}px)` },
       }
     })
   }, [count, viewport.height, viewport.scrollTop])
@@ -80,6 +78,7 @@ export function useListSize(count = 0) {
     outerRef,
     items,
     scrollbar: {
+      scrollRef: outerRef,
       scrollTop: viewport.scrollTop,
       totalSize,
       viewportHeight: viewport.height,

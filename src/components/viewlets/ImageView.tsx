@@ -19,10 +19,10 @@ import { LIST_ITEM_SIZE } from '@/hooks/useList'
 import { useScrollViewport } from '@/hooks/useScrollViewport'
 import { useStringSet } from '@/hooks/useStringSet'
 import { useTranslation } from '@/hooks/useTranslation'
-import { type ImageEntry, type ISection, reader, useReaderSnapshot } from '@/models/reader'
+import { type ISection, reader, useReaderSnapshot } from '@/models/reader'
 import { normalizeHrefPath, sameHref } from '@/noteLinks'
 import { useReaderActionState } from '@/state'
-import type { BookImageIndexCache } from '@/storage'
+import type { BookImageIndexCache, BookImageIndexEntry } from '@/storage'
 import { loadBookImageIndex } from '@/storage'
 
 import { OverlayScroll, PaneView, type PaneViewProps } from '../base/PaneView'
@@ -42,7 +42,7 @@ type ImageDisplayMode = 'illustrations' | 'all'
 type ImageIndexStatus = 'error' | 'loading' | 'ready'
 
 interface ImageSection {
-  images: ImageEntry[]
+  images: BookImageIndexEntry[]
   section: ISection
 }
 
@@ -80,20 +80,6 @@ function useImageSelection() {
   const value = useContext(ImageSelectionContext)
   if (!value) throw new Error('Image selection requires its provider')
   return value
-}
-
-function normalizeImageEntry(image: ImageEntry | string, index: number) {
-  return typeof image === 'string'
-    ? {
-        hiddenByDefault: false,
-        index,
-        src: image,
-      }
-    : image
-}
-
-function imageEntries(section: ISection) {
-  return section.images.map(normalizeImageEntry)
 }
 
 function resolveImageHref(href: string, resolve: (href: string) => string | undefined) {
@@ -152,16 +138,7 @@ function applyImageIndexCache(
     const section = matchedSections[index]
     if (!section) return
 
-    section.images = cachedSection.images.map((image): ImageEntry => {
-      const reason = image.reason ?? undefined
-      return {
-        hiddenByDefault: image.hiddenByDefault,
-        index: image.index,
-        ...(reason ? { reason } : {}),
-        src: image.src,
-      }
-    })
-    section.imageInfoLoaded = true
+    section.images = cachedSection.images
     section.navitem ??= tab.mapSectionToNavItem(section.href)
   })
 
@@ -311,7 +288,7 @@ const ImagePane: React.FC<ImagePaneProps> = ({ mode, onModeChange }) => {
 
   let totalImageCount = 0
   const sections = liveSections.flatMap((section): ImageSection[] => {
-    const entries = imageEntries(section)
+    const entries = section.images
     totalImageCount += entries.length
     const images = mode === 'all' ? entries : entries.filter((image) => !image.hiddenByDefault)
     return images.length ? [{ images, section }] : []
@@ -407,7 +384,7 @@ const ImagePane: React.FC<ImagePaneProps> = ({ mode, onModeChange }) => {
 interface BlockProps {
   assetLookup?: ImageAssetLookup
   expanded: boolean
-  images: ImageEntry[]
+  images: BookImageIndexEntry[]
   onToggle: () => void
   section: ISection
 }
@@ -499,7 +476,7 @@ const Block: React.FC<BlockProps> = ({ assetLookup, expanded, images, onToggle, 
   )
 }
 
-function imageSelectionKey(tabId: string | undefined, section: ISection, image: ImageEntry) {
+function imageSelectionKey(tabId: string | undefined, section: ISection, image: BookImageIndexEntry) {
   return `${tabId ?? ''}:${section.href}:${image.src}:${image.index}`
 }
 

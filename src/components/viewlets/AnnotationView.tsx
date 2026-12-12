@@ -66,20 +66,16 @@ const DefinitionPane: React.FC = () => {
       preferredSize={120}
       ref={outerRef}
       reserveScrollbarWidth
-      scrollbar={{ ...scrollbar, scrollRef: outerRef }}
+      scrollbar={scrollbar}
       stateKey="annotationDefinitions"
     >
       <div className="relative" style={{ height: totalSize }}>
-        {items.map(({ index, start, size }) => {
+        {items.map(({ index, style }) => {
           const definition = definitions[index]
           if (!definition) return null
 
           return (
-            <div
-              key={definition}
-              className="absolute top-0 right-0 left-0"
-              style={{ height: size, transform: `translateY(${start}px)` }}
-            >
+            <div key={definition} className="absolute top-0 right-0 left-0" style={style}>
               <Row onDelete={() => reader.focusedBookTab?.undefine(definition)}>{definition}</Row>
             </div>
           )
@@ -202,7 +198,7 @@ const AnnotationPane: React.FC = () => {
       overlayScroll
       ref={outerRef}
       reserveScrollbarWidth
-      scrollbar={{ ...scrollbar, scrollRef: outerRef }}
+      scrollbar={scrollbar}
       stateKey="annotationAnnotations"
       actions={
         annotations.length > 0
@@ -241,18 +237,14 @@ const AnnotationPane: React.FC = () => {
       }
     >
       <div className="relative" style={{ height: totalSize }}>
-        {items.map(({ index, start, size }) => {
+        {items.map(({ index, style }) => {
           const row = rows[index]
           if (!row) return null
           const rowKey = annotationRowKey(row)
           const activeKey = `${focusedBookTab?.id}:${rowKey}`
 
           return (
-            <div
-              key={rowKey}
-              className="absolute top-0 right-0 left-0"
-              style={{ height: size, transform: `translateY(${start}px)` }}
-            >
+            <div key={rowKey} className="absolute top-0 right-0 left-0" style={style}>
               {row.type === 'section' ? (
                 <Row
                   active={row.id === focusedBookTab?.currentSection?.index}

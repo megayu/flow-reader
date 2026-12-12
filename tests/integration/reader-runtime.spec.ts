@@ -2751,12 +2751,10 @@ test('applies overlay and reserved scrollbar width to the matching sidebars', as
       id: `group-${groupIndex}`,
       excerpt: `Synthetic group ${groupIndex + 1}`,
       expanded: groupIndex === 0,
-      subitems: Array.from({ length: 55 }, (_, resultIndex) => ({
-        id: `result-${groupIndex}-${resultIndex}`,
-        excerpt: `Synthetic needle result ${resultIndex + 1}`,
-      })),
+      sectionIndex: groupIndex,
+      offsets: Array.from({ length: 55 }, (_, resultIndex) => resultIndex),
     }))
-    tab.activeResultID = 'result-0-0'
+    tab.activeResultID = 'group-0:0:0'
   })
   await activityBar.getByRole('button', { name: msg('search.title') }).click()
   const searchScroll = sidebar.locator('[data-pane-scroll]').last()
@@ -3860,7 +3858,7 @@ verticalBookTest('locates and expands the current search-result chapter', async 
   await page.locator('.ActivityBar button[aria-label="Search"]').click()
 
   const setSearchResults = async (targetResultCount: number) => {
-    await page.evaluate((resultCount) => {
+    return page.evaluate((resultCount) => {
       const tab = (window as any).reader.focusedBookTab
       const currentSectionIndex = tab.currentSection?.index ?? 0
       const groups = Array.from({ length: 9 }, (_, groupIndex) => ({
@@ -3868,15 +3866,12 @@ verticalBookTest('locates and expands the current search-result chapter', async 
         excerpt: groupIndex === 8 ? 'Current locate chapter' : `Earlier chapter ${groupIndex}`,
         sectionIndex: groupIndex === 8 ? currentSectionIndex : currentSectionIndex + groupIndex + 1,
         expanded: groupIndex !== 8,
-        subitems: Array.from({ length: groupIndex === 8 ? resultCount : 2 }, (_, resultIndex) => ({
-          id: `locate-result-${groupIndex}-${resultIndex}`,
-          excerpt: `Locate result ${groupIndex}-${resultIndex}`,
-          occurrence: resultIndex,
-        })),
+        offsets: Array.from({ length: groupIndex === 8 ? resultCount : 2 }, (_, resultIndex) => resultIndex),
       }))
 
       tab.keyword = 'Locate result'
       tab.results = groups
+      return currentSectionIndex
     }, targetResultCount)
   }
 
@@ -3884,13 +3879,13 @@ verticalBookTest('locates and expands the current search-result chapter', async 
   const searchScroll = sidebar.locator('[data-pane-scroll]').last()
   const locate = sidebar.getByRole('button', { name: msg('action.locate_current') })
 
-  await setSearchResults(3)
+  const smallSection = await setSearchResults(3)
   await searchScroll.evaluate((element) => {
     element.scrollTop = element.scrollHeight
   })
   await locate.click()
 
-  const lastSmallResult = listRow(searchScroll, 'Locate result 8-2')
+  const lastSmallResult = listRow(searchScroll, `Locate result ${smallSection}-2`)
   await expect(lastSmallResult).toBeVisible()
   const [viewport, groupRect, resultRect, scrollTop] = await Promise.all([
     searchScroll.boundingBox(),
@@ -3914,13 +3909,13 @@ verticalBookTest('locates and expands the current search-result chapter', async 
   expect(smallGroupVisibility!.groupTop).toBeGreaterThanOrEqual(smallGroupVisibility!.viewportTop - 1)
   expect(smallGroupVisibility!.resultBottom).toBeLessThanOrEqual(smallGroupVisibility!.viewportBottom + 1)
 
-  await setSearchResults(30)
+  const largeSection = await setSearchResults(30)
   await searchScroll.evaluate((element) => {
     element.scrollTop = element.scrollHeight
   })
   await locate.click()
 
-  await expect(listRow(searchScroll, 'Locate result 8-0')).toBeVisible()
+  await expect(listRow(searchScroll, `Locate result ${largeSection}-0`)).toBeVisible()
   const [largeViewport, largeGroup] = await Promise.all([
     searchScroll.boundingBox(),
     listRow(searchScroll, 'Current locate chapter').boundingBox(),

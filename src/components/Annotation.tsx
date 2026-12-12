@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useSnapshot } from 'valtio'
 
+import { searchInSection } from '@/models/reader/search'
+
 import {
   annotationFoldColor,
   annotationFoldStyle,
@@ -191,8 +193,7 @@ const Definitions: React.FC<DefinitionsProps> = ({ active, definitions, tab, dar
             if (cancelled) return [] as DefinitionMatch[]
 
             sectionMatches = definitionItems.flatMap(({ definition, index }) => {
-              const result = tab.searchInSection(definition, currentSection)
-              return result?.subitems.flatMap((match) => (match.cfi ? [{ cfi: match.cfi, index }] : [])) ?? []
+              return searchInSection(currentSection, definition).map(({ cfi }) => ({ cfi, index }))
             })
             if (matchCacheRef.current) {
               setCachedDefinitionMatches(matchCacheRef.current, cacheKey, sectionMatches)

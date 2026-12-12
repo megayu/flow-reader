@@ -105,23 +105,16 @@ function testSectionMatchesDoNotRequireNavItem() {
   const cfi = 'epubcfi(/6/8!/4/2/1:0)'
   const result = readerSearch.searchInSection(
     {
-      getNavPath: () => {
-        throw new Error('A section without a nav item must not request a nav path')
+      document: { body: {} },
+      find: (query: string, options: { includeExcerpt: boolean }) => {
+        assert.strictEqual(query, 'Technology')
+        assert.strictEqual(options.includeExcerpt, false)
+        return [{ cfi }]
       },
     },
     'Technology',
-    {
-      document: { body: {} },
-      find: (query: string) => {
-        assert.strictEqual(query, 'Technology')
-        return [{ cfi, excerpt: 'Technology' }]
-      },
-      href: 'Text/dedication.xhtml',
-    },
   )
-
-  assert.strictEqual(result?.id, 'Text/dedication.xhtml')
-  assert.deepStrictEqual(result?.subitems, [{ cfi, excerpt: 'Technology', id: cfi }])
+  assert.deepStrictEqual(result, [{ cfi }])
 }
 
 async function testDeepLinkWaitsForPendingPageTurn() {

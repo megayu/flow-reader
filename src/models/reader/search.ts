@@ -1,9 +1,9 @@
 import { debounce } from '@github/mini-throttle/decorators'
 import { ref } from 'valtio'
 
-import { searchBookText } from '../../storage'
+import { type BookSearchResult, searchBookText } from '../../storage'
 
-import type { BookTab, IMatch } from './model'
+import type { BookTab, ISection } from './model'
 
 export class BookSearchController {
   private requestVersion = 0
@@ -71,24 +71,10 @@ export class BookSearchController {
   }
 }
 
-export function searchInSection(tab: BookTab, keyword = tab.keyword, section = tab.section) {
+export function searchInSection(section: ISection, keyword: string) {
   const query = keyword.trim()
-  if (!query || !section?.document?.body) return
-
-  const subitems = section.find(query) as unknown as IMatch[]
-  if (!subitems.length) return
-
-  const navItem = section.navitem
-  const path = navItem ? tab.getNavPath(navItem) : []
-  path.pop()
-
-  return {
-    id: navItem?.href ?? section.href,
-    excerpt: navItem?.label ?? section.href,
-    ...(navItem ? { description: path.map((item) => item.label).join(' / ') } : {}),
-    subitems: subitems.map((item) => ({ ...item, id: item.cfi! })),
-    expanded: true,
-  }
+  if (!query || !section.document?.body) return []
+  return section.find(query, { includeExcerpt: false })
 }
 
 export async function searchBook(tab: BookTab, keyword = tab.keyword, signal?: AbortSignal) {
@@ -99,24 +85,10 @@ export async function searchBook(tab: BookTab, keyword = tab.keyword, signal?: A
 
 export async function displaySearchResult(
   tab: BookTab,
-  result: IMatch,
-  keyword = tab.keyword,
-  sectionContext?: Pick<IMatch, 'sectionIndex' | 'href'>,
+  { sectionIndex, id: href }: BookSearchResult,
+  occurrence: number,
+  keyword: string,
 ) {
-  const sectionIndex = result.sectionIndex ?? sectionContext?.sectionIndex
-  const href = result.href ?? sectionContext?.href
-  if (result.cfi) {
-    const section =
-      tab.sections?.find((item) => item.index === sectionIndex) ?? tab.sections?.find((item) => item.href === href)
-
-    if (section) {
-      await tab.displayTarget(section, result.cfi, { returnable: true })
-    } else {
-      tab.display(result.cfi)
-    }
-    return
-  }
-
   const section =
     tab.sections?.find((item) => item.index === sectionIndex) ?? tab.sections?.find((item) => item.href === href)
 
@@ -127,9 +99,8 @@ export async function displaySearchResult(
 
   try {
     await tab.ensureSectionInfo(section)
-    const cfi = section.findOccurrence(keyword, result.occurrence ?? 0)
+    const cfi = section.findOccurrence(keyword, occurrence)
     if (cfi) {
-      result.cfi = cfi
       await tab.displayTarget(section, cfi, { returnable: true })
       return
     }

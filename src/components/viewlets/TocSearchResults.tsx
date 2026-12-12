@@ -75,10 +75,10 @@ export function TocSearchResults({ toc, bookRevision, keyword, currentKey, onAct
         className="text-muted-foreground text-base"
         containerClassName="min-h-0 flex-1"
         reserveScrollbarWidth
-        scrollbar={{ ...scrollbar, scrollRef: outerRef }}
+        scrollbar={scrollbar}
       >
         <div className="relative" style={{ height: totalSize }}>
-          {items.map(({ index, start, size }) => {
+          {items.map(({ index, style }) => {
             const entry = matches[index]
             if (!entry) return null
             const { heading, item } = entry
@@ -87,11 +87,7 @@ export function TocSearchResults({ toc, bookRevision, keyword, currentKey, onAct
             const activate = () => onActivate(item)
 
             return (
-              <div
-                key={entry.index}
-                className="absolute top-0 right-0 left-0"
-                style={{ height: size, transform: `translateY(${start}px)` }}
-              >
+              <div key={entry.index} className="absolute top-0 right-0 left-0" style={style}>
                 <SearchResultRow
                   as="button"
                   className="w-full"

@@ -27,10 +27,12 @@ import { emitReaderOpenError, type ReaderOpenErrorStage } from '@/reader/errorEv
 import { resolveBookSpreadPolicy } from '@/reader/spreadPolicy'
 import { getTypographyDefaults, isRecentReadingEnabled, loadSettings, useAppStore } from '@/state'
 import {
+  type BookImageIndexEntry,
   type BookModeSwitchResolution,
   type BookModeSwitchResult,
   type BookReaderPreparation,
   type BookRecord,
+  type BookSearchResult,
   type BookTextReplaceTarget,
   cleanupExternalBook,
   db,
@@ -39,7 +41,7 @@ import {
 } from '@/storage'
 import { type BodyTextDetectionCache, defaultStyle, getBodyTypographyBaseline } from '@/styles'
 
-import { dfs, find, type INode } from '../tree'
+import { dfs, type INode } from '../tree'
 
 import { BookLayoutTransactionController } from './layoutTransaction'
 import { BookNavigationController, displayFromSelector, displayImage, pageIndexForCfi } from './navigation'
@@ -60,7 +62,7 @@ import {
 } from './pagination'
 import type { BookPersistenceHost } from './persistence'
 import { BookPersistenceController } from './persistence'
-import { BookSearchController, displaySearchResult, searchBook, searchInSection } from './search'
+import { BookSearchController, displaySearchResult, searchBook } from './search'
 
 export type { HeaderPathItem, PaginationSnapshot } from './pagination'
 export { readingOrderStartSectionIndex } from './pagination'
@@ -220,32 +222,10 @@ export interface INavItem extends NavItem, Omit<INode, 'id' | 'subitems'> {
   subitems: INavItem[]
 }
 
-export interface IMatch extends INode {
-  excerpt: string
-  description?: string | null
-  cfi?: string
-  sectionIndex?: number
-  href?: string
-  occurrence?: number
-  offset?: number
-  subitems?: IMatch[]
-  offsets?: readonly number[]
-}
-
 export interface ISection extends Section {
   readonly $$valtioSnapshot: ISection
-  imageInfoLoaded?: boolean
-  images: ImageEntry[]
+  images: BookImageIndexEntry[]
   navitem?: INavItem
-}
-
-export type ImageFilterReason = 'decorative' | 'duplicate' | 'icon' | 'inlineGlyph' | 'titleArt'
-
-export interface ImageEntry {
-  hiddenByDefault: boolean
-  index: number
-  reason?: ImageFilterReason
-  src: string
 }
 
 export interface BookOverlayState {
@@ -289,7 +269,7 @@ export class BookTab {
   readingMetrics?: ReadingMetrics
   visibleSections: ISection[] = []
   visibleSectionIndexes: number[] = []
-  results?: IMatch[]
+  results?: BookSearchResult[]
   searchFailed = false
   activeResultID?: string
   bodyTextCache: BodyTextDetectionCache = ref(new Map())
@@ -604,13 +584,10 @@ export class BookTab {
     return displayImage(this, section, src, index, returnable)
   }
 
-  async displaySearchResult(
-    result: IMatch,
-    keyword = this.keyword,
-    sectionContext?: Pick<IMatch, 'sectionIndex' | 'href'>,
-  ) {
-    return displaySearchResult(this, result, keyword, sectionContext)
+  displaySearchResult(result: BookSearchResult, occurrence: number, keyword: string) {
+    return displaySearchResult(this, result, occurrence, keyword)
   }
+
   async prev() {
     return this.navigation.turnPage(this, -1)
   }
@@ -1186,14 +1163,6 @@ export class BookTab {
     await this.searchController.searchImmediately(this, keyword)
   }
 
-  toggle(id: string) {
-    const item = find(this.nav?.toc, id) as INavItem
-    if (item) {
-      item.expanded = !item.expanded
-      this.tocVersion++
-    }
-  }
-
   toggleNavItem(target: Pick<INavItem, 'id' | 'href'> & Partial<INavItem>) {
     const item = this.findNavItem(target)
     if (item) {
@@ -1237,7 +1206,7 @@ export class BookTab {
   }
 
   toggleResult(id: string) {
-    const item = find(this.results, id)
+    const item = this.results?.find((result) => result.id === id)
     if (item) item.expanded = !item.expanded
   }
 
@@ -1871,10 +1840,6 @@ export class BookTab {
     if (changed) this.tocVersion++
   }
 
-  searchInSection(keyword = this.keyword, section = this.section) {
-    return searchInSection(this, keyword, section)
-  }
-
   async search(keyword = this.keyword) {
     return searchBook(this, keyword)
   }
@@ -1992,7 +1957,6 @@ export class BookTab {
 
     if (section.resourceAvailable === false || !section.url) {
       section.images = []
-      section.imageInfoLoaded = true
       return
     }
 

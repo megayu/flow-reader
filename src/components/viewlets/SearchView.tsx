@@ -13,8 +13,8 @@ import Highlighter from 'react-highlight-words'
 
 import { useListSize } from '@/hooks/useList'
 import { useTranslation } from '@/hooks/useTranslation'
-import { type IMatch, reader, useReaderSnapshot } from '@/models/reader'
-import { loadBookSearchExcerpts } from '@/storage'
+import { reader, useReaderSnapshot } from '@/models/reader'
+import { type BookSearchResult, loadBookSearchExcerpts } from '@/storage'
 
 import { OverlayScroll, PaneView, type PaneViewProps } from '../base/PaneView'
 import { IconButton } from '../IconButton'
@@ -130,7 +130,7 @@ const SearchPane: React.FC = () => {
         <ResultList
           key={`${focusedBookTab?.book.id}:${focusedBookTab?.keyword}`}
           ref={resultListRef}
-          results={results as IMatch[]}
+          results={results}
           keyword={focusedBookTab?.keyword ?? ''}
           activeResultID={activeResultID}
         />
@@ -140,7 +140,7 @@ const SearchPane: React.FC = () => {
 }
 
 interface ResultListProps {
-  results: IMatch[]
+  results: readonly BookSearchResult[]
   keyword: string
   activeResultID?: string
 }
@@ -154,23 +154,26 @@ const ResultList = forwardRef<ResultListHandle, ResultListProps>(({ results, key
   const pendingLocateSectionRef = useRef<number | null>(null)
   const t = useTranslation()
 
-  let excerptIndex = 0
-  const rows = items.map(({ index }) => {
+  const requested: [number, number][] = []
+  const rows = items.map(({ index, style }) => {
     const row = searchRowAt(rowIndex, index)
-    return { ...row, excerptIndex: row?.result?.offset === undefined ? -1 : excerptIndex++ }
+    if (!row) return
+    const { result, occurrence } = row
+    if (occurrence === undefined) return { ...row, id: result.id, style, excerptIndex: undefined }
+    const offset = result.offsets[occurrence]!
+    const excerptIndex = requested.push([result.sectionIndex, offset]) - 1
+    return { ...row, id: `${result.id}:${occurrence}:${offset}`, style, excerptIndex }
   })
-  const positions = JSON.stringify(
-    rows.flatMap((row) => (row.result?.offset === undefined ? [] : [[row.sectionIndex, row.result.offset]])),
-  )
+  const positions = JSON.stringify(requested)
   const bookId = reader.focusedBookTab!.book.id
   const [loaded, setLoaded] = useState({ positions: '', excerpts: [] as string[], failed: false })
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     let active = true
     setLoaded({ positions, excerpts: [], failed: false })
-    const requested = JSON.parse(positions) as [number, number][]
-    if (!requested.length) return
-    void loadBookSearchExcerpts(bookId, keyword, requested)
+    const positionsToLoad = JSON.parse(positions) as [number, number][]
+    if (!positionsToLoad.length) return
+    void loadBookSearchExcerpts(bookId, keyword, positionsToLoad)
       .then((excerpts) => {
         if (active) setLoaded({ positions, excerpts, failed: false })
       })
@@ -186,7 +189,7 @@ const ResultList = forwardRef<ResultListHandle, ResultListProps>(({ results, key
   }, [bookId, keyword, positions, retry])
 
   const sectionCount = results.length
-  const resultCount = results.reduce((a, r) => (r.offsets?.length ?? r.subitems?.length ?? 0) + a, 0)
+  const resultCount = results.reduce((a, r) => a + r.offsets.length, 0)
 
   useLayoutEffect(() => {
     const sectionIndex = pendingLocateSectionRef.current
@@ -229,37 +232,28 @@ const ResultList = forwardRef<ResultListHandle, ResultListProps>(({ results, key
         className="text-muted-foreground text-base"
         containerClassName="min-h-0 flex-1"
         reserveScrollbarWidth
-        scrollbar={{ ...scrollbar, scrollRef: outerRef }}
+        scrollbar={scrollbar}
       >
         <div className="relative" style={{ height: totalSize }}>
-          {items.map(({ index, start, size }, visibleIndex) => {
-            const row = rows[visibleIndex]
-            const excerptFailed = row?.result?.offset !== undefined && loaded.positions === positions && loaded.failed
-            const result =
-              row?.result?.offset === undefined
-                ? row?.result
-                : {
-                    ...row.result,
-                    excerpt: excerptFailed
-                      ? t('search.failed')
-                      : ((loaded.positions === positions ? loaded.excerpts[row.excerptIndex] : undefined) ?? '…'),
-                  }
+          {rows.map((row) => {
+            if (!row) return null
+            const { id, result, occurrence, style, excerptIndex } = row
+            const excerptFailed = excerptIndex !== undefined && loaded.positions === positions && loaded.failed
+            const excerpt =
+              excerptIndex === undefined
+                ? result.excerpt
+                : excerptFailed
+                  ? t('search.failed')
+                  : ((loaded.positions === positions ? loaded.excerpts[excerptIndex] : undefined) ?? '…')
             return (
-              <div
-                key={result?.id ?? index}
-                className="absolute top-0 right-0 left-0"
-                style={{
-                  height: size,
-                  transform: `translateY(${start}px)`,
-                }}
-              >
+              <div key={id} className="absolute top-0 right-0 left-0" style={style}>
                 <ResultRow
+                  id={id}
                   result={result}
-                  depth={row?.depth}
-                  sectionIndex={row?.sectionIndex}
-                  href={row?.href}
+                  occurrence={occurrence}
+                  excerpt={excerpt.trim()}
                   keyword={keyword}
-                  active={result?.id === activeResultID}
+                  active={id === activeResultID}
                   onRetry={excerptFailed ? () => setRetry((current) => current + 1) : undefined}
                 />
               </div>
@@ -273,46 +267,38 @@ const ResultList = forwardRef<ResultListHandle, ResultListProps>(({ results, key
 ResultList.displayName = 'ResultList'
 
 interface ResultRowProps {
-  result?: IMatch
-  depth?: number
-  sectionIndex?: number
-  href?: string
+  id: string
+  result: BookSearchResult
+  occurrence?: number
+  excerpt: string
   keyword: string
   active: boolean
   onRetry?: () => void
 }
-const ResultRow: React.FC<ResultRowProps> = ({ result, depth, sectionIndex, href, keyword, active, onRetry }) => {
-  if (!result) return null
-  const { expanded, subitems, offsets, id } = result
-  let { excerpt, description } = result
+const ResultRow: React.FC<ResultRowProps> = ({ id, result, occurrence, excerpt, keyword, active, onRetry }) => {
   const tab = reader.focusedBookTab
-  const isGroup = !!(offsets?.length ?? subitems?.length)
-
-  excerpt = excerpt.trim()
-  description = description?.trim()
+  const isGroup = occurrence === undefined
 
   return (
     <SearchResultRow
       label={excerpt}
-      description={description}
-      depth={depth}
+      description={isGroup ? result.description?.trim() : undefined}
+      depth={isGroup ? 1 : 2}
       active={active}
       aria-current={active ? 'true' : undefined}
-      expanded={expanded}
-      subitems={offsets ?? subitems}
+      expanded={isGroup ? result.expanded : undefined}
+      subitems={isGroup ? result.offsets : undefined}
       badge={isGroup}
-      {...(!isGroup && {
-        onClick: () => {
-          if (tab) {
-            tab.activeResultID = id
-            void tab.displaySearchResult(result, keyword, {
-              sectionIndex,
-              href,
-            })
-          }
-        },
-      })}
-      toggle={() => tab?.toggleResult(id)}
+      onClick={
+        isGroup
+          ? undefined
+          : () => {
+              if (!tab) return
+              tab.activeResultID = id
+              void tab.displaySearchResult(result, occurrence, keyword)
+            }
+      }
+      toggle={() => tab?.toggleResult(result.id)}
     >
       {onRetry ? (
         <span className="text-destructive inline-flex max-w-full items-center gap-1 align-middle">
@@ -342,7 +328,7 @@ const ResultRow: React.FC<ResultRowProps> = ({ result, depth, sectionIndex, href
 }
 
 interface SearchRowGroup {
-  result: IMatch
+  result: BookSearchResult
   start: number
   childCount: number
 }
@@ -352,12 +338,12 @@ interface SearchRowIndex {
   length: number
 }
 
-function createSearchRowIndex(results: IMatch[]): SearchRowIndex {
+function createSearchRowIndex(results: readonly BookSearchResult[]): SearchRowIndex {
   const groups: SearchRowGroup[] = []
   let length = 0
 
   results.forEach((result) => {
-    const childCount = result.expanded ? (result.offsets?.length ?? result.subitems?.length ?? 0) : 0
+    const childCount = result.expanded ? result.offsets.length : 0
     groups.push({ result, start: length, childCount })
     length += childCount + 1
   })
@@ -378,26 +364,7 @@ function searchRowAt(index: SearchRowIndex, rowIndex: number) {
       low = middle + 1
     } else {
       const childIndex = rowIndex - group.start - 1
-      return childIndex < 0
-        ? {
-            result: group.result,
-            depth: 1,
-            sectionIndex: group.result.sectionIndex,
-            href: group.result.href ?? group.result.id,
-          }
-        : {
-            result: group.result.offsets
-              ? {
-                  id: `${group.result.id}:${childIndex}:${group.result.offsets[childIndex]}`,
-                  offset: group.result.offsets[childIndex],
-                  occurrence: childIndex,
-                  excerpt: '',
-                }
-              : group.result.subitems?.[childIndex],
-            depth: 2,
-            sectionIndex: group.result.sectionIndex,
-            href: group.result.href ?? group.result.id,
-          }
+      return { result: group.result, occurrence: childIndex < 0 ? undefined : childIndex }
     }
   }
 }
