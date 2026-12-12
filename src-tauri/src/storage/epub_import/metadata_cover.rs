@@ -195,32 +195,6 @@ pub(super) fn read_epub_cover_png_repair(path: &Path) -> Result<Option<(String, 
     Ok(parsed.cover.map(|cover| (archive_path, cover.input.data)))
 }
 
-pub(in crate::storage) fn parent_zip_path(path: &str) -> &str {
-    path.rsplit_once('/').map(|(parent, _)| parent).unwrap_or("")
-}
-
-pub(in crate::storage) fn join_zip_path(parent: &str, child: &str) -> String {
-    if parent.is_empty() || child.starts_with('/') {
-        child.trim_start_matches('/').to_string()
-    } else {
-        format!("{parent}/{child}")
-    }
-}
-
-pub(in crate::storage) fn normalize_zip_path(path: String) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            _ => parts.push(part),
-        }
-    }
-    parts.join("/")
-}
-
 pub(super) fn is_absolute_url(value: &str) -> bool {
     value.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic()) && value.contains(':')
 }

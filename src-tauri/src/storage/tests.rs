@@ -4,7 +4,9 @@ use super::commands::{
     BookImportResult, delete_tags_impl, get_book_impl, import_epub_paths_impl, merge_tags_impl,
     preview_text_import_paths_impl, revealable_book_source_path,
 };
+use super::editing::{SourceTextUpdate, replace_xhtml_text, replace_xhtml_text_node, write_source_text_update};
 use super::epub_import::read_bounded_bytes;
+use super::publication::parent_zip_path;
 use super::settings::{flush_settings_impl, update_settings_impl};
 use super::temp_root;
 use super::text_import::{text_import_filename_metadata, text_section_xhtml_for_volume};
@@ -14,19 +16,19 @@ use super::{
     BookState, BookTextReplaceTarget, ExistingBookImport, FolderImportTagAssignment, IMAGE_INDEX_CACHE_VERSION,
     ImageIndexCache, ImageIndexEntry, ImageIndexSection, LIBRARY_VERSION, Library, LibraryPins, LibraryTagRecord,
     ReadingStatus, SEARCH_TEXT_CACHE_VERSION, SOURCE_TEXT_FILE, STATE_FILE, SearchTextCache, SearchTextSection,
-    SourceStorage, SourceTextUpdate, StorageState, StoredBook, TextImportRulesInput, TextImportSelection, UNPACKED_DIR,
+    SourceStorage, StorageState, StoredBook, TextImportRulesInput, TextImportSelection, UNPACKED_DIR,
     apply_folder_import_tags_impl, check_book_content_mode_switch_impl, check_book_source_statuses_impl,
     cleanup_external_book_heavy_files, decode_compressed_json, decode_text_bytes, empty_object, encode_compressed_json,
     ensure_book_package_path_with_unpacker, existing_book_import, export_book_impl, get_book_reader_source_impl,
     hash_file, id_from_hash, library_path, load_or_build_search_text_cache, mark_book_content_updated_fields,
     mark_library_book_content_updated, materialize_epub_package, normalize_epub_creator,
     normalize_non_square_pixel_png, normalize_publication_date, normalize_unpacked_epub_structure,
-    open_external_epub_path_impl, parent_zip_path, parse_text_import_document, path_to_client_string,
-    read_image_index_cache, read_json_or_default, read_json_value_or_default, read_search_text_sections_from_unpacked,
-    relative_zip_path, rename_books_for_deletion, replace_book_text_impl, replace_xhtml_text, replace_xhtml_text_node,
-    search_text_in_cache, settings_path, switch_book_content_mode_impl, text_content_opf, text_nav_xhtml,
-    text_section_xhtml, visible_search_text_from_xhtml, write_cover, write_epub_from_original_and_unpacked,
-    write_epub_from_unpacked_dir, write_image_index_cache_if_current, write_source_text_update,
+    open_external_epub_path_impl, parse_text_import_document, path_to_client_string, read_image_index_cache,
+    read_json_or_default, read_json_value_or_default, read_search_text_sections_from_unpacked, relative_zip_path,
+    rename_books_for_deletion, replace_book_text_impl, search_text_in_cache, settings_path,
+    switch_book_content_mode_impl, text_content_opf, text_nav_xhtml, text_section_xhtml,
+    visible_search_text_from_xhtml, write_cover, write_epub_from_original_and_unpacked, write_epub_from_unpacked_dir,
+    write_image_index_cache_if_current,
 };
 use crate::tasks::TaskService;
 use serde_json::{Value, json};

@@ -8,6 +8,7 @@ use std::{
 
 use tauri::ipc::{InvokeBody, Request};
 
+use super::publication::percent_decode_path;
 use super::*;
 
 const OUTPUT_PATH_HEADER: &str = "flow-image-output-path";

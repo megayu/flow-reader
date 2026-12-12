@@ -80,14 +80,14 @@ use deletion::rename_books_for_deletion;
 use deletion::{
     cleanup_external_book_heavy_files, clear_book_caches_impl, delete_books_impl, remove_book_derived_cache_files,
 };
-use editing::*;
-use export::*;
+use editing::{mark_library_book_content_updated, replace_book_text_impl};
+use export::{export_book_impl, write_epub_from_original_and_unpacked, write_epub_from_unpacked_dir};
 
 use epub_import::{
     clean_xml_text, commit_prepared_epub_import, deobfuscate_unpacked_idpf_fonts, find_unpacked_opf_path,
-    inspect_epub_access, join_zip_path, materialize_epub_package, normalize_unpacked_epub_structure,
-    normalize_zip_path, open_external_epub_path_unflushed_impl, parent_zip_path, prepare_epub_import,
-    read_epub_xml_file, unpack_epub, validate_epub_archive_limits,
+    inspect_epub_access, materialize_epub_package, normalize_unpacked_epub_structure,
+    open_external_epub_path_unflushed_impl, prepare_epub_import, read_epub_xml_file, unpack_epub,
+    validate_epub_archive_limits,
 };
 #[cfg(test)]
 use epub_import::{

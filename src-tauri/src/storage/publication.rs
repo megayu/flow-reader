@@ -7,11 +7,7 @@ use std::{
 use zip::ZipArchive;
 
 use super::{
-    epub_import::{
-        access::{EPUB_SEARCH_DOCUMENT_READ_LIMIT, EPUB_XML_READ_LIMIT, read_bounded_bytes},
-        join_zip_path, normalize_zip_path, parent_zip_path,
-    },
-    export::{percent_decode_zip_path, zip_path_candidates},
+    epub_import::access::{EPUB_SEARCH_DOCUMENT_READ_LIMIT, EPUB_XML_READ_LIMIT, read_bounded_bytes},
     text_import::decode_text_bytes,
 };
 
@@ -151,6 +147,104 @@ pub(super) fn image_candidates(opf_path: &str, opf: &str, source: &mut impl Publ
             (MIN_BYTES..=MAX_BYTES).contains(&bytes).then_some(decoded)
         })
         .collect()
+}
+
+pub(super) fn parent_zip_path(path: &str) -> &str {
+    path.rsplit_once('/').map(|(parent, _)| parent).unwrap_or("")
+}
+
+pub(super) fn join_zip_path(parent: &str, child: &str) -> String {
+    if parent.is_empty() || child.starts_with('/') {
+        child.trim_start_matches('/').to_string()
+    } else {
+        format!("{parent}/{child}")
+    }
+}
+
+pub(super) fn normalize_zip_path(path: String) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+pub(super) fn href_without_fragment(href: &str) -> &str {
+    href.split_once('#').map(|(path, _)| path).unwrap_or(href)
+}
+
+pub(super) fn percent_decode_path(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
+
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16)
+        {
+            decoded.push(byte);
+            index += 3;
+            continue;
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+
+    String::from_utf8_lossy(&decoded).to_string()
+}
+
+pub(super) fn zip_path_candidates(path: &str) -> Vec<String> {
+    let decoded = percent_decode_zip_path(path);
+    if decoded == path {
+        vec![path.to_string()]
+    } else {
+        vec![path.to_string(), decoded]
+    }
+}
+
+pub(super) fn percent_decode_zip_path(path: &str) -> String {
+    path.split('/')
+        .map(percent_decode_path_segment)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn percent_decode_path_segment(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+        {
+            decoded.push((high << 4) | low);
+            index += 3;
+            continue;
+        }
+
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+
+    String::from_utf8(decoded).unwrap_or_else(|_| segment.to_string())
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn resolve_unpacked_publication_path(root: &Path, href: &str) -> Result<PathBuf, String> {

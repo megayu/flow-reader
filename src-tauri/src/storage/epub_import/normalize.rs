@@ -1,6 +1,9 @@
 use std::sync::LazyLock;
 
 use super::*;
+use crate::storage::publication::{
+    join_zip_path, normalize_zip_path, parent_zip_path, percent_decode_path, percent_decode_zip_path,
+};
 
 pub(super) use crate::storage::body_content_range as local_body_content_range;
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::storage::publication::normalize_zip_path;
 
 const EPUB_MAX_ENTRY_COUNT: usize = 10_000;
 const EPUB_MAX_ENTRY_BYTES: u64 = 1024 * 1024 * 1024;

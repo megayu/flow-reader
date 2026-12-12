@@ -1,94 +1,7 @@
+use super::publication::normalize_zip_path;
 use super::*;
 
-pub(super) fn percent_decode_path(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0usize;
-
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16)
-        {
-            decoded.push(byte);
-            index += 3;
-            continue;
-        }
-        decoded.push(bytes[index]);
-        index += 1;
-    }
-
-    String::from_utf8_lossy(&decoded).to_string()
-}
-
-pub(super) fn zip_path_candidates(path: &str) -> Vec<String> {
-    let decoded = percent_decode_zip_path(path);
-    if decoded == path {
-        vec![path.to_string()]
-    } else {
-        vec![path.to_string(), decoded]
-    }
-}
-
-pub(super) fn percent_decode_zip_path(path: &str) -> String {
-    path.split('/')
-        .map(percent_decode_path_segment)
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-pub(super) fn percent_decode_path_segment(segment: &str) -> String {
-    let bytes = segment.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && let (Some(high), Some(low)) = (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
-        {
-            decoded.push((high << 4) | low);
-            index += 3;
-            continue;
-        }
-
-        decoded.push(bytes[index]);
-        index += 1;
-    }
-
-    String::from_utf8(decoded).unwrap_or_else(|_| segment.to_string())
-}
-
-pub(super) fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
-pub(super) fn resolve_unpacked_resource_path(unpacked_dir: &Path, href: &str) -> Result<PathBuf, String> {
-    let opf_path = find_unpacked_opf_path(unpacked_dir)?;
-    let opf_dir = opf_path.parent().unwrap_or(unpacked_dir);
-    let href = href.split('#').next().unwrap_or("").replace('\\', "/");
-    let href = percent_decode_path(&href);
-    let normalized = normalize_zip_path(href);
-    if normalized.is_empty() {
-        return Err("Selected section has an invalid href".to_string());
-    }
-
-    let candidate = opf_dir.join(normalized.trim_start_matches('/'));
-    let canonical_unpacked = fs::canonicalize(unpacked_dir).map_err(|error| error.to_string())?;
-    let canonical_candidate = fs::canonicalize(&candidate).map_err(|error| error.to_string())?;
-    if !canonical_candidate.starts_with(canonical_unpacked) {
-        return Err("Selected section is outside the unpacked book".to_string());
-    }
-
-    Ok(canonical_candidate)
-}
-
-pub(super) fn collect_files_sorted(root: &Path) -> Result<Vec<PathBuf>, String> {
+fn collect_files_sorted(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     collect_files(root, &mut files)?;
     files.sort_by(|a, b| {
@@ -99,7 +12,7 @@ pub(super) fn collect_files_sorted(root: &Path) -> Result<Vec<PathBuf>, String> 
     Ok(files)
 }
 
-pub(super) fn collect_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in fs::read_dir(path).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
@@ -113,12 +26,12 @@ pub(super) fn collect_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(),
     Ok(())
 }
 
-pub(super) fn zip_relative_path(root: &Path, path: &Path) -> Result<String, String> {
+fn zip_relative_path(root: &Path, path: &Path) -> Result<String, String> {
     let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
     Ok(relative.to_string_lossy().replace('\\', "/"))
 }
 
-pub(super) fn epub_entry_compression(relative: &str) -> CompressionMethod {
+fn epub_entry_compression(relative: &str) -> CompressionMethod {
     let extension = relative
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())
@@ -130,7 +43,7 @@ pub(super) fn epub_entry_compression(relative: &str) -> CompressionMethod {
     }
 }
 
-pub(super) fn write_epub_file<W: Write + Seek>(
+fn write_epub_file<W: Write + Seek>(
     writer: &mut ZipWriter<W>,
     relative: &str,
     path: &Path,
@@ -158,7 +71,7 @@ fn epub_export_options() -> SimpleFileOptions {
     SimpleFileOptions::default().last_modified_time(modified)
 }
 
-pub(super) fn epub_entry_is_editable_text(relative: &str) -> bool {
+fn epub_entry_is_editable_text(relative: &str) -> bool {
     let extension = relative
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())
@@ -166,7 +79,7 @@ pub(super) fn epub_entry_is_editable_text(relative: &str) -> bool {
     matches!(extension.as_str(), "htm" | "html" | "xhtml" | "opf" | "ncx")
 }
 
-pub(super) fn unpacked_file_was_modified(path: &Path) -> Result<bool, String> {
+fn unpacked_file_was_modified(path: &Path) -> Result<bool, String> {
     let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
     let modified = metadata.modified().map_err(|error| error.to_string())?;
     let created = match metadata.created() {
@@ -177,7 +90,7 @@ pub(super) fn unpacked_file_was_modified(path: &Path) -> Result<bool, String> {
     Ok(created != modified)
 }
 
-pub(super) fn should_copy_original_zip_entry(relative: &str, path: &Path) -> Result<bool, String> {
+fn should_copy_original_zip_entry(relative: &str, path: &Path) -> Result<bool, String> {
     if !epub_entry_is_editable_text(relative) {
         return Ok(true);
     }
@@ -185,7 +98,7 @@ pub(super) fn should_copy_original_zip_entry(relative: &str, path: &Path) -> Res
     Ok(!unpacked_file_was_modified(path)?)
 }
 
-pub(super) fn original_epub_file_count<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<usize, String> {
+fn original_epub_file_count<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<usize, String> {
     let mut count = 0usize;
     for index in 0..archive.len() {
         let name = archive

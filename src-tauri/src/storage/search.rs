@@ -18,7 +18,8 @@ use crate::{
 
 use super::epub_import::EPUB_MAX_SEARCH_TEXT_BYTES;
 use super::publication::{
-    ArchivePublicationSource, PublicationSource, UnpackedPublicationSource, read_package_document,
+    ArchivePublicationSource, PublicationSource, UnpackedPublicationSource, href_without_fragment, join_zip_path,
+    normalize_zip_path, parent_zip_path, read_package_document,
 };
 use super::*;
 
@@ -1150,10 +1151,6 @@ fn is_search_text_document_media_type(media_type: &str) -> bool {
         media_type,
         "application/xhtml+xml" | "text/html" | "application/xml" | "text/xml"
     )
-}
-
-fn href_without_fragment(href: &str) -> &str {
-    href.split_once('#').map(|(path, _)| path).unwrap_or(href)
 }
 
 #[cfg(test)]

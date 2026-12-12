@@ -9,8 +9,9 @@ use zip::{ZipArchive, read::ZipArchiveMetadata};
 
 use super::{
     AppStorage,
-    export::zip_path_candidates,
-    publication::{ArchivePublicationSource, image_candidates, read_package_document},
+    publication::{
+        ArchivePublicationSource, image_candidates, percent_decode_path, read_package_document, zip_path_candidates,
+    },
 };
 
 #[derive(Clone)]
@@ -153,7 +154,7 @@ pub fn archive_resource_protocol_response<R: tauri::Runtime>(
         .split_once('/')
         .ok_or_else(|| "Invalid EPUB resource path".to_string())
         .and_then(|(book_id, path)| {
-            let path = super::export::percent_decode_path(path);
+            let path = percent_decode_path(path);
             app.state::<AppStorage>()
                 .read_archive_resource(book_id, &path)
                 .map(|bytes| (bytes, archive_resource_mime_type(&path)))

@@ -1,3 +1,4 @@
+use super::publication::{normalize_zip_path, percent_decode_path};
 use super::*;
 
 #[cfg(test)]
@@ -48,7 +49,7 @@ mod heading_tests {
     }
 }
 
-pub(super) fn escape_xml_text(value: &str) -> String {
+fn escape_xml_text(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
         match character {
@@ -62,7 +63,7 @@ pub(super) fn escape_xml_text(value: &str) -> String {
     escaped
 }
 
-pub(super) fn unescape_xml_text(value: &str) -> String {
+fn unescape_xml_text(value: &str) -> String {
     super::text_import::text_characters(value, true)
         .map(|(_, character)| character)
         .collect()
@@ -212,7 +213,7 @@ pub(super) fn replace_generated_txt_paragraph_xhtml(
     Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string())
 }
 
-pub(super) fn replace_first_tag_text(
+fn replace_first_tag_text(
     xhtml: &str,
     tag_name: &str,
     expected_text: &str,
@@ -243,7 +244,7 @@ pub(super) fn replace_first_tag_text(
     Ok(Some(updated))
 }
 
-pub(super) fn replace_generated_txt_heading_xhtml(
+fn replace_generated_txt_heading_xhtml(
     xhtml: &str,
     target: &BookTextReplaceTarget,
     old_text: &str,
@@ -361,11 +362,11 @@ pub(super) fn replace_xhtml_text(
     Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string())
 }
 
-pub(super) const TEXT_REPLACE_EMPTY_ERROR: &str = "TEXT_REPLACE_EMPTY";
-pub(super) const TEXT_REPLACE_SECTION_BODY_NOT_FOUND: &str = "TEXT_REPLACE_SECTION_BODY_NOT_FOUND";
-pub(super) const TEXT_REPLACE_NODE_STALE_ERROR: &str = "TEXT_REPLACE_NODE_STALE";
-pub(super) const TEXT_REPLACE_TEXT_STALE_ERROR: &str = "TEXT_REPLACE_TEXT_STALE";
-pub(super) const TEXT_REPLACE_NODE_NOT_FOUND_ERROR: &str = "TEXT_REPLACE_NODE_NOT_FOUND";
+const TEXT_REPLACE_EMPTY_ERROR: &str = "TEXT_REPLACE_EMPTY";
+const TEXT_REPLACE_SECTION_BODY_NOT_FOUND: &str = "TEXT_REPLACE_SECTION_BODY_NOT_FOUND";
+const TEXT_REPLACE_NODE_STALE_ERROR: &str = "TEXT_REPLACE_NODE_STALE";
+const TEXT_REPLACE_TEXT_STALE_ERROR: &str = "TEXT_REPLACE_TEXT_STALE";
+const TEXT_REPLACE_NODE_NOT_FOUND_ERROR: &str = "TEXT_REPLACE_NODE_NOT_FOUND";
 
 #[derive(Debug, Clone)]
 pub(super) enum SourceTextUpdate {
@@ -373,7 +374,7 @@ pub(super) enum SourceTextUpdate {
     Splice { offset: u64, old_len: u64, bytes: Vec<u8> },
 }
 
-pub(super) fn generated_text_section_index(href: &str) -> Option<usize> {
+fn generated_text_section_index(href: &str) -> Option<usize> {
     let filename = href.rsplit(['/', '\\']).next()?;
     let number = filename
         .strip_prefix("part")?
@@ -383,7 +384,7 @@ pub(super) fn generated_text_section_index(href: &str) -> Option<usize> {
     number.checked_sub(1)
 }
 
-pub(super) fn extract_first_tag_text(xhtml: &str, tag_name: &str) -> Option<String> {
+fn extract_first_tag_text(xhtml: &str, tag_name: &str) -> Option<String> {
     let open_tag = format!("<{tag_name}");
     let close_tag = format!("</{tag_name}>");
     let tag_start = xhtml.find(&open_tag)?;
@@ -392,12 +393,12 @@ pub(super) fn extract_first_tag_text(xhtml: &str, tag_name: &str) -> Option<Stri
     Some(unescape_xml_text(&xhtml[content_start..content_end]))
 }
 
-pub(super) struct SourceTextLine {
+struct SourceTextLine {
     text: String,
     offset: u64,
 }
 
-pub(super) fn source_bom_len(bytes: &[u8]) -> usize {
+fn source_bom_len(bytes: &[u8]) -> usize {
     if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
         3
     } else if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
@@ -407,11 +408,11 @@ pub(super) fn source_bom_len(bytes: &[u8]) -> usize {
     }
 }
 
-pub(super) fn streaming_source_encoding(metadata: &Value) -> Result<String, String> {
+fn streaming_source_encoding(metadata: &Value) -> Result<String, String> {
     source_encoding_id_from_metadata(metadata).ok_or_else(|| "TXT_SOURCE_ENCODING_MISSING".to_string())
 }
 
-pub(super) fn encoded_line_delimiter(encoding: &str) -> &'static [u8] {
+fn encoded_line_delimiter(encoding: &str) -> &'static [u8] {
     match encoding {
         "utf-16le" => &[0x0a, 0x00],
         "utf-16be" => &[0x00, 0x0a],
@@ -419,7 +420,7 @@ pub(super) fn encoded_line_delimiter(encoding: &str) -> &'static [u8] {
     }
 }
 
-pub(super) fn read_until_encoded_newline<R: Read>(
+fn read_until_encoded_newline<R: Read>(
     reader: &mut BufReader<R>,
     encoding: &str,
     buffer: &mut Vec<u8>,
@@ -441,7 +442,7 @@ pub(super) fn read_until_encoded_newline<R: Read>(
     Ok(total)
 }
 
-pub(super) fn strip_encoded_line_end<'a>(bytes: &'a [u8], encoding: &str) -> &'a [u8] {
+fn strip_encoded_line_end<'a>(bytes: &'a [u8], encoding: &str) -> &'a [u8] {
     match encoding {
         "utf-16le" => bytes
             .strip_suffix(&[0x0a, 0x00])
@@ -461,11 +462,7 @@ pub(super) fn strip_encoded_line_end<'a>(bytes: &'a [u8], encoding: &str) -> &'a
     }
 }
 
-pub(super) fn decode_source_line(
-    bytes: &[u8],
-    encoding: &str,
-    first_line: bool,
-) -> Result<Option<SourceTextLine>, String> {
+fn decode_source_line(bytes: &[u8], encoding: &str, first_line: bool) -> Result<Option<SourceTextLine>, String> {
     let line_end = strip_encoded_line_end(bytes, encoding);
     let bom_len = if first_line { source_bom_len(line_end) } else { 0 };
     let decoded = decode_text_bytes(&line_end[bom_len..], Some(encoding)).text;
@@ -482,7 +479,7 @@ pub(super) fn decode_source_line(
     }))
 }
 
-pub(super) fn push_unique_text(values: &mut Vec<String>, value: Option<String>) {
+fn push_unique_text(values: &mut Vec<String>, value: Option<String>) {
     let Some(value) = value else {
         return;
     };
@@ -491,7 +488,7 @@ pub(super) fn push_unique_text(values: &mut Vec<String>, value: Option<String>) 
     }
 }
 
-pub(super) fn generated_txt_section_source_heading_candidates(
+fn generated_txt_section_source_heading_candidates(
     text_dir: &Path,
     section_index: usize,
     section_href: &str,
@@ -522,7 +519,7 @@ pub(super) fn generated_txt_section_source_heading_candidates(
     Ok(candidates)
 }
 
-pub(super) fn generated_txt_matching_heading_occurrences_before(
+fn generated_txt_matching_heading_occurrences_before(
     text_dir: &Path,
     target_section_index: usize,
     target_candidates: &[String],
@@ -582,7 +579,7 @@ fn selected_source_range<'a>(
     Ok(start..end)
 }
 
-pub(super) fn source_update_for_streamed_line(
+fn source_update_for_streamed_line(
     line: SourceTextLine,
     old_text: &str,
     new_text: &str,
@@ -688,7 +685,7 @@ pub(super) fn generated_txt_source_update_streaming(
     Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string())
 }
 
-pub(super) fn quoted_attr_value(text: &str, attr: &str) -> Option<String> {
+fn quoted_attr_value(text: &str, attr: &str) -> Option<String> {
     for quote in ['"', '\''] {
         let marker = format!("{attr}={quote}");
         if let Some(value_start) = text.find(&marker).map(|start| start + marker.len()) {
@@ -700,7 +697,7 @@ pub(super) fn quoted_attr_value(text: &str, attr: &str) -> Option<String> {
     None
 }
 
-pub(super) fn same_generated_txt_href(left: &str, right: &str) -> bool {
+fn same_generated_txt_href(left: &str, right: &str) -> bool {
     let left = normalize_zip_path(percent_decode_path(left.split('#').next().unwrap_or("")));
     let right = normalize_zip_path(percent_decode_path(right.split('#').next().unwrap_or("")));
     if left.trim_start_matches('/') == right.trim_start_matches('/') {
@@ -711,7 +708,7 @@ pub(super) fn same_generated_txt_href(left: &str, right: &str) -> bool {
         .is_some_and(|(left_index, right_index)| left_index == right_index)
 }
 
-pub(super) fn generated_txt_nav_heading(nav_xhtml: &str, target_href: &str) -> Option<String> {
+fn generated_txt_nav_heading(nav_xhtml: &str, target_href: &str) -> Option<String> {
     let mut cursor = 0usize;
     while let Some(relative_anchor_start) = nav_xhtml[cursor..].find("<a") {
         let anchor_start = cursor + relative_anchor_start;
@@ -734,7 +731,7 @@ pub(super) fn generated_txt_nav_heading(nav_xhtml: &str, target_href: &str) -> O
     None
 }
 
-pub(super) fn replace_generated_txt_nav_heading(
+fn replace_generated_txt_nav_heading(
     nav_xhtml: &str,
     target_href: &str,
     old_heading: &str,
@@ -772,7 +769,7 @@ pub(super) fn replace_generated_txt_nav_heading(
     Ok(nav_xhtml.to_string())
 }
 
-pub(super) fn write_source_text_splice(path: &Path, offset: u64, old_len: u64, bytes: &[u8]) -> Result<(), String> {
+fn write_source_text_splice(path: &Path, offset: u64, old_len: u64, bytes: &[u8]) -> Result<(), String> {
     crate::atomic_file::write_file(path, crate::atomic_file::Durability::Buffered, |file| {
         let mut input = BufReader::new(fs::File::open(path)?);
         let source_len = input.get_ref().metadata()?.len();
@@ -907,6 +904,26 @@ fn commit_book_text_edit(
     state.library = library;
     dirty.library = false;
     Ok((book, record))
+}
+
+fn resolve_unpacked_resource_path(unpacked_dir: &Path, href: &str) -> Result<PathBuf, String> {
+    let opf_path = find_unpacked_opf_path(unpacked_dir)?;
+    let opf_dir = opf_path.parent().unwrap_or(unpacked_dir);
+    let href = href.split('#').next().unwrap_or("").replace('\\', "/");
+    let href = percent_decode_path(&href);
+    let normalized = normalize_zip_path(href);
+    if normalized.is_empty() {
+        return Err("Selected section has an invalid href".to_string());
+    }
+
+    let candidate = opf_dir.join(normalized.trim_start_matches('/'));
+    let canonical_unpacked = fs::canonicalize(unpacked_dir).map_err(|error| error.to_string())?;
+    let canonical_candidate = fs::canonicalize(&candidate).map_err(|error| error.to_string())?;
+    if !canonical_candidate.starts_with(canonical_unpacked) {
+        return Err("Selected section is outside the unpacked book".to_string());
+    }
+
+    Ok(canonical_candidate)
 }
 
 pub(super) fn mark_library_book_content_updated(storage: &AppStorage, id: &str) -> Result<Option<StoredBook>, String> {

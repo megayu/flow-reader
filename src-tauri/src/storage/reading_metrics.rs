@@ -7,9 +7,11 @@ use crate::{
 
 use super::{
     AppStorage, decode_compressed_json, encode_compressed_json,
-    epub_import::{join_zip_path, normalize_zip_path, parent_zip_path},
     model::{BookReaderSourceMode, ReadingMetrics, ReadingMetricsSection},
-    publication::{ArchivePublicationSource, PublicationSource, UnpackedPublicationSource, read_package_document},
+    publication::{
+        ArchivePublicationSource, PublicationSource, UnpackedPublicationSource, href_without_fragment, join_zip_path,
+        normalize_zip_path, parent_zip_path, read_package_document,
+    },
 };
 
 pub(super) const READING_METRICS_VERSION: u32 = 1;
@@ -40,10 +42,6 @@ fn reading_metrics_from_lengths(lengths: Vec<(String, u64)>) -> Result<ReadingMe
         total_length,
         sections,
     })
-}
-
-fn href_without_fragment(href: &str) -> &str {
-    href.split_once('#').map(|(path, _)| path).unwrap_or(href)
 }
 
 fn reading_metrics_are_valid(metrics: &ReadingMetrics) -> bool {

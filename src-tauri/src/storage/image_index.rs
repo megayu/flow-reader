@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{join_zip_path, normalize_zip_path, parent_zip_path};
+use super::publication::{join_zip_path, normalize_zip_path, parent_zip_path, percent_decode_path};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -368,7 +368,7 @@ fn decorative_image_text(value: &str) -> bool {
 }
 
 fn normalize_image_source_key(src: &str) -> String {
-    super::percent_decode_path(src.split('#').next().unwrap_or(src))
+    percent_decode_path(src.split('#').next().unwrap_or(src))
 }
 
 fn is_absolute_resource_src(src: &str) -> bool {
