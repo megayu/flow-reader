@@ -513,7 +513,7 @@ class IframeView extends EventEmitter<ViewEvents> {
     }
   }
 
-  eachContentRect(callback: (rect: DOMRect) => unknown) {
+  eachContentRect(callback: (rect: DOMRect) => unknown, fromEnd = false) {
     let doc = this.document
     let root = this.contents && this.contents!.content
 
@@ -541,10 +541,11 @@ class IframeView extends EventEmitter<ViewEvents> {
       },
       false,
     )
-    let node
     let range = doc.createRange()
 
-    while ((node = walker.nextNode())) {
+    // With SHOW_TEXT the last visible child is the last accepted text descendant.
+    let node = fromEnd ? walker.lastChild() : walker.nextNode()
+    while (node) {
       range.selectNodeContents(node)
       let rects = range.getClientRects()
 
@@ -554,6 +555,7 @@ class IframeView extends EventEmitter<ViewEvents> {
           return true
         }
       }
+      node = fromEnd ? walker.previousNode() : walker.nextNode()
     }
 
     range.detach && range.detach()
@@ -1112,7 +1114,24 @@ class IframeView extends EventEmitter<ViewEvents> {
     }
 
     let pageWidth = this.layout.pageWidth
+    if (width === pageWidth) return width
     let pages = Math.max(1, Math.ceil(width / pageWidth))
+
+    if (pages > 2 && pageWidth > 1) {
+      // Text often ends on the last page, but positioned media can extend farther.
+      let lastPage = -1
+      this.eachContentRect((rect) => {
+        if (rect.width <= 0 || rect.height <= 0) return false
+        // Match the one-pixel inset on both edges used by hasContentInRange.
+        let page = Math.min(pages - 1, Math.floor(rect.right / pageWidth))
+        if (rect.right <= page * pageWidth + 1) page--
+        if (page > lastPage && rect.left < (page + 1) * pageWidth - 1) {
+          lastPage = page
+        }
+        return lastPage === pages - 1
+      }, this.settings.direction !== 'rtl')
+      return lastPage < 0 ? width : (lastPage + 1) * pageWidth
+    }
 
     for (let i = pages - 1; i >= 0; i--) {
       if (this.hasContentInRange(i * pageWidth, (i + 1) * pageWidth)) {
