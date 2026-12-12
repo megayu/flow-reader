@@ -630,8 +630,8 @@ pub(super) fn import_epub_paths_impl(
         });
 
         for (path, prepared) in chunk.iter().zip(prepared) {
-            let result = prepared
-                .and_then(|prepared| commit_prepared_epub_import(storage, tasks, prepared, Some(&mut import_index)));
+            let result =
+                prepared.and_then(|prepared| commit_prepared_epub_import(storage, tasks, prepared, &mut import_index));
             match result {
                 Ok(Some((book, finalizer))) => {
                     if let Some(book) = progress.emit_success(storage, book, finalizer.added_to_library) {
@@ -1056,7 +1056,7 @@ fn commit_prepared_text_selection(
     rules: Option<&TextImportRulesInput>,
     state: &mut TextImportBatchState<'_>,
 ) -> Result<Option<(BookRecord, ImportFinalizer)>, BookImportFailure> {
-    import_text_path_impl(storage, tasks, prepared, import, rules, Some(state.import_index))
+    import_text_path_impl(storage, tasks, prepared, import, rules, state.import_index)
         .map_err(|error| book_import_failure(Path::new(&import.path), error))
 }
 

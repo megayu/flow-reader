@@ -2214,13 +2214,10 @@ fn import_identity_uses_export_hash_only_for_current_managed_content() {
     managed.latest_export_revision = Some(2);
     managed.latest_export_hash = Some("exported".to_string());
 
+    let books = std::slice::from_ref(&managed);
+    let index = super::BookImportLookupIndex::from_books(books);
     assert!(matches!(
-        existing_book_import(
-            None,
-            std::slice::from_ref(&managed),
-            Path::new("renamed.txt"),
-            "exported"
-        ),
+        existing_book_import(&index, books, Path::new("renamed.txt"), "exported"),
         Some(ExistingBookImport::AdoptSource(0))
     ));
 
@@ -2233,13 +2230,10 @@ fn import_identity_uses_export_hash_only_for_current_managed_content() {
     referenced.latest_export_revision = Some(4);
     referenced.latest_export_hash = Some("exported".to_string());
 
+    let books = std::slice::from_ref(&referenced);
+    let index = super::BookImportLookupIndex::from_books(books);
     assert!(matches!(
-        existing_book_import(
-            None,
-            std::slice::from_ref(&referenced),
-            Path::new("referenced.txt"),
-            "exported",
-        ),
+        existing_book_import(&index, books, Path::new("referenced.txt"), "exported",),
         Some(ExistingBookImport::ReplaceContent(0))
     ));
 }

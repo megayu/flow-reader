@@ -1836,15 +1836,10 @@ pub(super) fn import_text_path_impl(
     prepared: PreparedTextSelection,
     import: &TextImportSelection,
     rules: Option<&TextImportRulesInput>,
-    import_index: Option<&mut BookImportLookupIndex>,
+    import_index: &mut BookImportLookupIndex,
 ) -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
-    let _import_guard = if import_index.is_none() {
-        Some(storage.lock_import()?)
-    } else {
-        None
-    };
     let source = prepared.source();
-    let id = import_support::import_book_id(storage, import_index.as_deref(), &source.path, &source.hash)?;
+    let id = import_support::import_book_id(storage, import_index, &source.path, &source.hash)?;
     let size = source.size;
     tasks.run_book_exclusive(&id, TaskPriority::Foreground, || {
         let _cache_flush_guard = storage
@@ -1864,7 +1859,7 @@ fn import_text_path_locked(
     prepared: PreparedTextSelection,
     import: &TextImportSelection,
     rules: Option<&TextImportRulesInput>,
-    mut import_index: Option<&mut BookImportLookupIndex>,
+    import_index: &mut BookImportLookupIndex,
 ) -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
     fs::create_dir_all(books_root(storage.root())).map_err(|error| error.to_string())?;
 
@@ -1901,17 +1896,10 @@ fn import_text_path_locked(
 
     let (mut book, id, should_copy, adopt_source_only, is_new) = {
         let state = storage.lock_state()?;
-        let existing = existing_book_import(import_index.as_deref(), &state.library.books, &source_path, &hash);
+        let existing = existing_book_import(import_index, &state.library.books, &source_path, &hash);
 
         if let Some(ExistingBookImport::SameContent(index)) = existing {
-            let mut book = state.library.books[index].clone();
-            let source_changed = book.name != name || book.source_path != source_path;
-            book.name = name.clone();
-            book.size = size;
-            book.source_path = source_path.clone();
-            if source_changed {
-                book.updated_at = Some(now_ms());
-            }
+            let book = import_support::same_content_book(&state.library.books[index], &name, size, &source_path);
             let id = book.id.clone();
             (book, id, false, false, false)
         } else if let Some(ExistingBookImport::AdoptSource(index)) = existing {
@@ -2003,16 +1991,10 @@ fn import_text_path_locked(
 
         let record = {
             let mut state = storage.lock_state()?;
-            let stored_index = import_support::commit_imported_book_record(
-                &mut state.library.books,
-                &mut book,
-                is_new,
-                import_index.as_deref(),
-            )?;
+            let stored_index =
+                import_support::commit_imported_book_record(&mut state.library.books, &mut book, is_new, import_index)?;
             let record = storage.compose_book(&book)?;
-            if let Some(index) = import_index.as_deref_mut() {
-                index.remember(stored_index, &book);
-            }
+            import_index.remember(stored_index, &book);
             record
         };
 

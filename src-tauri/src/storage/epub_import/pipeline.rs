@@ -103,7 +103,7 @@ pub(in crate::storage) struct PreparedEpubImport {
 
 fn epub_import_requires_inspection(
     storage: &AppStorage,
-    import_index: Option<&BookImportLookupIndex>,
+    import_index: &BookImportLookupIndex,
     source_path: &Path,
     hash: &str,
 ) -> Result<bool, String> {
@@ -114,22 +114,6 @@ fn epub_import_requires_inspection(
             Some(_) => false,
             None => true,
         },
-    )
-}
-
-fn external_book_for_hash(
-    import_index: Option<&BookImportLookupIndex>,
-    books: &[StoredBook],
-    hash: &str,
-) -> Option<StoredBook> {
-    import_index.map_or_else(
-        || {
-            books
-                .iter()
-                .find(|book| book.scope == BookScope::External && book.source_hash == hash)
-                .cloned()
-        },
-        |index| index.external_book(hash).cloned(),
     )
 }
 
@@ -155,7 +139,7 @@ pub(in crate::storage) fn prepare_epub_import(
         } else {
             hash_file(&source_path)?
         };
-        let inspection = if epub_import_requires_inspection(storage, Some(import_index), &source_path, &hash)? {
+        let inspection = if epub_import_requires_inspection(storage, import_index, &source_path, &hash)? {
             let inspected_path = if source_storage == SourceStorage::Managed {
                 temp_path.as_path()
             } else {
@@ -186,14 +170,9 @@ pub(in crate::storage) fn commit_prepared_epub_import(
     storage: &AppStorage,
     tasks: &TaskService,
     prepared: PreparedEpubImport,
-    import_index: Option<&mut BookImportLookupIndex>,
+    import_index: &mut BookImportLookupIndex,
 ) -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
-    let _import_guard = if import_index.is_none() {
-        Some(storage.lock_import()?)
-    } else {
-        None
-    };
-    let id = import_support::import_book_id(storage, import_index.as_deref(), &prepared.source_path, &prepared.hash)?;
+    let id = import_support::import_book_id(storage, import_index, &prepared.source_path, &prepared.hash)?;
     tasks.run_book_exclusive(&id, TaskPriority::Foreground, || {
         let _cache_flush_guard = storage
             .inner
@@ -207,7 +186,7 @@ pub(in crate::storage) fn commit_prepared_epub_import(
 fn commit_prepared_epub_import_locked(
     storage: &AppStorage,
     prepared: PreparedEpubImport,
-    mut import_index: Option<&mut BookImportLookupIndex>,
+    import_index: &mut BookImportLookupIndex,
 ) -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
     let PreparedEpubImport {
         source_path,
@@ -224,9 +203,7 @@ fn commit_prepared_epub_import_locked(
     let mut managed_source_replacement = None;
     let default_editable = storage.default_epub_editable();
     let result = (|| -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
-        if inspection.is_none()
-            && epub_import_requires_inspection(storage, import_index.as_deref(), &source_path, &hash)?
-        {
+        if inspection.is_none() && epub_import_requires_inspection(storage, import_index, &source_path, &hash)? {
             let inspected_path = if source_storage == SourceStorage::Managed {
                 temp_path.as_path()
             } else {
@@ -237,21 +214,14 @@ fn commit_prepared_epub_import_locked(
 
         let (mut book, id, refresh_content, adopt_source_only, is_new, external_promotion) = {
             let state = storage.lock_state()?;
-            let existing = existing_book_import(import_index.as_deref(), &state.library.books, &source_path, &hash);
+            let existing = existing_book_import(import_index, &state.library.books, &source_path, &hash);
             let external_promotion = existing
                 .is_none()
-                .then(|| external_book_for_hash(import_index.as_deref(), &state.library.books, &hash))
+                .then(|| import_index.external_book(&hash).cloned())
                 .flatten();
 
             if let Some(ExistingBookImport::SameContent(index)) = existing {
-                let mut book = state.library.books[index].clone();
-                let source_changed = book.name != name || book.source_path != source_path;
-                book.name = name.clone();
-                book.size = size;
-                book.source_path = source_path.clone();
-                if source_changed {
-                    book.updated_at = Some(now_ms());
-                }
+                let book = import_support::same_content_book(&state.library.books[index], &name, size, &source_path);
                 let id = book.id.clone();
                 (book, id, false, false, false, external_promotion)
             } else if let Some(ExistingBookImport::AdoptSource(index)) = existing {
@@ -413,17 +383,10 @@ fn commit_prepared_epub_import_locked(
                 state.library.books[stored_index] = book.clone();
                 stored_index
             } else {
-                import_support::commit_imported_book_record(
-                    &mut state.library.books,
-                    &mut book,
-                    is_new,
-                    import_index.as_deref(),
-                )?
+                import_support::commit_imported_book_record(&mut state.library.books, &mut book, is_new, import_index)?
             }
         };
-        if let Some(index) = import_index.as_deref_mut() {
-            index.remember(stored_index, &book);
-        }
+        import_index.remember(stored_index, &book);
         let record = storage.compose_book(&book)?;
 
         storage.mark_library_dirty();

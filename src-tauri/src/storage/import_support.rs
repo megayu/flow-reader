@@ -46,13 +46,17 @@ pub(super) fn same_source_path(left: &Path, right: &Path) -> bool {
 impl BookImportLookupIndex {
     pub(super) fn load(storage: &AppStorage) -> Result<Self, String> {
         let state = storage.lock_state()?;
-        let mut source_paths = HashMap::with_capacity(state.library.books.len());
-        let mut hashes = HashMap::with_capacity(state.library.books.len());
-        let mut export_hashes = HashMap::with_capacity(state.library.books.len());
-        let mut ids = HashMap::with_capacity(state.library.books.len());
-        let mut book_keys = Vec::with_capacity(state.library.books.len());
+        Ok(Self::from_books(&state.library.books))
+    }
+
+    pub(super) fn from_books(books: &[StoredBook]) -> Self {
+        let mut source_paths = HashMap::with_capacity(books.len());
+        let mut hashes = HashMap::with_capacity(books.len());
+        let mut export_hashes = HashMap::with_capacity(books.len());
+        let mut ids = HashMap::with_capacity(books.len());
+        let mut book_keys = Vec::with_capacity(books.len());
         let mut external_books = HashMap::new();
-        for (index, book) in state.library.books.iter().enumerate() {
+        for (index, book) in books.iter().enumerate() {
             ids.entry(book.id.clone()).or_insert(index);
             if book.scope == BookScope::External {
                 if !book.source_hash.is_empty() {
@@ -75,14 +79,14 @@ impl BookImportLookupIndex {
                 export_hash: latest_export_hash_for_import_identity(book).map(str::to_string),
             }));
         }
-        Ok(Self {
+        Self {
             source_paths,
             hashes,
             export_hashes,
             ids,
             book_keys,
             external_books,
-        })
+        }
     }
 
     pub(super) fn source_path_index(&self, path: &Path) -> Option<usize> {
@@ -198,36 +202,14 @@ pub(super) enum ExistingBookImport {
 }
 
 pub(super) fn existing_book_import(
-    index: Option<&BookImportLookupIndex>,
+    index: &BookImportLookupIndex,
     books: &[StoredBook],
     source_path: &Path,
     hash: &str,
 ) -> Option<ExistingBookImport> {
-    let source_path_index = index.map_or_else(
-        || {
-            books
-                .iter()
-                .position(|book| book.scope == BookScope::Library && same_source_path(&book.source_path, source_path))
-        },
-        |index| index.source_path_index(source_path),
-    );
-    let identity_index = index.map_or_else(
-        || {
-            books.iter().position(|book| {
-                book.scope == BookScope::Library
-                    && ((!book.source_hash.is_empty() && book.source_hash == hash) || book.id == id_from_hash(hash))
-            })
-        },
-        |index| index.hash_index(hash).or_else(|| index.id_index(books, hash)),
-    );
-    let export_identity_index = index.map_or_else(
-        || {
-            books.iter().position(|book| {
-                book.scope == BookScope::Library && latest_export_hash_for_import_identity(book) == Some(hash)
-            })
-        },
-        |index| index.export_hash_index(books, hash),
-    );
+    let source_path_index = index.source_path_index(source_path);
+    let identity_index = index.hash_index(hash).or_else(|| index.id_index(books, hash));
+    let export_identity_index = index.export_hash_index(books, hash);
     if let Some(index) = source_path_index {
         let book = &books[index];
         return Some(
@@ -253,7 +235,7 @@ pub(super) fn existing_book_import(
 // Resolve identity under the import lock; the importer re-reads the book after acquiring its book lock.
 pub(super) fn import_book_id(
     storage: &AppStorage,
-    index: Option<&BookImportLookupIndex>,
+    index: &BookImportLookupIndex,
     source_path: &Path,
     hash: &str,
 ) -> Result<String, String> {
@@ -270,18 +252,27 @@ pub(super) fn import_book_id(
     )
 }
 
+pub(super) fn same_content_book(existing: &StoredBook, name: &str, size: u64, source_path: &Path) -> StoredBook {
+    let mut book = existing.clone();
+    if book.name != name || book.source_path != source_path {
+        book.name = name.to_owned();
+        book.source_path = source_path.to_owned();
+        book.updated_at = Some(now_ms());
+    }
+    book.size = size;
+    book
+}
+
 // The caller holds the storage state lock and owns record composition and lookup update ordering.
 pub(super) fn commit_imported_book_record(
     books: &mut Vec<StoredBook>,
     book: &mut StoredBook,
     is_new: bool,
-    import_index: Option<&BookImportLookupIndex>,
+    import_index: &BookImportLookupIndex,
 ) -> Result<usize, String> {
     if is_new {
-        if import_index.map_or_else(
-            || books.iter().any(|stored| stored.id == book.id),
-            |index| index.contains_id(&book.id),
-        ) || existing_book_import(import_index, books, &book.source_path, &book.source_hash).is_some()
+        if import_index.contains_id(&book.id)
+            || existing_book_import(import_index, books, &book.source_path, &book.source_hash).is_some()
         {
             return Err("Library changed while the book was being imported".to_string());
         }
