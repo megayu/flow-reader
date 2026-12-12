@@ -8,6 +8,8 @@ export const notePopoverClass = 'flow-note-popover'
 
 export const bodyTextAttribute = 'data-flow-body-text'
 export const bodyTextSelector = `[${bodyTextAttribute}="true"]`
+const wrappedParagraphAttribute = 'data-flow-wrapped-paragraph'
+export const bodyTextLayoutSelector = `${bodyTextSelector}, [${wrappedParagraphAttribute}="true"]`
 const bodyTextIndentAttribute = 'data-flow-body-text-indent'
 export const bodyTextIndentSelector = `[${bodyTextIndentAttribute}="true"]`
 export const bodyTextPreserveFontAttribute = 'data-flow-body-text-preserve-font'
@@ -44,6 +46,8 @@ export type BodyTextDetectionCache = Map<string, BodyTextDetectionCacheEntry>
 
 export interface BodyTextMarker {
   index: number
+  paragraphFontSizeRatio?: number
+  textInChildren?: boolean
   indent: boolean
   preserveFont: boolean
   fontFallback: BodyTextFontFallback
@@ -119,23 +123,35 @@ export function detectBodyTextIndexes(contents: Contents, candidates: HTMLElemen
 
 function rankBodyText(contents: Contents, candidates: HTMLElement[]) {
   const window = contents.window
-  const bodyTextCandidates = candidates.flatMap((el, index) => {
-    if (isFactuallyExcludedElement(el, true, window)) return []
-    if (el.closest(protectedInlineSelector)) return []
+  const bodyTextCandidates: BodyTextCandidate[] = []
+  let wrapped: Map<HTMLElement, WrappedParagraph> | undefined
+  for (const [index, el] of candidates.entries()) {
+    if (!el.childNodes.length) continue
+    if (isFactuallyExcludedElement(el, true, window)) continue
+    if (el.closest(protectedInlineSelector)) continue
     const rootStyle = window.getComputedStyle(el)
-    if (isInvisible(rootStyle)) return []
-    const groups = getReadableStyleGroups(contents, el, rootStyle)
-    if (!groups.length) return []
-    return [
-      {
-        fontFallback: getBodyTextFontFallback(rootStyle.fontFamily),
-        index,
-        rootStyle,
-        indentLayout: groups.some((group) => !group.inline) ? getIndentLayout(el, rootStyle) : undefined,
-        groups,
-      },
-    ]
-  })
+    if (isInvisible(rootStyle)) continue
+    const paragraph = el.localName === 'span' && el.parentElement ? wrapped?.get(el.parentElement) : undefined
+    const groups = getReadableStyleGroups(contents, el, rootStyle, paragraph)
+    if (!groups.length) {
+      // Parents precede their spans. Only paragraphs without readable text
+      // of their own can take their typography from those spans.
+      if (el.localName === 'p' && el.childElementCount !== 0) {
+        wrapped ??= new Map()
+        wrapped.set(el, { element: el, style: rootStyle, spans: [] })
+      }
+      continue
+    }
+    const candidate: BodyTextCandidate = { index, rootStyle, groups }
+    bodyTextCandidates.push(candidate)
+    if (paragraph) {
+      paragraph.spans.push(candidate)
+      if (groups.every((group) => group.inline)) candidate.textInChildren = true
+    } else if (groups.some((group) => !group.inline)) {
+      candidate.indentLayout = getIndentLayout(el, rootStyle)
+    }
+  }
+  wrapped?.forEach(groupWrappedParagraph)
 
   let winner: BodyTextCluster | undefined
   let indentBaseline: IndentLayout | undefined
@@ -155,13 +171,23 @@ function classifyBodyText(contents: Contents, candidates: HTMLElement[]): BodyTe
   const baselineFontSize = parseCssPixel(style.fontSize)
   const baselineFontWeight = parseCssFontWeight(style.fontWeight)
   const baselineFamily = createBodyTextFontSignature(style)
-  const bodyMarkers = bodyTextCandidates.map((candidate) => ({
-    fontFallback: candidate.fontFallback,
-    index: candidate.index,
-    indent: matchesBodyIndent(candidate.indentLayout, indentBaseline),
-    preserveFont: createBodyTextFontSignature(candidate.rootStyle) !== baselineFamily,
-    ...getRelativeTypography(candidate.rootStyle, baselineFontSize, baselineFontWeight),
-  }))
+  const bodyMarkers = bodyTextCandidates.map(({ index, rootStyle, paragraphStyle, indentLayout, textInChildren }) => {
+    const families = normalizedFontFamilies(rootStyle.fontFamily)
+    const marker: BodyTextMarker = {
+      index,
+      fontFallback: getBodyTextFontFallback(families),
+      indent: matchesBodyIndent(indentLayout, indentBaseline),
+      preserveFont: families.join(fontFamilySeparator) !== baselineFamily,
+      ...getRelativeTypography(rootStyle, baselineFontSize, baselineFontWeight),
+    }
+    if (textInChildren) marker.textInChildren = true
+    if (paragraphStyle) {
+      const ratio =
+        paragraphStyle === rootStyle ? marker.fontSizeRatio : getFontSizeRatio(paragraphStyle, baselineFontSize)
+      marker.paragraphFontSizeRatio = ratio ?? 1
+    }
+    return marker
+  })
   return {
     bodyMarkers,
     baseline: {
@@ -181,11 +207,13 @@ function getBodyTextCacheKey(contents: Contents) {
 function clearBodyTextMarkers(candidates: HTMLElement[]) {
   candidates.forEach((el) => {
     el.removeAttribute(bodyTextAttribute)
+    el.removeAttribute(wrappedParagraphAttribute)
     el.removeAttribute(bodyTextIndentAttribute)
     el.removeAttribute(bodyTextPreserveFontAttribute)
     el.removeAttribute(bodyTextFontSizeRatioAttribute)
     el.removeAttribute(bodyTextFontFallbackAttribute)
     el.removeAttribute(bodyTextFontWeightOffsetAttribute)
+    if (el.childElementCount === 0) return
     walkBodyTextInlineElements(el, undefined, (inline) => {
       inline.removeAttribute(bodyTextFontSizeRatioAttribute)
       inline.removeAttribute(bodyTextFontFallbackAttribute)
@@ -208,13 +236,19 @@ function applyBodyTextMarkers(
     const candidate = candidates[marker.index]
     if (!candidate || opening.some((block) => block.contains(candidate))) return
     candidate.setAttribute(bodyTextAttribute, 'true')
-    if (marker.indent) candidate.setAttribute(bodyTextIndentAttribute, 'true')
+    const { paragraphFontSizeRatio } = marker
+    const paragraph = paragraphFontSizeRatio !== undefined ? candidate.parentElement : null
+    if (paragraph) {
+      paragraph.setAttribute(wrappedParagraphAttribute, 'true')
+      applyRelativeTypographyMarkers(paragraph, { fontSizeRatio: paragraphFontSizeRatio })
+    }
+    if (marker.indent) (paragraph ?? candidate).setAttribute(bodyTextIndentAttribute, 'true')
     candidate.setAttribute(bodyTextFontFallbackAttribute, marker.fontFallback)
     if (marker.preserveFont) {
       candidate.setAttribute(bodyTextPreserveFontAttribute, 'true')
     }
     applyRelativeTypographyMarkers(candidate, marker)
-    applyBodyTextInlineTypographyMarkers(contents, candidate, marker, opening)
+    applyBodyTextInlineTypographyMarkers(contents, candidate, marker, opening, baseline.fontFamily)
   })
   for (const block of opening) {
     if (!block.matches(explicitHeadingSelector)) applyHeadingTypography(contents, block, baseline)
@@ -232,9 +266,10 @@ function applyHeadingTypography(contents: Contents, root: HTMLElement, baseline:
     const style = contents.window.getComputedStyle(el)
     if (isInvisible(style)) return
     applyRelativeTypographyMarkers(el, getRelativeTypography(style, baseline.fontSize, baseline.fontWeight))
-    if (normalizedFontFamilies(style.fontFamily)[0] === primary) {
+    const families = normalizedFontFamilies(style.fontFamily)
+    if (families[0] === primary) {
       el.setAttribute(bodyTextInlineFollowFontAttribute, 'true')
-      el.setAttribute(bodyTextFontFallbackAttribute, getBodyTextFontFallback(style.fontFamily))
+      el.setAttribute(bodyTextFontFallbackAttribute, getBodyTextFontFallback(families))
     }
     for (const child of el.childNodes) {
       if (!isHTMLElement(child)) continue
@@ -245,15 +280,19 @@ function applyHeadingTypography(contents: Contents, root: HTMLElement, baseline:
   visit(root)
 }
 
+function getFontSizeRatio(style: { fontSize: string }, baselineFontSize: number | undefined) {
+  const fontSize = parseCssPixel(style.fontSize)
+  return baselineFontSize && fontSize !== undefined ? fontSize / baselineFontSize : undefined
+}
+
 function getRelativeTypography(
   style: { fontSize: string; fontWeight: string },
   baselineFontSize: number | undefined,
   baselineFontWeight: number | undefined,
 ) {
-  const fontSize = parseCssPixel(style.fontSize)
   const fontWeight = parseCssFontWeight(style.fontWeight)
   return {
-    fontSizeRatio: baselineFontSize && fontSize !== undefined ? fontSize / baselineFontSize : undefined,
+    fontSizeRatio: getFontSizeRatio(style, baselineFontSize),
     fontWeightOffset:
       baselineFontWeight !== undefined && fontWeight !== undefined ? fontWeight - baselineFontWeight : undefined,
   }
@@ -276,12 +315,10 @@ function applyBodyTextInlineTypographyMarkers(
   candidate: HTMLElement,
   marker: BodyTextMarker,
   opening: HTMLElement[],
+  primaryFont: string,
 ) {
+  if (candidate.childElementCount === 0) return
   const parentStyle = contents.window.getComputedStyle(candidate)
-  const fontContext = {
-    family: normalizeFontFamily(parentStyle.fontFamily),
-    attribute: marker.preserveFont ? bodyTextInlineSecondaryFontAttribute : bodyTextInlineFollowFontAttribute,
-  }
   const parentFontSize = parseCssPixel(parentStyle.fontSize)
   const parentFontWeight = parseCssFontWeight(parentStyle.fontWeight)
   // Cached paragraph ratios reconstruct the same section baseline in a fresh
@@ -295,20 +332,23 @@ function applyBodyTextInlineTypographyMarkers(
 
   walkBodyTextInlineElements(
     candidate,
-    fontContext,
-    (inline, parentContext) => {
+    marker.preserveFont && !marker.textInChildren ? undefined : primaryFont,
+    (inline, primary) => {
       const style = contents.window.getComputedStyle(inline)
       applyRelativeTypographyMarkers(inline, getRelativeTypography(style, baselineFontSize, baselineFontWeight))
-      const family = normalizeFontFamily(style.fontFamily)
-      // A different authored font starts a secondary subtree. Descendants keep
-      // that role even if they return to the paragraph's original font.
-      const attribute = family === parentContext.family ? parentContext.attribute : bodyTextInlineSecondaryFontAttribute
-      inline.setAttribute(bodyTextFontFallbackAttribute, getBodyTextFontFallback(style.fontFamily))
-      inline.setAttribute(attribute, 'true')
-      return { family, attribute }
+      return applyInlineFont(inline, style, primary)
     },
     opening,
   )
+}
+
+function applyInlineFont(el: HTMLElement, style: CSSStyleDeclaration, primary: string | undefined) {
+  const families = normalizedFontFamilies(style.fontFamily)
+  const matches = primary !== undefined && families.join(fontFamilySeparator) === primary
+  el.setAttribute(bodyTextFontFallbackAttribute, getBodyTextFontFallback(families))
+  el.setAttribute(matches ? bodyTextInlineFollowFontAttribute : bodyTextInlineSecondaryFontAttribute, 'true')
+  // Once an inline switches to a secondary font, its whole subtree stays secondary.
+  return matches ? primary : undefined
 }
 
 function walkBodyTextInlineElements<T>(
@@ -346,12 +386,7 @@ function normalizedFontFamilies(value: string) {
   )
 }
 
-function normalizeFontFamily(value: string) {
-  return normalizedFontFamilies(value).join(fontFamilySeparator)
-}
-
-function getBodyTextFontFallback(value: string): BodyTextFontFallback {
-  const families = normalizedFontFamilies(value)
+function getBodyTextFontFallback(families: string[]): BodyTextFontFallback {
   for (let index = families.length - 1; index >= 0; index--) {
     const family = families[index]
     if (family === 'sans-serif' || family === 'ui-sans-serif' || family === 'system-ui') return 'sans-serif'
@@ -400,9 +435,7 @@ function applyNoteTypographyMarkers(
       // Its ordinary child paragraphs remain eligible; paragraph layout stays authored.
       if (hasOwnText && !hasProtectedContent) {
         applyRelativeTypographyMarkers(el, getRelativeTypography(style, baselineFontSize, baselineFontWeight))
-        el.setAttribute(bodyTextFontFallbackAttribute, getBodyTextFontFallback(style.fontFamily))
-        const primary = normalizeFontFamily(style.fontFamily) === primaryFontFamily
-        el.setAttribute(primary ? bodyTextInlineFollowFontAttribute : bodyTextInlineSecondaryFontAttribute, 'true')
+        applyInlineFont(el, style, primaryFontFamily)
       }
       protectedSubtrees.set(el, hasProtectedContent)
       return hasProtectedContent
@@ -425,10 +458,17 @@ export function ensureNoteContentMarkers(document: Document) {
 
 interface BodyTextCandidate {
   rootStyle: CSSStyleDeclaration
-  fontFallback: BodyTextFontFallback
+  paragraphStyle?: CSSStyleDeclaration
+  textInChildren?: boolean
   index: number
   indentLayout?: IndentLayout
   groups: ReadableStyleGroup[]
+}
+
+interface WrappedParagraph {
+  element: HTMLElement
+  style: CSSStyleDeclaration
+  spans: BodyTextCandidate[]
 }
 
 interface BodyTextCluster {
@@ -601,17 +641,16 @@ function isNoteMarkerAnchor(el: HTMLElement) {
 }
 
 function getFirstMeaningfulChild(el: HTMLElement) {
-  return [...el.childNodes].find((node) => {
-    if (isHTMLElement(node)) return true
-    return hasNonWhitespaceText(node.textContent)
-  })
+  for (const node of el.childNodes) {
+    if (isHTMLElement(node) || hasNonWhitespaceText(node.textContent)) return node
+  }
 }
 
 function isHTMLElement(node: Node): node is HTMLElement {
   return node.nodeType === 1 && typeof (node as HTMLElement).tagName === 'string'
 }
 
-function createBodyTextSignature(el: HTMLElement, style: CSSStyleDeclaration) {
+function createBodyTextSignature(el: HTMLElement, style: CSSStyleDeclaration, layout = style) {
   return [
     el.tagName.toLowerCase(),
     style.fontFamily,
@@ -621,15 +660,15 @@ function createBodyTextSignature(el: HTMLElement, style: CSSStyleDeclaration) {
     style.lineHeight,
     style.color,
     style.backgroundColor,
-    style.textAlign,
-    style.textIndent,
-    style.marginLeft,
-    style.marginRight,
+    layout.textAlign,
+    layout.textIndent,
+    layout.marginLeft,
+    layout.marginRight,
   ].join('|')
 }
 
 function createBodyTextFontSignature(style: CSSStyleDeclaration) {
-  return normalizeFontFamily(style.fontFamily)
+  return normalizedFontFamilies(style.fontFamily).join(fontFamilySeparator)
 }
 
 const nonProseIndentSelector = [
@@ -697,9 +736,30 @@ interface ReadableStyleGroup {
   inline: boolean
 }
 
-function getReadableStyleGroups(contents: Contents, root: HTMLElement, rootStyle: CSSStyleDeclaration) {
-  const groups = new Map<string, ReadableStyleGroup>()
-  const rootFont = createBodyTextFontSignature(rootStyle)
+function getReadableStyleGroups(
+  contents: Contents,
+  root: HTMLElement,
+  rootStyle: CSSStyleDeclaration,
+  paragraph?: WrappedParagraph,
+) {
+  const inlineSpan = !paragraph && root.localName === 'span' && rootStyle.display !== 'block'
+  const signatureOf = (style: CSSStyleDeclaration) =>
+    createBodyTextSignature(paragraph?.element ?? root, style, paragraph?.style)
+  if (root.childElementCount === 0) {
+    const textLength = (root.textContent ?? '').replace(/\s+/g, '').length
+    return textLength ? [{ style: rootStyle, signature: signatureOf(rootStyle), textLength, inline: inlineSpan }] : []
+  }
+
+  let groups: Map<string, ReadableStyleGroup> | undefined
+  let rootFont: string | undefined
+  function matchesRoot(style: CSSStyleDeclaration) {
+    if (style === rootStyle) return true
+    if (style.fontSize !== rootStyle.fontSize || style.fontWeight !== rootStyle.fontWeight) return false
+    if (style.fontFamily === rootStyle.fontFamily) return true
+    rootFont ??= createBodyTextFontSignature(rootStyle)
+    return createBodyTextFontSignature(style) === rootFont
+  }
+
   const walk = (el: HTMLElement) => {
     if (el !== root && (el.matches(bodyTextCandidateSelector) || isInlineTypographyExcludedElement(el))) {
       return
@@ -713,19 +773,24 @@ function getReadableStyleGroups(contents: Contents, root: HTMLElement, rootStyle
       else if (isHTMLElement(child)) walk(child)
     }
     if (!ownLength) return
-    const sameTypography =
-      style.fontSize === rootStyle.fontSize &&
-      style.fontWeight === rootStyle.fontWeight &&
-      createBodyTextFontSignature(style) === rootFont
+    const sameTypography = matchesRoot(style)
     const groupStyle = sameTypography ? rootStyle : style
-    const signature = createBodyTextSignature(root, groupStyle)
+    const signature = signatureOf(groupStyle)
+    groups ??= new Map()
     const group = groups.get(signature) ?? { style: groupStyle, signature, textLength: 0, inline: !sameTypography }
     group.textLength += ownLength
     groups.set(signature, group)
   }
   walk(root)
+  if (!groups) return []
   const result = [...groups.values()]
-  if (root.localName === 'span' && rootStyle.display !== 'block') {
+  if (paragraph) {
+    // Prefer the span's own text over local emphasis. A text-free span
+    // wrapping e.g. a single bold run takes its typography from that run.
+    const own = result.find((group) => !group.inline)
+    return own ? [own] : result
+  }
+  if (inlineSpan) {
     for (const group of result) group.inline = true
     return result
   }
@@ -742,6 +807,50 @@ function getReadableStyleGroups(contents: Contents, root: HTMLElement, rootStyle
     ]
   }
   return result
+}
+
+function groupWrappedParagraph({ element, style, spans }: WrappedParagraph) {
+  const first = spans[0]
+  if (!first) return
+  const span = spans.length === 1 && first.groups.length === 1 ? first : mergeParagraphRuns(spans)
+  if (!span) return
+  const group = span.groups[0]!
+  group.inline = false
+  span.paragraphStyle = group.style
+  // A centered block inherits text-indent from the paragraph even when its own alignment differs.
+  if (spans.some(({ rootStyle }) => rootStyle.display === 'block' && rootStyle.textAlign.endsWith('center'))) return
+  span.indentLayout = getIndentLayout(element, style)
+}
+
+// Keep a marker on every span. Only the longest run of the dominant family
+// represents the paragraph in the chapter ranking.
+function mergeParagraphRuns(spans: BodyTextCandidate[]) {
+  type Family = { span: BodyTextCandidate; group: ReadableStyleGroup; length: number }
+  const families = new Map<string, Family>()
+  for (const span of spans) {
+    for (const group of span.groups) {
+      const family = createBodyTextFontSignature(group.style)
+      const entry = families.get(family)
+      if (!entry) {
+        families.set(family, { span, group, length: group.textLength })
+      } else {
+        entry.length += group.textLength
+        if (group.textLength > entry.group.textLength) {
+          entry.span = span
+          entry.group = group
+        }
+      }
+    }
+    span.groups.length = 0
+  }
+  let winner: Family | undefined
+  for (const entry of families.values()) {
+    if (!winner || entry.length > winner.length) winner = entry
+  }
+  if (!winner) return
+  winner.group.textLength = winner.length
+  winner.span.groups.push(winner.group)
+  return winner.span
 }
 
 function* rankParagraphStyles(candidates: BodyTextCandidate[]) {

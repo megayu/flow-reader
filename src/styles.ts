@@ -12,6 +12,7 @@ import {
   bodyTextIndentSelector,
   bodyTextInlineFollowFontAttribute,
   bodyTextInlineSecondaryFontAttribute,
+  bodyTextLayoutSelector,
   bodyTextPreserveFontAttribute,
   bodyTextSelector,
   createHiddenNoteContentSelector,
@@ -204,7 +205,7 @@ export function updateCustomStyle(
       ...bodyParagraphTypography
     } = bodyTypography
     if (keys(bodyParagraphTypography).length) {
-      css += `${bodyTextSelector} {
+      css += `${bodyTextLayoutSelector} {
         ${mapToCss(bodyParagraphTypography)}
       }`
     }

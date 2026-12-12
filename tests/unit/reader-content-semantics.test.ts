@@ -391,53 +391,47 @@ function testBodyParagraphOwnsReadableInlineTypography() {
 
 function testEmptyParagraphWrappersLeaveFontSelectionToTheirSpans() {
   const body = new FakeElement('body')
-  const wrappers = [
-    new FakeElement('span', {
-      style: {
-        fontFamily: 'PingFang SC',
-      },
-    }).append(
-      '这是由统一行内包装层承载的正文，阅读器字体应当覆盖包装层。',
-      new FakeElement('em', {
-        style: {
-          fontFamily: 'cursive',
-        },
-      }).append('局部异体字仍应保留。'),
-    ),
-    new FakeElement('span', {
-      style: {
-        fontFamily: 'PingFang SC',
-      },
-    }).append('这是第二段由统一行内包装层承载的正文。'),
-    new FakeElement('span', {
-      style: {
-        fontFamily: 'PingFang SC',
-      },
-    }).append('这是第三段由统一行内包装层承载的正文。'),
+  const main = { fontFamily: 'sans-serif', fontSize: '20px' }
+  const other = { fontFamily: 'cursive' }
+  const emphasis = new FakeElement('em', { style: other }).append('Aside')
+  const first = new FakeElement('span', { style: main }).append('a '.repeat(40), emphasis)
+  const start = new FakeElement('span', { style: main }).append('b'.repeat(30))
+  const end = new FakeElement('span', { style: { ...main, fontWeight: '700' } }).append('c'.repeat(30))
+  const quote = new FakeElement('span', { style: other }).append('d'.repeat(50))
+  const credit = new FakeElement('span', { style: { ...other, display: 'block' } }).append('e'.repeat(70))
+  const paragraphs = [
+    new FakeElement('p').append(first),
+    new FakeElement('p').append(start, quote, end, new FakeElement('sup').append('1')),
   ]
-  const paragraphs = wrappers.map((wrapper) =>
-    new FakeElement('p', {
-      className: 'main',
-      style: {
-        fontFamily: 'PingFang SC',
-      },
-    }).append(wrapper),
-  )
-  body.append(...paragraphs)
+  body.append(...paragraphs, new FakeElement('p').append(credit))
 
   const contents = createContents(body)
+  assert.strictEqual(getBodyTypographyBaseline(contents).fontSize, 20)
   ensureBodyTextMarkers(contents)
 
   paragraphs.forEach((paragraph) => assert.strictEqual(paragraph.getAttribute(bodyTextAttribute), null))
-  wrappers.forEach((wrapper) => {
+  for (const wrapper of [first, start, end]) {
     assert.strictEqual(wrapper.getAttribute(bodyTextAttribute), 'true')
-    assert.strictEqual(wrapper.getAttribute(bodyTextPreserveFontAttribute), 'true')
-  })
-  assert.strictEqual(
-    (wrappers[0]!.childNodes[1] as FakeElement).getAttribute(bodyTextInlineSecondaryFontAttribute),
-    'true',
-  )
+    assert.strictEqual(wrapper.getAttribute(bodyTextPreserveFontAttribute), null)
+  }
+  assert.strictEqual(end.getAttribute(bodyTextFontWeightOffsetAttribute), '300')
+  assert.strictEqual(quote.getAttribute(bodyTextPreserveFontAttribute), 'true')
+  assert.strictEqual(credit.getAttribute(bodyTextPreserveFontAttribute), 'true')
+  assert.strictEqual(emphasis.getAttribute(bodyTextInlineSecondaryFontAttribute), 'true')
+  assert.ok(paragraphs.every((paragraph) => paragraph.matches(bodyTextIndentSelector)))
 }
+
+test('the text inside a fully wrapped bold paragraph supplies and follows the primary font', () => {
+  const run = new FakeElement('b', {
+    style: { fontFamily: 'cursive', fontSize: '18px', fontWeight: '700' },
+  }).append('Continuous prose in a bold typeface.')
+  const body = new FakeElement('body').append(new FakeElement('p').append(new FakeElement('span').append(run)))
+  const contents = createContents(body)
+  ensureBodyTextMarkers(contents)
+  assert.strictEqual(run.getAttribute(bodyTextInlineFollowFontAttribute), 'true')
+  assert.strictEqual(run.getAttribute(bodyTextFontSizeRatioAttribute), '1')
+  assert.strictEqual(run.getAttribute(bodyTextFontWeightOffsetAttribute), '0')
+})
 
 function testLongInlineTextKeepsParagraphBaseline() {
   const body = new FakeElement('body')
@@ -579,6 +573,9 @@ function testIndentUsesFirstRankedProseInsteadOfMostCommonIndent() {
     styledParagraph('inset', 'A separated text block.', { marginInlineStart: '48px', textIndent: '32px' }),
     styledParagraph('main-1', prose, { textIndent: '32px' }),
     styledParagraph('main-2', prose, { textIndent: '32px' }),
+    styledParagraph('centered', '', { textIndent: '32px' }).append(
+      new FakeElement('span', { style: { display: 'block', textAlign: 'center' } }).append('Centered caption'),
+    ),
     styledParagraph('font-variant', 'A differently styled body paragraph.', {
       fontSize: '24px',
       fontWeight: '700',
