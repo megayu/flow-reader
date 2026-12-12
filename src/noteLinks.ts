@@ -45,12 +45,13 @@ export function resolveLinkedHrefPath(baseHref: string | undefined, linkedPath: 
 }
 
 export function sameHref(a: string | undefined, b: string | undefined) {
-  const na = normalizeHrefPath(a)
-  const nb = normalizeHrefPath(b)
+  return sameNormalizedHref(normalizeHrefPath(a), normalizeHrefPath(b))
+}
 
-  if (!na || !nb) return false
+export function sameNormalizedHref(a: string, b: string) {
+  if (!a || !b) return false
 
-  return na === nb || na.endsWith(`/${nb}`) || nb.endsWith(`/${na}`)
+  return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`)
 }
 
 export function findSectionByLinkedHref<T extends HrefSectionLike>(

@@ -12,7 +12,7 @@ import { type AnnotationColor, createAnnotationSpine } from '@/annotation'
 import { getBookDisplayTitle } from '@/book'
 import { IS_SERVER } from '@/env'
 import { openSupportedExternalUrl } from '@/externalLink'
-import { normalizeHrefPath, safeDecodeHref, sameHref } from '@/noteLinks'
+import { normalizeHrefPath, safeDecodeHref, sameHref, sameNormalizedHref } from '@/noteLinks'
 import {
   type BookTypographyOverrides,
   FONT_SIZE_MAX,
@@ -1017,10 +1017,7 @@ export class BookTab {
     if (this.sections) {
       if (hasKnownEndSection) {
         const start = loc.start
-        const activeNavItem = activeSection?.navitem ?? this.mapSectionToNavItem(activeSection?.href ?? start.href)
-        if (activeSection && activeNavItem) {
-          activeSection.navitem = activeNavItem
-        }
+        const activeNavItem = activeSection ? activeSection.navitem : this.mapSectionToNavItem(start.href)
         this.expandNavPath(activeNavItem)
       }
       void this.refreshVisibleNavItems(loc, activeSection, ++this.navRefreshGeneration)
@@ -1281,10 +1278,7 @@ export class BookTab {
 
       return (
         sectionsByHref.get(normalizedHref) ??
-        normalizedSections.find(
-          (entry) =>
-            entry.href && (entry.href.endsWith(`/${normalizedHref}`) || normalizedHref.endsWith(`/${entry.href}`)),
-        )?.section
+        normalizedSections.find((entry) => sameNormalizedHref(entry.href, normalizedHref))?.section
       )
     }
 
@@ -1342,8 +1336,15 @@ export class BookTab {
     if (!sectionHref || !sections) return
 
     const index = this.getSectionNavIndex(sections)
-    const section = sections.find((s) => s.href === sectionHref || sameHref(s.href, sectionHref))
-    if (!section || !index) return
+    if (!index) return
+    // An earlier suffix match takes precedence over a later literal match.
+    let target: string | undefined
+    const section = sections.find((candidate) => {
+      if (candidate.href === sectionHref) return true
+      target ??= normalizeHrefPath(sectionHref)
+      return sameNormalizedHref(normalizeHrefPath(candidate.href), target)
+    })
+    if (!section) return
 
     const exact = index.exactBySectionHref.get(section.href)
     if (exact) return exact
@@ -1463,6 +1464,9 @@ export class BookTab {
   sectionFromLocationPoint(point?: Pick<Location['start'], 'index' | 'href'>) {
     if (!point) return
 
+    const indexed = this.sections?.[point.index]
+    if (indexed && indexed.index === point.index) return indexed
+
     return (
       this.sections?.find((section) => section.index === point.index) ??
       this.sections?.find((section) => section.href === point.href) ??
@@ -1498,12 +1502,14 @@ export class BookTab {
       this.preferredSectionIndex === undefined
         ? undefined
         : visibleSections.find((section) => section.index === this.preferredSectionIndex)
-    const startSection = this.sectionFromLocationPoint(location.start)
-    const activeSection = preferredSection ?? startSection ?? visibleSections[0] ?? this.section
+    const activeSection =
+      preferredSection ?? this.sectionFromLocationPoint(location.start) ?? visibleSections[0] ?? this.section
 
     if (activeSection) {
-      markSectionRuntime(activeSection)
-      this.assignSectionNavItem(activeSection)
+      if (!visibleSections.includes(activeSection)) {
+        markSectionRuntime(activeSection)
+        this.assignSectionNavItem(activeSection)
+      }
       this.section = activeSection
     }
 
