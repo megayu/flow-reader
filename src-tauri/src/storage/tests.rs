@@ -53,11 +53,7 @@ fn imported_books_or_first_error(result: BookImportResult) -> Result<Vec<BookRec
 
 #[test]
 fn json_save_preserves_unrelated_staging_files() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-json-staging-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-json-staging");
     fs::create_dir_all(&root).unwrap();
     for durable in [false, true] {
         let path = root.join(if durable { "book.json" } else { "settings.json" });
@@ -78,11 +74,7 @@ fn json_save_preserves_unrelated_staging_files() {
 
 #[test]
 fn text_updates_validate_ranges_and_preserve_untouched_content() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-text-atomic-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-text-atomic");
     fs::create_dir_all(&root).unwrap();
     let path = root.join("source.txt");
     let previous = root.join("previous.txt");
@@ -142,11 +134,7 @@ fn text_updates_validate_ranges_and_preserve_untouched_content() {
 
 #[test]
 fn settings_update_honors_explicit_flush_policy() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-settings-flush-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-settings-flush-test");
     let storage = test_storage_with_books(&root, Vec::new());
     let path = settings_path(&root).unwrap();
     let settings = json!({"locale": "zh-CN"});
@@ -216,11 +204,7 @@ fn archive_publication_resolves_exact_names_before_decoded_candidates() {
 
 #[test]
 fn epub_access_rejects_compression_methods_the_application_cannot_read() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-compression-access-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-compression-access");
     fs::create_dir_all(&root).unwrap();
     let path = root.join("input.epub");
     for method in [0u16, 8, 12, 99] {
@@ -294,11 +278,7 @@ fn png_dimensions(bytes: &[u8]) -> (u32, u32) {
 
 #[test]
 fn book_cover_assets_bound_lossy_webp_dimensions_and_preserve_svg() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-cover-asset-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-cover-asset-test");
     let storage = test_storage_with_book(&root, test_library_book(BookSourceFormat::Epub));
     fs::create_dir_all(storage.book_dir("book")).unwrap();
 
@@ -480,11 +460,7 @@ fn test_library_book_with_id(id: &str, source_format: BookSourceFormat) -> Store
 
 #[test]
 fn folder_import_tags_reuse_existing_names_and_deduplicate_repeated_directories() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-folder-tag-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-folder-tag-test");
     fs::create_dir_all(&root).unwrap();
     let storage = test_storage_with_book(&root, test_library_book_with_id("book-a", BookSourceFormat::Epub));
     storage.inner.state.lock().unwrap().library.tags.push(LibraryTagRecord {
@@ -536,11 +512,7 @@ fn folder_import_tags_reuse_existing_names_and_deduplicate_repeated_directories(
 
 #[test]
 fn tag_management_operations_preserve_book_and_pin_references() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-tag-management-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-tag-management-test");
     fs::create_dir_all(&root).unwrap();
     let mut first = test_library_book_with_id("book-a", BookSourceFormat::Epub);
     first.tag_ids = vec!["tag-a".to_string(), "tag-b".to_string()];
@@ -1038,11 +1010,7 @@ fn failed_text_import_does_not_mutate_existing_library_record() {
 
 #[test]
 fn managed_text_source_adoption_does_not_rewrite_current_internal_content() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-text-adopt-source-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-text-adopt-source-test");
     let source = root.join("exported.txt");
     let content = b"Chapter 1\nExported content.\n";
     fs::create_dir_all(&root).unwrap();
@@ -1422,7 +1390,7 @@ fn use_referenced_import_sources(storage: &AppStorage) {
     });
 }
 
-fn write_minimal_epub_with_invalid_windows_entry(path: &Path) {
+fn begin_minimal_epub(path: &Path) -> (ZipWriter<fs::File>, SimpleFileOptions) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
     }
@@ -1445,6 +1413,11 @@ fn write_minimal_epub_with_invalid_windows_entry(path: &Path) {
         )
         .unwrap();
     writer.start_file("OEBPS/content.opf", deflated).unwrap();
+    (writer, deflated)
+}
+
+fn write_minimal_epub_with_invalid_windows_entry(path: &Path) {
+    let (mut writer, deflated) = begin_minimal_epub(path);
     writer
         .write_all(
             br#"<?xml version="1.0" encoding="UTF-8"?>
@@ -1493,28 +1466,7 @@ fn write_minimal_epub_with_invalid_windows_entry(path: &Path) {
 }
 
 fn write_minimal_epub_with_percent_encoded_cover(path: &Path, cover_bytes: &[u8]) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).unwrap();
-    }
-    let file = fs::File::create(path).unwrap();
-    let mut writer = ZipWriter::new(file);
-    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
-    writer.start_file("mimetype", stored).unwrap();
-    writer.write_all(b"application/epub+zip").unwrap();
-    writer.start_file("META-INF/container.xml", deflated).unwrap();
-    writer
-        .write_all(
-            br#"<?xml version="1.0" encoding="UTF-8"?>
-<container>
-  <rootfiles>
-    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-  </rootfiles>
-</container>"#,
-        )
-        .unwrap();
-    writer.start_file("OEBPS/content.opf", deflated).unwrap();
+    let (mut writer, deflated) = begin_minimal_epub(path);
     writer
         .write_all(
             br#"<?xml version="1.0" encoding="UTF-8"?>
@@ -1552,28 +1504,7 @@ fn write_minimal_epub_with_xhtml_cover_image(
     cover_media_type: &str,
     cover_bytes: &[u8],
 ) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).unwrap();
-    }
-    let file = fs::File::create(path).unwrap();
-    let mut writer = ZipWriter::new(file);
-    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
-    writer.start_file("mimetype", stored).unwrap();
-    writer.write_all(b"application/epub+zip").unwrap();
-    writer.start_file("META-INF/container.xml", deflated).unwrap();
-    writer
-        .write_all(
-            br#"<?xml version="1.0" encoding="UTF-8"?>
-<container>
-  <rootfiles>
-    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-  </rootfiles>
-</container>"#,
-        )
-        .unwrap();
-    writer.start_file("OEBPS/content.opf", deflated).unwrap();
+    let (mut writer, deflated) = begin_minimal_epub(path);
     writer
         .write_all(
             format!(
@@ -1621,28 +1552,7 @@ fn write_minimal_epub_with_xhtml_cover_image(
 }
 
 fn write_minimal_epub_with_first_image_spine_page(path: &Path, cover_bytes: &[u8]) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).unwrap();
-    }
-    let file = fs::File::create(path).unwrap();
-    let mut writer = ZipWriter::new(file);
-    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
-    writer.start_file("mimetype", stored).unwrap();
-    writer.write_all(b"application/epub+zip").unwrap();
-    writer.start_file("META-INF/container.xml", deflated).unwrap();
-    writer
-        .write_all(
-            br#"<?xml version="1.0" encoding="UTF-8"?>
-<container>
-  <rootfiles>
-    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-  </rootfiles>
-</container>"#,
-        )
-        .unwrap();
-    writer.start_file("OEBPS/content.opf", deflated).unwrap();
+    let (mut writer, deflated) = begin_minimal_epub(path);
     writer
         .write_all(
             br#"<?xml version="1.0" encoding="UTF-8"?>
@@ -2078,11 +1988,7 @@ fn normalizes_non_square_pixel_png_dimensions() {
 
 #[test]
 fn epub_materialization_repairs_plain_png_cover_when_another_resource_is_encrypted() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-encrypted-resource-cover-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-encrypted-resource-cover-test");
     let source = root.join("source.epub");
     let unpacked = root.join("unpacked");
     write_minimal_epub_with_xhtml_cover_image(
@@ -2393,11 +2299,7 @@ fn unpack_package_reuses_in_flight_task_for_same_book_revision() {
 fn stale_materialization_requests_do_not_recreate_book_content() {
     for format in [BookSourceFormat::Txt, BookSourceFormat::Epub] {
         for deleted in [false, true] {
-            let root = std::env::temp_dir().join(format!(
-                "flow-reader-stale-materialize-{}-{}",
-                std::process::id(),
-                SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-            ));
+            let root = temp_root("flow-reader-stale-materialize");
             fs::create_dir_all(&root).unwrap();
             let mut book = test_library_book(format);
             book.source_storage = SourceStorage::Referenced;
@@ -2617,11 +2519,7 @@ fn failed_flush_keeps_library_dirty_for_retry() {
 
 #[test]
 fn book_read_repairs_summary_from_committed_state_after_failed_library_flush() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-summary-repair-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-summary-repair");
     let mut book = test_library_book_with_id("reading-book", BookSourceFormat::Epub);
     book.cfi = Some("old-position".into());
     book.percentage = Some(0.2);
@@ -2706,11 +2604,7 @@ fn book_read_repairs_summary_from_committed_state_after_failed_library_flush() {
 
 #[test]
 fn partial_checkpoint_failure_keeps_committed_summaries_dirty() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-summary-partial-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-summary-partial");
     let storage = test_storage_with_books(
         &root,
         vec![
@@ -3365,11 +3259,7 @@ fn writes_image_index_cache_only_for_current_book_revision() {
 
 #[test]
 fn removes_only_obsolete_schema_cache_files() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-schema-cache-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-schema-cache-test");
     let book = test_library_book_with_id("book", BookSourceFormat::Epub);
     let storage = test_storage_with_book(&root, book.clone());
     let dir = storage.book_dir("book");
@@ -3412,11 +3302,7 @@ fn removes_only_obsolete_schema_cache_files() {
 
 #[test]
 fn edited_book_preserves_revision_independent_reading_metrics_cache() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-previous-cache-version-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-previous-cache-version-test");
     let mut previous = test_library_book(BookSourceFormat::Epub);
     previous.source_revision = 3;
     previous.revision = 2;
@@ -4138,11 +4024,7 @@ fn txt_replacement_streams_to_target_heading_when_previous_generated_heading_has
 #[test]
 fn first_word_count_reads_current_content_with_or_without_search_cache() {
     for use_search_cache in [false, true] {
-        let root = std::env::temp_dir().join(format!(
-            "flow-reader-current-word-count-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let root = temp_root("flow-reader-current-word-count");
         let book = test_library_book(BookSourceFormat::Epub);
         let storage = test_storage_with_book(&root, book.clone());
         let tasks = TaskService::default();
@@ -4216,11 +4098,7 @@ fn text_edits_persist_only_the_delta_of_an_existing_word_count() {
         ("甲1️⃣乙", "甲1️⃣乙", "1", "7", Some(100), Some(100)),
         ("👩<span>‍</span>💻", "‍", "‍", "", Some(100), Some(101)),
     ] {
-        let root = std::env::temp_dir().join(format!(
-            "flow-reader-edit-word-count-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let root = temp_root("flow-reader-edit-word-count");
         let mut book = test_library_book(BookSourceFormat::Epub);
         book.word_count = initial_count;
         let storage = test_storage_with_book(&root, book.clone());
@@ -4257,11 +4135,7 @@ fn text_edits_persist_only_the_delta_of_an_existing_word_count() {
 
 #[test]
 fn text_edit_succeeds_when_disposable_cache_refresh_fails() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-edit-cache-failure-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-edit-cache-failure");
     let book = test_library_book(BookSourceFormat::Epub);
     let storage = test_storage_with_book(&root, book.clone());
     let book_dir = storage.book_dir("book");
@@ -4313,11 +4187,7 @@ fn text_edit_succeeds_when_disposable_cache_refresh_fails() {
 #[test]
 fn failed_text_edit_restores_content_and_revision_before_retry() {
     for replacement in ["新名", "新的名称"] {
-        let root = std::env::temp_dir().join(format!(
-            "flow-reader-edit-rollback-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let root = temp_root("flow-reader-edit-rollback");
         let mut book = test_library_book(BookSourceFormat::Txt);
         book.metadata = json!({ "sourceEncodingId": "utf-8" });
         let original_book = book.clone();
@@ -4813,11 +4683,7 @@ fn exports_epub_reuses_original_entries_and_rewrites_changed_files() {
 
 #[test]
 fn reused_epub_entries_preserve_legacy_names_and_non_ascii_comments() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-export-comments-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-export-comments");
     fs::create_dir_all(&root).unwrap();
     for legacy_name in [false, true] {
         let name = if legacy_name { "OEBPS/x.bin" } else { "OEBPS/asset.bin" };
@@ -5136,11 +5002,7 @@ fn assert_minified_large_ncx_anchored_spine_section_normalizes(
 
 #[test]
 fn book_content_mode_switches_preserve_content_and_files() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-content-mode-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-content-mode-test");
     let mut book = test_library_book(BookSourceFormat::Epub);
     book.editable = false;
     let storage = test_storage_with_book(&root, book);
@@ -5234,11 +5096,7 @@ fn book_content_mode_switches_preserve_content_and_files() {
 
 #[test]
 fn referenced_mode_switch_writes_only_the_defined_source_path_and_preserves_editable_content_on_failure() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-referenced-mode-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-referenced-mode-test");
     let source_dir = root.join("defined-source");
     let source = source_dir.join("defined.epub");
     write_minimal_epub_file(&source, "Referenced Mode", "original");
@@ -5327,11 +5185,7 @@ fn referenced_mode_switch_writes_only_the_defined_source_path_and_preserves_edit
 #[test]
 fn mode_switch_restores_source_unpacked_and_book_when_library_flush_fails() {
     for resolution in [BookModeSwitchResolution::Overwrite, BookModeSwitchResolution::Adopt] {
-        let root = std::env::temp_dir().join(format!(
-            "flow-reader-mode-rollback-test-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let root = temp_root("flow-reader-mode-rollback-test");
         let source = root.join("defined.epub");
         write_minimal_epub_file(&source, "Rollback", "original");
         let original_source = fs::read(&source).unwrap();
@@ -5376,11 +5230,7 @@ fn mode_switch_restores_source_unpacked_and_book_when_library_flush_fails() {
 
 #[test]
 fn importing_the_latest_managed_epub_export_adopts_it_without_losing_editable_content() {
-    let root = std::env::temp_dir().join(format!(
-        "flow-reader-epub-export-adoption-test-{}-{}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
+    let root = temp_root("flow-reader-epub-export-adoption-test");
     let source = root.join("original.epub");
     write_minimal_epub_file(&source, "Export Adoption", "original");
     let storage = test_storage_with_books(&root, Vec::new());
