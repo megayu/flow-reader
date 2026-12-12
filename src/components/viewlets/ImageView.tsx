@@ -61,7 +61,6 @@ interface ImageAssetLookup {
 }
 
 interface VirtualImageSection {
-  index: number
   section: ImageSection
   start: number
 }
@@ -149,10 +148,6 @@ function sectionKey(section: ISection) {
   return section.href
 }
 
-function estimatedImageSectionHeight(section: ImageSection, expanded: boolean) {
-  return expanded ? LIST_ITEM_SIZE + section.images.length * IMAGE_SECTION_ESTIMATED_THUMBNAIL_HEIGHT : LIST_ITEM_SIZE
-}
-
 function useVirtualImageSections(sections: ImageSection[], expandedKeys: ReadonlySet<string>) {
   const { outerRef, updateViewport, viewport } = useScrollViewport()
   const measuredHeights = useRef<Map<string, number> | null>(null)
@@ -166,32 +161,30 @@ function useVirtualImageSections(sections: ImageSection[], expandedKeys: Readonl
 
   void measureRevision
 
-  const layoutItems: VirtualImageSection[] = []
+  const overscan = IMAGE_LIST_OVERSCAN * LIST_ITEM_SIZE
+  const start = viewport.scrollTop - overscan
+  const end = viewport.scrollTop + viewport.height + overscan
+  const visibleItems: VirtualImageSection[] = []
   let totalSize = 0
 
-  sections.forEach((section, index) => {
-    const key = sectionKey(section.section)
-    const expanded = expandedKeys.has(key)
-    const measured = measuredHeights.current?.get(key)
-    const height = expanded ? (measured ?? estimatedImageSectionHeight(section, expanded)) : LIST_ITEM_SIZE
-
-    layoutItems.push({
-      index,
-      section,
-      start: totalSize,
-    })
-    totalSize += height
-  })
-
-  const start = Math.max(0, viewport.scrollTop)
-  const end = start + viewport.height
-  const overscan = IMAGE_LIST_OVERSCAN * LIST_ITEM_SIZE
-  const visibleItems = layoutItems.filter((item, index) => {
-    const next = layoutItems[index + 1]
-    const itemEnd = next?.start ?? totalSize
-
-    return itemEnd >= start - overscan && item.start <= end + overscan
-  })
+  if (!expandedKeys.size) {
+    // Include the row whose bottom touches the overscan boundary.
+    const first = Math.max(0, Math.ceil(start / LIST_ITEM_SIZE) - 1)
+    for (let i = first; i < sections.length && i * LIST_ITEM_SIZE <= end; i++) {
+      visibleItems.push({ section: sections[i]!, start: i * LIST_ITEM_SIZE })
+    }
+    totalSize = sections.length * LIST_ITEM_SIZE
+  } else {
+    for (const section of sections) {
+      const key = sectionKey(section.section)
+      const height = expandedKeys.has(key)
+        ? (measuredHeights.current.get(key) ??
+          LIST_ITEM_SIZE + section.images.length * IMAGE_SECTION_ESTIMATED_THUMBNAIL_HEIGHT)
+        : LIST_ITEM_SIZE
+      if (totalSize + height >= start && totalSize <= end) visibleItems.push({ section, start: totalSize })
+      totalSize += height
+    }
+  }
 
   const setMeasuredHeight = useCallback((key: string, height: number) => {
     const next = Math.max(LIST_ITEM_SIZE, Math.ceil(height))
@@ -286,14 +279,22 @@ const ImagePane: React.FC<ImagePaneProps> = ({ mode, onModeChange }) => {
     }
   }, [canLoadImages, imageIndexRetryCount, liveSections, tab, revision, sourceRevision, indexReady])
 
-  let totalImageCount = 0
-  const sections = liveSections.flatMap((section): ImageSection[] => {
-    const entries = section.images
-    totalImageCount += entries.length
-    const images = mode === 'all' ? entries : entries.filter((image) => !image.hiddenByDefault)
-    return images.length ? [{ images, section }] : []
-  })
-  const visibleImageCount = sections.reduce((count, section) => count + section.images.length, 0)
+  const { sections, totalImageCount, visibleImageCount } = useMemo(() => {
+    const sections: ImageSection[] = []
+    let totalImageCount = 0
+    let visibleImageCount = 0
+    if (indexReady) {
+      for (const section of liveSections) {
+        const entries = section.images
+        totalImageCount += entries.length
+        const images = mode === 'all' ? entries : entries.filter((image) => !image.hiddenByDefault)
+        if (!images.length) continue
+        visibleImageCount += images.length
+        sections.push({ images, section })
+      }
+    }
+    return { sections, totalImageCount, visibleImageCount }
+  }, [indexReady, liveSections, mode])
   const { outerRef, scrollbar, setMeasuredHeight, totalSize, visibleItems } = useVirtualImageSections(
     sections,
     expandedKeys,
