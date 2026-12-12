@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::{
     any::Any,
     collections::HashMap,
@@ -217,6 +215,7 @@ struct IoWriterConfig {
     overridden: bool,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum IoVolumeClass {
     FastLocal,
@@ -282,10 +281,6 @@ impl TaskService {
     pub(crate) fn cancel_background(&self) {
         self.inner.background_cancel_epoch.fetch_add(1, Ordering::SeqCst);
         self.inner.background.notify_all();
-    }
-
-    pub(crate) fn set_io_writer_limit(&self, max: usize) {
-        self.inner.io.set_max(max.clamp(1, MAX_IO_WRITERS));
     }
 
     pub(crate) fn io_writer_limit(&self) -> usize {
@@ -411,16 +406,6 @@ impl TaskService {
     ) -> Result<T, String> {
         self.ensure_accepting(_priority)?;
         let _permit = self.inner.cpu.acquire()?;
-        task()
-    }
-
-    pub(crate) fn run_io<T>(
-        &self,
-        _priority: TaskPriority,
-        task: impl FnOnce() -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.ensure_accepting(_priority)?;
-        let _permit = self.inner.io.acquire()?;
         task()
     }
 
@@ -606,16 +591,8 @@ impl Drop for IoBytesPermit<'_> {
     }
 }
 
-fn initial_io_writer_limit() -> usize {
-    initial_io_writer_config().limit
-}
-
 fn initial_io_writer_config() -> IoWriterConfig {
     io_writer_config_from_input(env::var(IO_WRITERS_ENV).ok().as_deref())
-}
-
-fn normalize_io_writer_limit(input: Option<&str>) -> usize {
-    io_writer_config_from_input(input).limit
 }
 
 fn io_writer_config_from_input(input: Option<&str>) -> IoWriterConfig {
@@ -1027,12 +1004,12 @@ mod tests {
 
     #[test]
     fn io_writer_configuration_enforces_conservative_bounds() {
-        assert_eq!(super::normalize_io_writer_limit(None), 1);
-        assert_eq!(super::normalize_io_writer_limit(Some("")), 1);
-        assert_eq!(super::normalize_io_writer_limit(Some("0")), 1);
-        assert_eq!(super::normalize_io_writer_limit(Some("2")), 2);
-        assert_eq!(super::normalize_io_writer_limit(Some("99")), 4);
-        assert_eq!(super::normalize_io_writer_limit(Some("invalid")), 1);
+        assert_eq!(super::io_writer_config_from_input(None).limit, 1);
+        assert_eq!(super::io_writer_config_from_input(Some("")).limit, 1);
+        assert_eq!(super::io_writer_config_from_input(Some("0")).limit, 1);
+        assert_eq!(super::io_writer_config_from_input(Some("2")).limit, 2);
+        assert_eq!(super::io_writer_config_from_input(Some("99")).limit, 4);
+        assert_eq!(super::io_writer_config_from_input(Some("invalid")).limit, 1);
         assert_eq!(
             super::io_writer_limit_for_volume_class(super::IoVolumeClass::FastLocal),
             2
@@ -1058,16 +1035,8 @@ mod tests {
         assert_eq!(defaulted.limit, 1);
         assert!(!defaulted.overridden);
 
-        let service = TaskService::default();
-
-        service.set_io_writer_limit(3);
+        let service = TaskService::with_io_writer_config(configured);
         assert_eq!(service.io_writer_limit(), 3);
-
-        service.set_io_writer_limit(99);
-        assert_eq!(service.io_writer_limit(), 4);
-
-        service.set_io_writer_limit(0);
-        assert_eq!(service.io_writer_limit(), 1);
     }
 
     #[test]
