@@ -169,7 +169,7 @@ export function mergeLibraryTags(tags: LibraryTagRecord[], extraTags: LibraryTag
     byId.set(tag.id, tag)
   })
 
-  return Array.from(byId.values()).sort((a, b) => bookCollator.compare(a.name, b.name))
+  return Array.from(byId.values())
 }
 
 export function sortBooks(books: BookRecord[], field: LibrarySortField, direction: LibrarySortDirection) {

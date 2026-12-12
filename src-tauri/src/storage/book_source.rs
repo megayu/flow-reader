@@ -424,10 +424,7 @@ pub(super) fn inspect_and_store_book_content_access(
 const BOOK_SOURCE_MISSING_ERROR: &str = "BOOK_SOURCE_MISSING";
 const BOOK_SOURCE_UNREADABLE_ERROR: &str = "BOOK_SOURCE_UNREADABLE";
 
-pub(super) fn source_path_status(path: Option<&Path>) -> BookSourceStatus {
-    let Some(path) = path else {
-        return BookSourceStatus::Missing;
-    };
+fn source_path_status(path: &Path) -> BookSourceStatus {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => BookSourceStatus::Available,
         Ok(_) => BookSourceStatus::Unreadable,
@@ -446,52 +443,45 @@ pub(super) fn source_status_error(status: BookSourceStatus) -> Option<&'static s
 
 pub(super) fn available_book_source_path(storage: &AppStorage, book: &StoredBook) -> Result<PathBuf, String> {
     let path = match book.source_storage {
-        SourceStorage::Managed => Some(storage.book_dir(&book.id).join(match book.source_format {
+        SourceStorage::Managed => storage.book_dir(&book.id).join(match book.source_format {
             BookSourceFormat::Epub => BOOK_FILE,
             BookSourceFormat::Txt => SOURCE_TEXT_FILE,
-        })),
-        SourceStorage::Referenced => Some(book.source_path.clone()),
+        }),
+        SourceStorage::Referenced => book.source_path.clone(),
     };
-    let status = source_path_status(path.as_deref());
+    let status = source_path_status(&path);
     if let Some(error) = source_status_error(status) {
         return Err(error.to_string());
     }
-    let path = path.expect("available source status requires a file path");
     Ok(path)
-}
-
-pub(super) fn referenced_archive_source_status(book: &StoredBook) -> BookSourceStatus {
-    source_path_status(Some(book.source_path.as_path()))
 }
 
 pub(super) fn check_book_source_statuses_impl(
     storage: &AppStorage,
     ids: Vec<String>,
 ) -> Result<Vec<BookSourceStatusRecord>, String> {
-    let books = {
+    let sources = {
         let state = storage.lock_state()?;
+        let mut paths = HashMap::new();
+        for book in &state.library.books {
+            if book.scope == BookScope::Library
+                && book.source_storage == SourceStorage::Referenced
+                && book.source_format == BookSourceFormat::Epub
+                && !book.editable
+            {
+                paths.entry(book.id.as_str()).or_insert(book.source_path.as_path());
+            }
+        }
         ids.into_iter()
-            .filter_map(|id| {
-                state
-                    .library
-                    .books
-                    .iter()
-                    .find(|book| book.id == id && book.scope == BookScope::Library)
-                    .cloned()
-            })
+            .filter_map(|id| paths.get(id.as_str()).map(|path| (id, path.to_path_buf())))
             .collect::<Vec<_>>()
     };
 
-    Ok(books
+    Ok(sources
         .into_iter()
-        .filter(|book| {
-            book.source_storage == SourceStorage::Referenced
-                && book.source_format == BookSourceFormat::Epub
-                && !book.editable
-        })
-        .map(|book| {
-            let status = referenced_archive_source_status(&book);
-            BookSourceStatusRecord { id: book.id, status }
+        .map(|(id, path)| BookSourceStatusRecord {
+            id,
+            status: source_path_status(&path),
         })
         .collect())
 }

@@ -90,17 +90,6 @@ function updateCachedBook(id: string, changes: Partial<BookRecord>) {
   if (book) Object.assign(book, changes)
 }
 
-function getCachedBooks(ids: string[]): BookRecord[] {
-  if (!ids.length || !booksCache?.length) return []
-  if (ids.length === 1) {
-    const book = booksCache.find((book) => book.id === ids[0])
-    return book ? [book] : []
-  }
-
-  const selected = new Set(ids)
-  return booksCache.filter((book) => selected.has(book.id))
-}
-
 function cacheBooks(books: BookRecord[]) {
   booksCache = books.filter((book) => book.scope === 'library').map(stripBookState)
 }
@@ -480,12 +469,19 @@ export const db = {
           readingStatus,
         }),
       )
-      const books = getCachedBooks(ids).flatMap((book) =>
-        book.readingStatus !== readingStatus
-          ? [{ ...book, readingStatus, updatedAt: Math.max(book.updatedAt ?? 0, updatedAt) }]
-          : [],
-      )
-      upsertCachedBooks(books)
+      if (booksCache && ids.length) {
+        const remaining = new Set(ids)
+        let next: BookRecord[] | undefined
+        for (const [index, book] of booksCache.entries()) {
+          if (!remaining.delete(book.id)) continue
+          if (book.readingStatus !== readingStatus) {
+            next ??= booksCache.slice()
+            next[index] = { ...book, readingStatus, updatedAt: Math.max(book.updatedAt ?? 0, updatedAt) }
+          }
+          if (!remaining.size) break
+        }
+        if (next) booksCache = next
+      }
       notify('books')
     },
     updateTags(

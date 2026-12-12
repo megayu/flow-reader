@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import { cleanBookText, getBookDisplayTitle } from '../book'
 import { Button as UiButton } from '../components/ui/button'
@@ -37,9 +37,8 @@ interface TemporaryLibraryTagRecord extends LibraryTagRecord {
 }
 
 interface TagSelectionEditorProps {
-  onSelectTag: (tagId: string) => void
+  onChangeTag: (tagId: string, action: 'select' | 'toggle') => void
   onTemporaryTagsChange: React.Dispatch<React.SetStateAction<TemporaryLibraryTagRecord[]>>
-  onToggleTag: (tagId: string) => void
   partialTagIds?: Set<string>
   selectedTagIds: Set<string>
   tags: LibraryTagRecord[]
@@ -47,9 +46,8 @@ interface TagSelectionEditorProps {
 }
 
 const TagSelectionEditor: React.FC<TagSelectionEditorProps> = ({
-  onSelectTag,
+  onChangeTag,
   onTemporaryTagsChange,
-  onToggleTag,
   partialTagIds,
   selectedTagIds,
   tags,
@@ -71,7 +69,7 @@ const TagSelectionEditor: React.FC<TagSelectionEditorProps> = ({
 
     const existing = visibleTags.find((tag) => sameLibraryTagName(tag.name, cleanName))
     if (existing) {
-      onSelectTag(existing.id)
+      onChangeTag(existing.id, 'select')
       setNewTagName('')
       return
     }
@@ -84,8 +82,8 @@ const TagSelectionEditor: React.FC<TagSelectionEditorProps> = ({
       temporary: true,
     }
 
-    onTemporaryTagsChange((current) => mergeLibraryTags(current, [tag]) as TemporaryLibraryTagRecord[])
-    onSelectTag(tag.id)
+    onTemporaryTagsChange((current) => [...current, tag])
+    onChangeTag(tag.id, 'select')
     setNewTagName('')
   }
 
@@ -134,7 +132,7 @@ const TagSelectionEditor: React.FC<TagSelectionEditorProps> = ({
                 label={tag.name}
                 pinned={state !== 'partial' && pinnedTagIds.has(tag.id)}
                 aria-pressed={state === 'partial' ? 'mixed' : state === 'selected'}
-                onClick={() => onToggleTag(tag.id)}
+                onClick={() => onChangeTag(tag.id, 'toggle')}
               />
             )
           })}
@@ -145,7 +143,8 @@ const TagSelectionEditor: React.FC<TagSelectionEditorProps> = ({
 }
 
 function getTagSelection(target: BookRecord | BookRecord[], tags: LibraryTagRecord[]) {
-  if (!Array.isArray(target)) return { selected: new Set(target.tagIds ?? []), partial: new Set<string>() }
+  if (!Array.isArray(target))
+    return { selected: new Set(uniqueStringValues(target.tagIds ?? [])), partial: new Set<string>() }
   const counts = new Map<string, number>()
   for (const book of target) {
     for (const id of new Set(book.tagIds)) counts.set(id, (counts.get(id) ?? 0) + 1)
@@ -192,53 +191,22 @@ export const TagsDialog: React.FC<TagsDialogProps> = ({ target, onClose, tags })
   const books = Array.isArray(target) ? target : [target]
   const t = useTranslation()
   const notifyError = useNotifyError()
-  const [{ selected: initialSelectedTagIds, partial: initialPartialTagIds }] = useState(() =>
-    Array.isArray(target)
-      ? getTagSelection(target, tags)
-      : { selected: new Set(uniqueStringValues(target.tagIds ?? [])), partial: new Set<string>() },
-  )
-  const [selectedTagIds, setSelectedTagIds] = useState(() => new Set(initialSelectedTagIds))
-  const [partialTagIds, setPartialTagIds] = useState(() => new Set(initialPartialTagIds))
+  const [initial] = useState(() => getTagSelection(target, tags))
+  const [{ selected: selectedTagIds, partial: partialTagIds }, setSelection] = useState(initial)
   const [temporaryTags, setTemporaryTags] = useState<TemporaryLibraryTagRecord[]>([])
-  const canSave =
-    !sameStringSet(selectedTagIds, initialSelectedTagIds) || !sameStringSet(partialTagIds, initialPartialTagIds)
+  const canSave = !sameStringSet(selectedTagIds, initial.selected) || !sameStringSet(partialTagIds, initial.partial)
 
-  const toggleTag = useCallback((tagId: string) => {
-    setSelectedTagIds((current) => {
-      const next = new Set(current)
-      if (next.has(tagId)) {
-        next.delete(tagId)
-      } else {
-        next.add(tagId)
-      }
-
-      return next
+  const changeTag = (tagId: string, action: 'select' | 'toggle') => {
+    setSelection((current) => {
+      if (action === 'select' && current.selected.has(tagId)) return current
+      const selected = new Set(current.selected)
+      if (selected.has(tagId)) selected.delete(tagId)
+      else selected.add(tagId)
+      const partial = new Set(current.partial)
+      partial.delete(tagId)
+      return { selected, partial }
     })
-    setPartialTagIds((current) => {
-      if (!current.has(tagId)) return current
-
-      const next = new Set(current)
-      next.delete(tagId)
-      return next
-    })
-  }, [])
-
-  const selectTag = useCallback((tagId: string) => {
-    setSelectedTagIds((current) => {
-      if (current.has(tagId)) return current
-
-      const next = new Set(current)
-      next.add(tagId)
-      return next
-    })
-    setPartialTagIds((current) => {
-      if (!current.has(tagId)) return current
-
-      const next = new Set(current)
-      next.delete(tagId)
-      return next
-    })
-  }, [])
+  }
 
   const apply = async () => {
     if (!books.length || !canSave) return
@@ -274,8 +242,7 @@ export const TagsDialog: React.FC<TagsDialogProps> = ({ target, onClose, tags })
           temporaryTags={temporaryTags}
           selectedTagIds={selectedTagIds}
           partialTagIds={partialTagIds}
-          onToggleTag={toggleTag}
-          onSelectTag={selectTag}
+          onChangeTag={changeTag}
           onTemporaryTagsChange={setTemporaryTags}
         />
         <DialogFooter>

@@ -615,16 +615,27 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
           const current = tagStore.get(id)
           if (!current) return null
           const name = normalizeName(args?.name ?? current.name)
-          if (!name) return current
+          if (!name) return null
 
           const duplicate = Array.from(tagStore.values()).find(
             (tag) => tag.id !== id && tag.name.toLowerCase() === name.toLowerCase(),
           )
-          if (duplicate) return current
+          if (duplicate) return null
 
           const updated = { ...current, name, updatedAt: Date.now() }
           tagStore.set(id, updated)
           return updated
+        }
+        if (command === 'update_book_reading_status') {
+          const readingStatus = (args?.readingStatus ?? null) as BookRecord['readingStatus']
+          const updatedAt = Date.now()
+          for (const id of Array.isArray(args?.ids) ? args.ids : []) {
+            const book = bookStore.get(String(id))
+            if (book?.scope === 'library' && (book.readingStatus ?? null) !== readingStatus) {
+              bookStore.set(book.id, { ...book, readingStatus, updatedAt })
+            }
+          }
+          return null
         }
         if (command === 'delete_tags' || command === 'merge_tags' || command === 'update_book_tags') {
           const ids = new Set(Array.isArray(args?.ids) ? args.ids.map(String).filter(Boolean) : [])
