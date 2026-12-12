@@ -2411,10 +2411,6 @@ interface BookContentEditPatch {
   textNode?: Text
 }
 
-function setTabRuntimeActive(tab: BookTab | undefined, active: boolean) {
-  tab?.setActive(active)
-}
-
 export function completeTabOpen(opening: BookTab | Promise<BookTab>, onOpened: () => void) {
   if (opening instanceof Promise) {
     void opening.then(onOpened).catch(console.error)
@@ -2456,7 +2452,7 @@ export class Reader {
   }
 
   private setSelectedRuntimeActive(active: boolean) {
-    setTabRuntimeActive(this.focusedBookTab, active)
+    this.focusedBookTab?.setActive(active)
   }
 
   private detachTab(index: number) {
@@ -2467,7 +2463,7 @@ export class Reader {
 
     const paneIndex = this.paneTabs.findIndex((item) => item.id === tab.id)
     if (paneIndex > -1) this.paneTabs.splice(paneIndex, 1)
-    setTabRuntimeActive(tab, false)
+    tab.setActive(false)
     if (wasSelected) {
       this.selectedIndex = updateIndex(this.tabs, index)
       this.setSelectedRuntimeActive(true)
@@ -2481,7 +2477,7 @@ export class Reader {
     if (!activate && this.selectedIndex >= 0) {
       this.tabs.push(tab)
       this.paneTabs.push(tab)
-      setTabRuntimeActive(tab, false)
+      tab.setActive(false)
       return tab
     }
 
@@ -2489,7 +2485,7 @@ export class Reader {
     this.selectedIndex += 1
     this.tabs.splice(this.selectedIndex, 0, tab)
     this.paneTabs.push(tab)
-    setTabRuntimeActive(tab, true)
+    tab.setActive(true)
     this.refreshImageResourceActivity()
     return tab
   }
@@ -2553,10 +2549,6 @@ export class Reader {
   moveSelectedTab(delta: -1 | 1) {
     const toIndex = this.selectedIndex + delta
     this.moveTab(this.selectedIndex, toIndex)
-  }
-
-  openBookTab(book: BookRecord) {
-    return this.addTab(book)
   }
 
   openBookFromLibrary(bookId: string, options?: { activate?: boolean }) {
@@ -2671,10 +2663,6 @@ export class Reader {
     return this.removeTab(this.selectedIndex)
   }
 
-  closeAllTabs() {
-    return this.clear()
-  }
-
   closeBookTab(bookId: string) {
     const located = this.findBookTab(bookId)
     if (located) return this.removeTab(located.tabIndex)
@@ -2764,7 +2752,7 @@ export class Reader {
     return Promise.all(tasks).then(() => promotedBookIds)
   }
 
-  clear() {
+  closeAllTabs() {
     const tabs = [...this.tabs]
     while (this.tabs.length) this.detachTab(this.tabs.length - 1)
     return Promise.all(tabs.map((tab) => this.disposeDetachedTab(tab)))

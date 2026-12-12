@@ -1,7 +1,5 @@
-import { useEffect } from 'react'
 import { create } from 'zustand'
 
-import { IS_SERVER } from '@/env'
 import { isAppLocale, resolveSystemLocale } from '@/locales'
 import { normalizeUiFontSize } from '@/styles/ui'
 
@@ -356,11 +354,6 @@ export function useSettings() {
   const settings = useAppStore((state) => state.settings)
   const setSettings = useAppStore((state) => state.setSettings)
 
-  useEffect(() => {
-    if (IS_SERVER) return
-    void loadSettings()
-  }, [])
-
   return [settings, setSettings] as const
 }
 
@@ -368,26 +361,11 @@ export function useSettingsLocale() {
   const locale = useAppStore((state) => state.settings.locale)
   const setSettings = useAppStore((state) => state.setSettings)
 
-  useEffect(() => {
-    if (IS_SERVER) return
-    void loadSettings()
-  }, [])
-
   return [locale, setSettings] as const
 }
 
 export function useSettingsReady() {
-  const ready = useAppStore((state) => state.settingsReady)
-
-  useEffect(() => {
-    if (IS_SERVER || ready) return
-    // Startup waits for settings before it can show the library or restore a tab.
-    void loadSettings().catch(() => {
-      void loadSettings()
-    })
-  }, [ready])
-
-  return ready
+  return useAppStore((state) => state.settingsReady)
 }
 
 export function getTypographyDefaults({ typography, spread, textAlign } = useAppStore.getState().settings) {

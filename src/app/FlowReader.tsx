@@ -8,8 +8,8 @@ import { NotificationProvider } from '../components/ui/notification'
 import { TooltipProvider } from '../components/ui/tooltip'
 import { loadDevtoolsShortcutEnabled, toggleDevtools } from '../devtools'
 import { isGlobalKeyboardShortcutBlocked } from '../keyboard'
-
-import App from './App'
+import { LibraryPage } from '../library/LibraryPage'
+import { loadSettings } from '../state'
 
 function useDevtoolsShortcut() {
   useEffect(() => {
@@ -44,6 +44,12 @@ function useDevtoolsShortcut() {
 
 export function FlowReader() {
   useDevtoolsShortcut()
+  useEffect(() => {
+    // loadSettings logs each failure and clears the shared promise before this retry.
+    void loadSettings().catch(() => {
+      void loadSettings()
+    })
+  }, [])
 
   return (
     <>
@@ -52,7 +58,7 @@ export function FlowReader() {
         <UpdaterProvider>
           <TooltipProvider>
             <Layout>
-              <App />
+              <LibraryPage />
             </Layout>
           </TooltipProvider>
         </UpdaterProvider>

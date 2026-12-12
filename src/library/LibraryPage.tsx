@@ -267,7 +267,6 @@ export function LibraryPage() {
   const libraryReturnStateRef = useRef<LibraryReturnState | undefined>(undefined)
   const viewModeRef = useRef(viewMode)
   const openedFromNativeRef = useRef(false)
-  const nativeOpenReadyRef = useRef(false)
   const nativeOpenSetupPromiseRef = useRef<ReturnType<typeof setupNativeOpenFiles>>(undefined)
   const nativeOpenCleanupRef = useRef<() => void>(undefined)
   const deepLinkSetupPromiseRef = useRef<Promise<Awaited<ReturnType<typeof setupDeepLinks>> | void>>(undefined)
@@ -321,7 +320,7 @@ export function LibraryPage() {
       if (!openAfterImport || !books.length) return
 
       selectDroppedBooksToAutoOpen(books).forEach((book) => {
-        completeTabOpen(reader.openBookTab(book), () => setViewMode('reader'))
+        completeTabOpen(reader.addTab(book), () => setViewMode('reader'))
       })
     },
     [setViewMode],
@@ -441,7 +440,7 @@ export function LibraryPage() {
   }, [notify, t])
 
   const tryRestoreStartupSession = useEffectEvent(() => {
-    if (!settingsReady || !nativeOpenReadyRef.current || startupRestoreStartedRef.current) {
+    if (startupRestoreStartedRef.current) {
       return
     }
 
@@ -465,7 +464,7 @@ export function LibraryPage() {
       .then((book) => {
         if (!book || reader.tabs.length) return
 
-        completeTabOpen(reader.openBookTab(book), () => setViewMode('reader'))
+        completeTabOpen(reader.addTab(book), () => setViewMode('reader'))
       })
       .catch(console.error)
       .finally(() => {
@@ -488,14 +487,14 @@ export function LibraryPage() {
       },
       onOpen: (books) => {
         books.forEach((book) => {
-          completeTabOpen(reader.openBookTab(book), () => setViewMode('reader'))
+          completeTabOpen(reader.addTab(book), () => setViewMode('reader'))
         })
       },
       onDrop: (books) => {
         if (viewModeRef.current === 'library') return
 
         selectDroppedBooksToAutoOpen(books).forEach((book) => {
-          completeTabOpen(reader.openBookTab(book), () => setViewMode('reader'))
+          completeTabOpen(reader.addTab(book), () => setViewMode('reader'))
         })
       },
       onDropFolder: (path) => {
@@ -562,7 +561,6 @@ export function LibraryPage() {
       })
       .finally(() => {
         if (disposed) return
-        nativeOpenReadyRef.current = true
         tryRestoreStartupSession()
       })
       .catch((error) => {
@@ -577,10 +575,6 @@ export function LibraryPage() {
       deepLinkCleanupRef.current = undefined
     }
   }, [settingsReady])
-
-  useEffect(() => {
-    tryRestoreStartupSession()
-  })
 
   useEffect(() => {
     if (!nativeStartupPending || !startupRestoreDone) return

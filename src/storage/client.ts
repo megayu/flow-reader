@@ -44,7 +44,6 @@ let pinsCache: LibraryPins | undefined
 const recentReading = new RecentReadingModel()
 let recentBooksLoaded = false
 let recentBooksPromise: Promise<string[]> | undefined
-let recentBooksChangedDuringLoad = false
 const pendingNativeWrites = new Set<Promise<unknown>>()
 
 function beginBooksMutation() {
@@ -198,9 +197,7 @@ function loadRecentBooks() {
   if (recentBooksPromise) return recentBooksPromise
 
   const request = invoke('get_recent_book_ids').then((ids) => {
-    const storedIds = ids ?? []
-    recentReading.replace(recentBooksChangedDuringLoad ? [...recentReading.snapshot(), ...storedIds] : storedIds)
-    recentBooksChangedDuringLoad = false
+    recentReading.replace([...recentReading.snapshot(), ...(ids ?? [])])
     recentBooksLoaded = true
     return recentReading.snapshot()
   })
@@ -580,13 +577,11 @@ export const db = {
     },
     record(bookId: string) {
       if (!recentReading.record(bookId)) return false
-      if (!recentBooksLoaded) recentBooksChangedDuringLoad = true
       notify('recentBooks')
       return true
     },
     observePosition(bookId: string, cfi: string | undefined, userNavigation: boolean) {
       if (!recentReading.observePosition(bookId, cfi, userNavigation)) return false
-      if (!recentBooksLoaded) recentBooksChangedDuringLoad = true
       notify('recentBooks')
       return true
     },
