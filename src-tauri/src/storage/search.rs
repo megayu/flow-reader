@@ -1403,27 +1403,34 @@ pub(super) fn search_text_in_cache_cancellable(
         let mut original_chars = section.text.char_indices();
         let mut original_byte_offset = 0;
         let mut folded_char_end = 0;
+        let mut unchanged = None;
 
         for (folded_byte_offset, _) in folded_text.match_indices(&folded_keyword) {
             if cancelled() {
                 return Vec::new();
             }
             let locate_started = diagnostics_enabled.then(Instant::now);
-            folded_char_offset += folded_text[previous_folded_byte_offset..folded_byte_offset]
-                .chars()
-                .count();
-            previous_folded_byte_offset = folded_byte_offset;
-            // Every character in a lowercase expansion points to the same original byte offset.
-            while folded_char_end <= folded_char_offset {
-                let (byte_offset, ch) = original_chars.next().expect("match is within the lowercase text");
-                original_byte_offset = byte_offset;
-                folded_char_end += ch.to_lowercase().count();
-            }
+            // Compare only on the first hit. Equal byte lengths alone cannot rule out Unicode expansions.
+            let offset = if *unchanged.get_or_insert_with(|| folded_text == section.text) {
+                folded_byte_offset
+            } else {
+                folded_char_offset += folded_text[previous_folded_byte_offset..folded_byte_offset]
+                    .chars()
+                    .count();
+                previous_folded_byte_offset = folded_byte_offset;
+                // Every character in a lowercase expansion points to the same original byte offset.
+                while folded_char_end <= folded_char_offset {
+                    let (byte_offset, ch) = original_chars.next().expect("match is within the lowercase text");
+                    original_byte_offset = byte_offset;
+                    folded_char_end += ch.to_lowercase().count();
+                }
+                original_byte_offset
+            };
             if let Some(locate_started) = locate_started {
                 locate_elapsed += locate_started.elapsed();
             }
 
-            offsets.push(original_byte_offset);
+            offsets.push(offset);
 
             total += 1;
             if limit.is_some_and(|limit| total >= limit) {
