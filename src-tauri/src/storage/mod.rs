@@ -131,18 +131,29 @@ const SOURCE_TEXT_FILE: &str = "source.txt";
 const UNPACKED_DIR: &str = "unpacked";
 
 fn encode_compressed_json<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
-    let encoder = zstd::stream::Encoder::new(Vec::new(), 8).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    write_compressed_json(&mut bytes, value)?;
+    Ok(bytes)
+}
+
+fn write_compressed_json<T: Serialize>(output: &mut dyn Write, value: &T) -> Result<(), String> {
+    let encoder = zstd::stream::Encoder::new(output, 8).map_err(|error| error.to_string())?;
     let mut writer = BufWriter::new(encoder);
     serde_json::to_writer(&mut writer, value).map_err(|error| error.to_string())?;
     writer
         .into_inner()
         .map_err(|error| error.to_string())?
         .finish()
+        .and_then(|output| output.flush())
         .map_err(|error| error.to_string())
 }
 
-fn decode_compressed_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
-    let decoder = zstd::stream::Decoder::new(bytes).map_err(|error| error.to_string())?;
+fn decode_compressed_json<T: DeserializeOwned>(mut bytes: &[u8]) -> Result<T, String> {
+    read_compressed_json(&mut bytes)
+}
+
+fn read_compressed_json<T: DeserializeOwned>(input: &mut dyn Read) -> Result<T, String> {
+    let decoder = zstd::stream::Decoder::new(input).map_err(|error| error.to_string())?;
     serde_json::from_reader(BufReader::new(decoder)).map_err(|error| error.to_string())
 }
 

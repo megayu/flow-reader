@@ -1434,20 +1434,20 @@ pub async fn load_book_image_index(
     storage: StorageAccess<'_, AppStorage>,
     tasks: State<'_, TaskService>,
     id: String,
-) -> Result<ImageIndexCache, String> {
+) -> Result<Arc<ImageIndexCache>, String> {
     let storage = (*storage).clone();
     let tasks = (*tasks).clone();
     tauri::async_runtime::spawn_blocking(move || {
         let book = storage.stored_book(&id)?;
         if book.source_format == BookSourceFormat::Txt {
-            return Ok(ImageIndexCache {
+            return Ok(Arc::new(ImageIndexCache {
                 version: IMAGE_INDEX_CACHE_VERSION,
                 source_revision: book.source_revision,
                 revision: book.revision,
                 sections: Vec::new(),
-            });
+            }));
         }
-        Ok((*load_or_build_image_index_cache(&storage, &tasks, &book)?).clone())
+        load_or_build_image_index_cache(&storage, &tasks, &book)
     })
     .await
     .map_err(|error| error.to_string())?

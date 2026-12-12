@@ -99,10 +99,17 @@ impl DerivedCacheState {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct DerivedCacheBuild {
     search: Option<Arc<SearchTextCache>>,
-    image: Arc<ImageIndexCache>,
+    image: Option<Arc<ImageIndexCache>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum DerivedContent {
+    Text,
+    Images,
+    Both,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -229,8 +236,7 @@ fn read_search_text_cache(storage: &AppStorage, book: &StoredBook) -> Result<Sea
         return Err("External book search caches are memory-only".to_string());
     }
     let path = storage.search_text_cache_path(&book.id, book.source_revision, book.revision);
-    let bytes = fs::read(path).map_err(|error| error.to_string())?;
-    let cache = decode_compressed_json(&bytes)?;
+    let cache = read_compressed_json(&mut fs::File::open(path).map_err(|error| error.to_string())?)?;
     if search_text_cache_matches_book(&cache, book) {
         Ok(cache)
     } else {
@@ -249,8 +255,7 @@ pub(super) fn read_image_index_cache(storage: &AppStorage, book: &StoredBook) ->
         return Err("External book image caches are memory-only".to_string());
     }
     let path = storage.image_index_cache_path(&book.id, book.source_revision, book.revision);
-    let bytes = fs::read(path).map_err(|error| error.to_string())?;
-    let cache = decode_compressed_json(&bytes)?;
+    let cache = read_compressed_json(&mut fs::File::open(path).map_err(|error| error.to_string())?)?;
     if image_index_cache_matches_book(&cache, book) {
         Ok(cache)
     } else {
@@ -332,18 +337,7 @@ pub(super) fn load_or_build_search_text_cache(
         if let Some(cache) = load_search_text_memory_cache(storage, book)? {
             break cache;
         }
-        if let Ok(cache) = read_search_text_cache(storage, book) {
-            let cache = Arc::new(cache);
-            store_search_text_memory_cache(
-                storage,
-                book.id.clone(),
-                Arc::clone(&cache),
-                false,
-                book.scope == BookScope::Library,
-            )?;
-            break cache;
-        }
-        // An overlapping image-only task shares the key but does not produce text.
+        // A concurrent image-only task may have shared this key without producing text.
         if let Some(cache) = build_shared_derived_cache(storage, tasks, book, true)?.search {
             break cache;
         }
@@ -360,21 +354,14 @@ pub(super) fn load_or_build_image_index_cache(
     tasks: &TaskService,
     book: &StoredBook,
 ) -> Result<Arc<ImageIndexCache>, String> {
-    if let Some(cache) = load_image_index_memory_cache(storage, book)? {
-        return Ok(cache);
+    loop {
+        if let Some(cache) = load_image_index_memory_cache(storage, book)? {
+            return Ok(cache);
+        }
+        if let Some(cache) = build_shared_derived_cache(storage, tasks, book, false)?.image {
+            return Ok(cache);
+        }
     }
-    if let Ok(cache) = read_image_index_cache(storage, book) {
-        let cache = Arc::new(cache);
-        store_image_index_memory_cache(
-            storage,
-            book.id.clone(),
-            Arc::clone(&cache),
-            false,
-            book.scope == BookScope::Library,
-        )?;
-        return Ok(cache);
-    }
-    Ok(build_shared_derived_cache(storage, tasks, book, false)?.image)
 }
 
 fn build_shared_derived_cache(
@@ -383,48 +370,56 @@ fn build_shared_derived_cache(
     book: &StoredBook,
     include_search: bool,
 ) -> Result<DerivedCacheBuild, String> {
-    let key = derived_cache_task_key(book);
-    let task_storage = storage.clone();
-    let task_book = book.clone();
-    let task_runner = tasks.clone();
-    tasks.get_or_run(key, TaskPriority::Foreground, move || {
-        task_runner.run_book_exclusive(&task_book.id, TaskPriority::Foreground, || {
-            if let Some(image) = load_image_index_memory_cache(&task_storage, &task_book)? {
-                let search = if include_search {
-                    load_search_text_memory_cache(&task_storage, &task_book)?
-                } else {
-                    None
-                };
-                if !include_search || search.is_some() {
-                    return Ok(DerivedCacheBuild { search, image });
+    tasks.get_or_run(derived_cache_task_key(book), TaskPriority::Foreground, || {
+        tasks.run_book_exclusive(&book.id, TaskPriority::Foreground, || {
+            let persistent = book.scope == BookScope::Library;
+            // Recheck after joining the per-book task, before opening compressed files.
+            if include_search {
+                let mut search = load_search_text_memory_cache(storage, book)?;
+                if search.is_none()
+                    && let Ok(cache) = read_search_text_cache(storage, book)
+                {
+                    let cache = Arc::new(cache);
+                    store_search_text_memory_cache(storage, book.id.clone(), Arc::clone(&cache), false, persistent)?;
+                    search = Some(cache);
+                }
+                if search.is_some() {
+                    return Ok(DerivedCacheBuild { search, image: None });
                 }
             }
 
-            task_runner.run_cpu(TaskPriority::Foreground, || {
-                let built = build_derived_cache(&task_storage, &task_runner, &task_book, include_search)?;
-                let current_book = task_storage.stored_book(&task_book.id)?;
+            let mut image = None;
+            if book.source_format == BookSourceFormat::Epub || !include_search {
+                image = load_image_index_memory_cache(storage, book)?;
+                if image.is_none()
+                    && let Ok(cache) = read_image_index_cache(storage, book)
+                {
+                    let cache = Arc::new(cache);
+                    store_image_index_memory_cache(storage, book.id.clone(), Arc::clone(&cache), false, persistent)?;
+                    image = Some(cache);
+                }
+                if !include_search && image.is_some() {
+                    return Ok(DerivedCacheBuild { search: None, image });
+                }
+            }
+
+            let content = if !include_search {
+                DerivedContent::Images
+            } else if image.is_some() || book.source_format == BookSourceFormat::Txt {
+                DerivedContent::Text
+            } else {
+                DerivedContent::Both
+            };
+            tasks.run_cpu(TaskPriority::Foreground, || {
+                let mut built = build_derived_cache(storage, tasks, book, content)?;
                 if let Some(search) = &built.search {
-                    if !search_text_cache_matches_book(search, &current_book) {
-                        return Err("Search text cache is stale".to_string());
-                    }
-                    store_search_text_memory_cache(
-                        &task_storage,
-                        task_book.id.clone(),
-                        Arc::clone(search),
-                        true,
-                        current_book.scope == BookScope::Library,
-                    )?;
+                    store_search_text_memory_cache(storage, book.id.clone(), Arc::clone(search), true, persistent)?;
                 }
-                if !image_index_cache_matches_book(&built.image, &current_book) {
-                    return Err("Image index cache is stale".to_string());
+                if let Some(index) = &built.image {
+                    store_image_index_memory_cache(storage, book.id.clone(), Arc::clone(index), true, persistent)?;
+                } else {
+                    built.image = image;
                 }
-                store_image_index_memory_cache(
-                    &task_storage,
-                    task_book.id.clone(),
-                    Arc::clone(&built.image),
-                    true,
-                    current_book.scope == BookScope::Library,
-                )?;
                 Ok(built)
             })
         })
@@ -442,22 +437,23 @@ fn build_derived_cache(
     storage: &AppStorage,
     tasks: &TaskService,
     book: &StoredBook,
-    include_search: bool,
+    content: DerivedContent,
 ) -> Result<DerivedCacheBuild, String> {
     let content_mode = inspect_and_store_book_content_access(storage, book)?;
     let can_read_current_content_from_archive = book.source_format == BookSourceFormat::Epub
         && (!book.editable || content_mode == BookContentMode::ArchiveOnly);
     let (search_sections, mut image_sections) = if can_read_current_content_from_archive {
-        read_derived_sections_from_epub_package(&available_book_source_path(storage, book)?, include_search)?
+        with_epub_package_source(&available_book_source_path(storage, book)?, |source| {
+            read_derived_sections_from_source(source, content)
+        })?
     } else {
         let unpacked_dir = storage.book_dir(&book.id).join(UNPACKED_DIR);
         ensure_book_package_path(storage, tasks, book)?;
-        read_derived_sections_from_unpacked(&unpacked_dir, include_search)?
+        read_derived_sections_from_source(&mut UnpackedPublicationSource::new(&unpacked_dir), content)?
     };
-    finalize_image_index(&mut image_sections);
 
     Ok(DerivedCacheBuild {
-        search: include_search.then(|| {
+        search: (content != DerivedContent::Images).then(|| {
             Arc::new(SearchTextCache {
                 version: SEARCH_TEXT_CACHE_VERSION,
                 source_revision: book.source_revision,
@@ -465,11 +461,14 @@ fn build_derived_cache(
                 sections: search_sections,
             })
         }),
-        image: Arc::new(ImageIndexCache {
-            version: IMAGE_INDEX_CACHE_VERSION,
-            source_revision: book.source_revision,
-            revision: book.revision,
-            sections: image_sections,
+        image: (content != DerivedContent::Text).then(|| {
+            finalize_image_index(&mut image_sections);
+            Arc::new(ImageIndexCache {
+                version: IMAGE_INDEX_CACHE_VERSION,
+                source_revision: book.source_revision,
+                revision: book.revision,
+                sections: image_sections,
+            })
         }),
     })
 }
@@ -477,22 +476,7 @@ fn build_derived_cache(
 #[cfg(test)]
 pub(super) fn read_search_text_sections_from_unpacked(unpacked_dir: &Path) -> Result<Vec<SearchTextSection>, String> {
     let mut source = UnpackedPublicationSource::new(unpacked_dir);
-    Ok(read_derived_sections_from_source(&mut source, true)?.0)
-}
-
-fn read_derived_sections_from_unpacked(
-    unpacked_dir: &Path,
-    include_search: bool,
-) -> Result<(Vec<SearchTextSection>, Vec<ImageIndexSection>), String> {
-    let mut source = UnpackedPublicationSource::new(unpacked_dir);
-    read_derived_sections_from_source(&mut source, include_search)
-}
-
-fn read_derived_sections_from_epub_package(
-    path: &Path,
-    include_search: bool,
-) -> Result<(Vec<SearchTextSection>, Vec<ImageIndexSection>), String> {
-    with_epub_package_source(path, |source| read_derived_sections_from_source(source, include_search))
+    Ok(read_derived_sections_from_source(&mut source, DerivedContent::Text)?.0)
 }
 
 fn with_epub_package_source<T>(
@@ -565,14 +549,14 @@ fn visit_derived_spine_documents(
 
 fn read_derived_sections_from_source(
     source: &mut impl PublicationSource,
-    include_search: bool,
+    content: DerivedContent,
 ) -> Result<(Vec<SearchTextSection>, Vec<ImageIndexSection>), String> {
     let (opf_path, opf) = read_package_document(source)?;
     let opf_doc = roxmltree::Document::parse(&opf).map_err(|error| error.to_string())?;
     let opf_dir = parent_zip_path(&opf_path).to_string();
 
     let manifest = derived_manifest(&opf_doc);
-    let nav_items = if include_search {
+    let nav_items = if content != DerivedContent::Images {
         read_search_text_nav_items(source, &opf_doc, &manifest, &opf_dir)
             .into_iter()
             .fold(HashMap::new(), |mut items, item| {
@@ -591,9 +575,18 @@ fn read_derived_sections_from_source(
         &manifest,
         &opf_dir,
         |section_index, normalized_href, xhtml| {
-            let (search_data, image_section) =
-                parse_derived_section(section_index, normalized_href.clone(), xhtml, include_search);
-            image_sections.push(image_section);
+            let search_data = if content == DerivedContent::Text {
+                Some(search_text_and_title_from_xhtml(xhtml))
+            } else {
+                let (search, images) = parse_derived_section(
+                    section_index,
+                    normalized_href.clone(),
+                    xhtml,
+                    content == DerivedContent::Both,
+                );
+                image_sections.push(images);
+                search
+            };
             let Some((text, title)) = search_data else {
                 return Ok(());
             };
@@ -1158,7 +1151,6 @@ pub(super) fn visible_search_text_from_xhtml(xhtml: &str) -> String {
     search_text_and_title_from_xhtml(xhtml).0
 }
 
-#[cfg(test)]
 fn search_text_and_title_from_xhtml(xhtml: &str) -> (String, Option<String>) {
     let xhtml = remove_doctype_declaration(xhtml);
     let Ok(doc) = roxmltree::Document::parse(&xhtml) else {
@@ -1713,19 +1705,22 @@ impl AppStorage {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        let bytes = encode_compressed_json(cache)?;
         let tmp = path.with_extension("tmp");
-        fs::write(&tmp, bytes).map_err(|error| error.to_string())?;
-
-        // The book may have changed while the temporary file was being written.
-        let book = self.stored_book(id)?;
-        if !matches_book(cache, &book) {
+        let mut file = fs::File::create(&tmp).map_err(|error| error.to_string())?;
+        let written = write_compressed_json(&mut file, cache);
+        drop(file);
+        let result = written.and_then(|()| {
+            // The book may have changed while the temporary file was being written.
+            if !matches_book(cache, &self.stored_book(id)?) {
+                return Ok(false);
+            }
+            fs::rename(&tmp, path).map_err(|error| error.to_string())?;
+            Ok(true)
+        });
+        if !matches!(result, Ok(true)) {
             let _ = fs::remove_file(&tmp);
-            return Ok(false);
         }
-
-        fs::rename(&tmp, path).map_err(|error| error.to_string())?;
-        Ok(true)
+        result
     }
 
     fn flush_derived_cache(&self, id: &str) -> Result<(), String> {
