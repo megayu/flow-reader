@@ -112,7 +112,13 @@ import { FolderImportDialog } from './FolderImportDialog'
 import { filterBooksByLibraryFilters, toggleFilterValue } from './filters'
 import { DeleteSelectedBooksDialog, TagsDialog } from './LibraryDialogs'
 import { libraryGridVirtualizationThreshold } from './libraryGridWindow'
-import { bookSourceDescriptionKey, bookSourceStatusFromError, readingStatusOptions, sortBooks } from './model'
+import {
+  bookSourceDescriptionKey,
+  bookSourceStatusFromError,
+  isBookSourceUnavailable,
+  readingStatusOptions,
+  sortBooks,
+} from './model'
 import { ReadingStatusMenuContent } from './ReadingStatusControls'
 import {
   getBookIdRange,
@@ -964,7 +970,11 @@ const Library: React.FC<LibraryProps> = ({
       .checkSourceStatuses(referencedArchiveIds)
       .then((records) => {
         if (!active) return
-        setSourceStatuses(new Map(records.map((record) => [record.id, record.status])))
+        const unavailable = new Map<string, BookSourceStatus>()
+        for (const { id, status } of records) {
+          if (isBookSourceUnavailable(status)) unavailable.set(id, status)
+        }
+        setSourceStatuses((current) => (current.size || unavailable.size ? unavailable : current))
       })
       .catch(console.error)
     return () => {

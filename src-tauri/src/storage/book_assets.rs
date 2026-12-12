@@ -83,11 +83,13 @@ fn webp_cover_thumbnail(data: &[u8]) -> Option<webp::WebPMemory> {
 
 pub(super) fn read_cover(storage: &AppStorage, id: &str) -> Result<Option<String>, String> {
     let dir = storage.book_dir(id);
-    if !dir.exists() {
-        return Ok(None);
-    }
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound || !dir.exists() => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
 
-    for entry in fs::read_dir(dir).map_err(|error| error.to_string())? {
+    for entry in entries {
         let path = entry.map_err(|error| error.to_string())?.path();
         if is_cover_file(&path) && path.is_file() {
             return Ok(Some(path.to_string_lossy().to_string()));
