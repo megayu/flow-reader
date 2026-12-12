@@ -4,7 +4,11 @@
   "description": "Default permissions for the main window",
   "windows": ["main"],
   "permissions": [
-    "core:default",
+    "core:app:default",
+    "core:event:default",
+    "core:resources:default",
+    "core:webview:default",
+    "core:window:default",
     "core:window:allow-set-fullscreen",
     "deep-link:default",
     "dialog:default"
