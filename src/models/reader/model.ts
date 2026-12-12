@@ -601,17 +601,9 @@ export class BookTab {
     return this.navigation.navigateSection(this, 1)
   }
 
-  private setBook(book: BookRecord) {
-    this.book = book
-    this.overlayState = {
-      annotations: book.annotations,
-      definitions: book.definitions,
-    }
-    this.typographyConfiguration = book.configuration?.typography
-  }
-
-  mergeRuntimeState(book: BookRecord) {
-    return {
+  private replaceBookContent(book: BookRecord) {
+    // Keep live tab state, including changes since a background import was queued.
+    this.book = {
       ...book,
       annotations: this.book.annotations,
       cfi: this.book.cfi,
@@ -620,6 +612,11 @@ export class BookTab {
       lastReadAt: this.book.lastReadAt,
       percentage: this.book.percentage,
     }
+    this.overlayState = {
+      annotations: this.book.annotations,
+      definitions: this.book.definitions,
+    }
+    this.typographyConfiguration = this.book.configuration?.typography
   }
 
   private applyBookUpdate(book: BookRecord, changes: Partial<BookRecord>) {
@@ -657,7 +654,7 @@ export class BookTab {
   }
 
   reloadContentAfterEdit(book: BookRecord, target?: string) {
-    this.setBook(this.mergeRuntimeState(book))
+    this.replaceBookContent(book)
     this.destroyRendering()
     this.contentReloadTarget = target
     this.bumpViewVersion()
@@ -674,7 +671,7 @@ export class BookTab {
       if (pendingImportedBooksByRuntime.has(runtime)) {
         pendingImportedBooksByRuntime.set(runtime, book)
       } else {
-        this.setBook(this.mergeRuntimeState(book))
+        this.replaceBookContent(book)
       }
       return
     }
@@ -709,14 +706,8 @@ export class BookTab {
     this.reloadContentAfterEdit({ ...libraryBook, scope: 'library' }, reloadTarget)
   }
 
-  async applyRenderedTextEdit(
-    book: BookRecord,
-    target: BookTextReplaceTarget,
-    oldText: string,
-    newText: string,
-    selectionDocument?: Document,
-    selectionTextNode?: Text,
-  ) {
+  async applyRenderedTextEdit(book: BookRecord, patch: BookContentEditPatch) {
+    const { target, oldText, newText, document: selectionDocument, textNode: selectionTextNode } = patch
     const session = this.rendition?.session
     const views = session?.getViews()
     const selectionView = selectionDocument?.defaultView ? this.viewForWindow(selectionDocument.defaultView) : undefined
@@ -755,7 +746,7 @@ export class BookTab {
       this.tocVersion++
     }
 
-    this.setBook(this.mergeRuntimeState(book))
+    this.replaceBookContent(book)
     this.annotationRange = undefined
     this.annotationCfi = undefined
     this.runtimeAnchorCfi = undefined
@@ -2139,7 +2130,7 @@ export class BookTab {
       return
     }
     if (preparation.updatedBook) {
-      this.setBook(this.mergeRuntimeState(preparation.updatedBook))
+      this.replaceBookContent(preparation.updatedBook)
     }
     const { source } = preparation
     if (!source.url) {
@@ -2659,22 +2650,14 @@ export class Reader {
     patch?: BookContentEditPatch,
   ) {
     const tab = this.findBookTab(book.id)?.tab
-    const currentBook = tab?.mergeRuntimeState(book) ?? book
     if (!tab) return
     if (tab === editedTab && patch) {
-      const patched = await tab.applyRenderedTextEdit(
-        currentBook,
-        patch.target,
-        patch.oldText,
-        patch.newText,
-        patch.document,
-        patch.textNode,
-      )
+      const patched = await tab.applyRenderedTextEdit(book, patch)
       if (!patched) throw new Error('TEXT_REPLACE_RENDER_PATCH_FAILED')
       await tab.checkpointContentEdit()
       return
     }
-    tab.reloadContentAfterEdit(currentBook, reloadTarget)
+    tab.reloadContentAfterEdit(book, reloadTarget)
   }
 
   refreshImportedBooks(books: BookRecord[]) {
@@ -2687,8 +2670,7 @@ export class Reader {
       if (!book) return
 
       openBookIds.add(book.id)
-      const currentBook = tab.mergeRuntimeState(book)
-      tab.refreshImportedBook(currentBook)
+      tab.refreshImportedBook(book)
     })
     return openBookIds
   }
