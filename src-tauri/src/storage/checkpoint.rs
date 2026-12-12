@@ -79,7 +79,7 @@ pub(super) fn apply_book_state_checkpoints(
         resolved.push(index);
     }
 
-    for (checkpoint, index) in books.iter().zip(resolved) {
+    for (checkpoint, index) in books.into_iter().zip(resolved) {
         let book = &mut state.library.books[index];
         let updated_at = book.updated_at.max(checkpoint.state_updated_at);
         let last_read_at = book.last_read_at.max(checkpoint.last_read_at);
@@ -91,13 +91,13 @@ pub(super) fn apply_book_state_checkpoints(
                 last_read_at,
                 cfi: checkpoint.state.cfi.clone(),
                 percentage: checkpoint.state.percentage,
-                definitions: checkpoint.state.definitions.clone(),
-                annotations: checkpoint.state.annotations.clone(),
-                configuration: checkpoint.state.configuration.clone(),
+                definitions: checkpoint.state.definitions,
+                annotations: checkpoint.state.annotations,
+                configuration: checkpoint.state.configuration,
             },
         )?;
         // Publish each summary only after its state commits. A later book may fail.
-        book.cfi = checkpoint.state.cfi.clone();
+        book.cfi = checkpoint.state.cfi;
         book.percentage = checkpoint.state.percentage;
         book.updated_at = updated_at;
         book.last_read_at = last_read_at;

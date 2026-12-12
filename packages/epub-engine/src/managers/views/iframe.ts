@@ -1344,7 +1344,7 @@ class IframeView extends EventEmitter<ViewEvents> {
     const scope = this.section.imageResources
     // Serialized hooks may replace the canonical output; preserve that path.
     if (!scope || this.section.hooks.serialize.list().length) {
-      return this.load(await this.section.render(request, { blockScripts }))
+      return this.load(await this.section.render(request, { blockScripts, transient: true }))
     }
 
     const contents = await this.section.load(request)

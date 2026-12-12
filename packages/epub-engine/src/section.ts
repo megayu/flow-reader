@@ -292,32 +292,15 @@ class Section {
    * @param  {object} [options] serialization options
    * @return {string} output a serialized XML Document
    */
-  render(_request?: SectionRequest, options: { blockScripts?: boolean } = {}) {
-    var rendering = new defer<string>()
-    var rendered = rendering.promise
+  async render(_request?: SectionRequest, options: { blockScripts?: boolean; transient?: boolean } = {}) {
+    const contents = await this.load(_request)
+    const output = this.serialize(contents, options.blockScripts)
+    // A view consumes the string once. Only serialization hooks need shared output.
+    if (options.transient && !this.hooks.serialize.list().length) return output
 
-    this.load(_request)
-      .then(
-        function (this: Section, contents: Element) {
-          this.output = this.serialize(contents, options.blockScripts)
-          return this.output
-        }.bind(this),
-      )
-      .then(
-        function (this: Section) {
-          return this.hooks.serialize.trigger(this.output!, this)
-        }.bind(this),
-      )
-      .then(
-        function (this: Section) {
-          rendering.resolve(this.output!)
-        }.bind(this),
-      )
-      .catch(function (error) {
-        rendering.reject(error)
-      })
-
-    return rendered
+    this.output = output
+    await this.hooks.serialize.trigger(output, this)
+    return this.output!
   }
 
   /** Search one loaded chapter, yielding between batches and discarding cancelled results. */

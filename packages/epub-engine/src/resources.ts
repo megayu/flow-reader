@@ -49,7 +49,7 @@ import { ImageResourceScope } from './image-resources'
 class Resources {
   readonly imageResources?: ImageResourceScope
   declare settings: ResourceOptions & { replacements: string }
-  declare ownedBlobUrls: Set<string>
+  declare ownedBlobUrls?: Set<string>
   declare manifest: PackagingManifestObject
   declare resources: PackagingManifestItem[]
   declare html: PackagingManifestItem[]
@@ -81,6 +81,7 @@ class Resources {
   }
 
   createOwnedBlobUrl(content: BlobPart, mime: string) {
+    if (!this.ownedBlobUrls) return ''
     var url = createBlobUrl(content, mime)
     if (url) {
       this.ownedBlobUrls.add(url)
@@ -587,10 +588,6 @@ class Resources {
   ): Promise<string> {
     var absolute = resolveLocalUrl(href, sectionUrl, rootUrl)
 
-    if (this.resolvedCssUrls[absolute]) {
-      return Promise.resolve(this.resolvedCssUrls[absolute]!)
-    }
-
     return this.createResolvedCssUrlFromAbsolute(absolute, rootUrl)
   }
 
@@ -599,21 +596,19 @@ class Resources {
     rootUrl?: Url,
     seen?: SeenUrls,
   ): Promise<string> {
+    if (!this.ownedBlobUrls) return Promise.resolve('')
     if (this.resolvedCssUrls[absolute]) {
       return Promise.resolve(this.resolvedCssUrls[absolute])
     }
 
+    const register = (css: string) => {
+      const url = this.createOwnedBlobUrl(css, 'text/css')
+      if (url) this.resolvedCssUrls[absolute] = url
+      return url
+    }
     return this.createResolvedCssText(absolute, rootUrl, seen)
-      .then((rewritten) => {
-        var objectUrl = this.createOwnedBlobUrl(rewritten, 'text/css')
-        this.resolvedCssUrls[absolute] = objectUrl
-        return objectUrl
-      })
-      .catch((error) => {
-        var objectUrl = this.createOwnedBlobUrl('', 'text/css')
-        this.resolvedCssUrls[absolute] = objectUrl
-        return objectUrl
-      })
+      .then(register)
+      .catch(() => register(''))
   }
 
   createResolvedCssText(
@@ -717,7 +712,7 @@ class Resources {
     this.directImageFallbacks = undefined!
     this.replacementSourceUrls = undefined!
     this.fallbackUrlIndexes = undefined!
-    this.ownedBlobUrls = undefined!
+    this.ownedBlobUrls = undefined
   }
 }
 
