@@ -27,6 +27,8 @@ export function sameLibraryTagName(a: string, b: string) {
 
 export function orderLibraryTags(tags: LibraryTagRecord[], pinnedTags: string[] = []) {
   const sortedTags = [...tags].sort((a, b) => bookCollator.compare(a.name, b.name))
+  if (!pinnedTags.length) return sortedTags
+
   const tagById = new Map(sortedTags.map((tag) => [tag.id, tag]))
   const pinned = uniqueStringValues(pinnedTags).filter((tagId) => tagById.has(tagId))
   const pinnedSet = new Set(pinned)
@@ -75,8 +77,9 @@ export function getLibraryAuthorOptions(
   })
 
   const sortedAuthors = Array.from(authorNames).sort((a, b) => bookCollator.compare(a, b))
-  const availableAuthors = new Set(sortedAuthors)
-  const pinned = uniqueStringValues(pinnedAuthors).filter((author) => availableAuthors.has(author))
+  if (!pinnedAuthors.length) return sortedAuthors.map((name) => ({ name, pinned: false }))
+
+  const pinned = uniqueStringValues(pinnedAuthors).filter((author) => authorNames.has(author))
   const pinnedSet = new Set(pinned)
 
   const options = pinned.map((name) => ({ name, pinned: true }))
@@ -87,6 +90,7 @@ export function getLibraryAuthorOptions(
 }
 
 export function pruneLibraryAuthorFilters(authorFilters: string[], authorOptions: LibraryAuthorOption[]) {
+  if (!authorFilters.length) return []
   const availableAuthors = new Set(authorOptions.map((option) => option.name))
 
   return uniqueStringValues(authorFilters).filter((author) => availableAuthors.has(author))
@@ -117,6 +121,7 @@ export function getLibraryTagOptions(
 }
 
 export function pruneLibraryTagFilters(tagFilters: string[], tagOptions: LibraryTagOption[]) {
+  if (!tagFilters.length) return []
   const availableTags = new Set(tagOptions.map((option) => option.id))
 
   return uniqueStringValues(tagFilters).filter((tagId) => availableTags.has(tagId))
