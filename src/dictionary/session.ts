@@ -20,8 +20,11 @@ export function beginDictionarySession(signal: AbortSignal) {
   return {
     id,
     throwIfCancelled,
-    // Online requests detach when finished. Local dictionaries keep the listener
-    // until the popup closes so native files and MDict resources remain available.
+    // Only a displayed MDict document needs native resources after lookup.
+    release() {
+      signal.removeEventListener('abort', cancel)
+      cancel()
+    },
     detachCancellation() {
       signal.removeEventListener('abort', cancel)
     },

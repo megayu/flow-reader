@@ -3,6 +3,7 @@ use std::{
     fs::{self, File},
     io::Read,
     path::{Component, Path, PathBuf},
+    sync::OnceLock,
 };
 
 use mdict_rs::{MddFile, MdxFile};
@@ -55,9 +56,29 @@ pub struct MdictBinaryResource {
 
 #[derive(Debug)]
 pub struct MdictReader {
-    mdd: Vec<MddFile>,
+    mdd: Vec<ResourceVolume>,
     mdx: MdxFile,
     root: PathBuf,
+}
+
+#[derive(Debug)]
+struct ResourceVolume {
+    path: PathBuf,
+    reader: OnceLock<Result<MddFile, MdictError>>,
+}
+
+impl ResourceVolume {
+    fn open(&self) -> Result<&MddFile, MdictError> {
+        self.reader
+            .get_or_init(|| {
+                preflight_header(&self.path)?;
+                let reader = MddFile::open(&self.path).map_err(map_parser_error)?;
+                reject_encrypted(reader.header().encrypted)?;
+                Ok(reader)
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
 }
 
 pub fn resource_url_prefix(session_id: u64, dictionary_id: &str) -> String {
@@ -172,10 +193,11 @@ impl MdictReader {
 
         let mut mdd = Vec::new();
         for path in resource_paths(&master) {
-            preflight_header(&path)?;
-            let reader = MddFile::open(&path).map_err(map_parser_error)?;
-            reject_encrypted(reader.header().encrypted)?;
-            mdd.push(reader);
+            inspect_resources(&path)?;
+            mdd.push(ResourceVolume {
+                path,
+                reader: OnceLock::new(),
+            });
         }
         Ok(Self { mdd, mdx, root })
     }
@@ -275,8 +297,9 @@ impl MdictReader {
     }
 
     fn read_resource_bytes(&self, key: &str, limit: usize) -> Result<Option<Vec<u8>>, MdictError> {
-        for mdd in &self.mdd {
-            let mdd_key = format!("\\{}", key.replace('/', "\\"));
+        let mdd_key = format!("\\{}", key.replace('/', "\\"));
+        for volume in &self.mdd {
+            let mdd = volume.open()?;
             if let Some(span) = mdd.lookup_span(&mdd_key).map_err(map_parser_error)? {
                 if span.len() as usize > limit {
                     return Err(resource_too_large());

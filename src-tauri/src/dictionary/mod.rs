@@ -157,9 +157,8 @@ pub fn load_mdict_stylesheet(
     key: String,
     session_id: u64,
 ) -> Result<Option<MdictTextResource>, MdictError> {
-    let record = mdict_record(&registry, &dictionary_id)?;
-    let reader = sessions.get_or_open_mdict(session_id, &dictionary_id, || MdictReader::open(&record.source_path))?;
-    reader.load_stylesheet(&key)
+    mdict_record(&registry, &dictionary_id)?;
+    sessions.mdict_reader(session_id, &dictionary_id)?.load_stylesheet(&key)
 }
 
 fn mdict_record(registry: &DictionaryRegistryStore, dictionary_id: &str) -> Result<LocalDictionaryRecord, MdictError> {

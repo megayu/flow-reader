@@ -88,23 +88,24 @@ impl DictionarySessionManager {
         dictionary_id: &str,
         key: &str,
     ) -> Result<Option<MdictBinaryResource>, MdictError> {
-        let reader = {
-            let resources = self
-                .resources
-                .lock()
-                .map_err(|_| MdictError::new("sessionLockFailed", "Dictionary session lock failed."))?;
-            let Some(DictionarySessionResource::Mdict(reader)) = resources
-                .get(&session_id)
-                .and_then(|session| session.get(dictionary_id))
-            else {
-                return Err(MdictError::new(
-                    "mdictSessionReleased",
-                    "The MDict session is no longer available.",
-                ));
-            };
-            Arc::clone(reader)
+        self.mdict_reader(session_id, dictionary_id)?.load_binary_resource(key)
+    }
+
+    pub fn mdict_reader(&self, session_id: u64, dictionary_id: &str) -> Result<Arc<MdictReader>, MdictError> {
+        let resources = self
+            .resources
+            .lock()
+            .map_err(|_| MdictError::new("sessionLockFailed", "Dictionary session lock failed."))?;
+        let Some(DictionarySessionResource::Mdict(reader)) = resources
+            .get(&session_id)
+            .and_then(|session| session.get(dictionary_id))
+        else {
+            return Err(MdictError::new(
+                "mdictSessionReleased",
+                "The MDict session is no longer available.",
+            ));
         };
-        reader.load_binary_resource(key)
+        Ok(Arc::clone(reader))
     }
 
     pub fn release(&self, session_id: u64) -> Result<usize, String> {

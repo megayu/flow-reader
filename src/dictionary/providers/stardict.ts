@@ -10,7 +10,7 @@ export function createStarDictProvider(dictionary: LocalDictionaryRecord): Dicti
     sourceLanguages: dictionary.language.value,
     async lookup(query, { signal }) {
       const session = beginDictionarySession(signal)
-      const response = await lookupStarDict(dictionary.id, query.text, session.id)
+      const response = await lookupStarDict(dictionary.id, query.text, session.id).finally(session.release)
       session.throwIfCancelled()
       const entries = response.entries.flatMap((entry) => {
         const definitions = entry.definitions

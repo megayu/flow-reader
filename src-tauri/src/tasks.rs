@@ -43,6 +43,7 @@ pub(crate) enum TaskKind {
     SearchIndex,
     BookMaterialize,
     TxtPreview,
+    TxtManaged,
     TxtReference,
     PendingDeleteCleanup,
 }
@@ -53,6 +54,7 @@ impl TaskKind {
             Self::SearchIndex => "search-index",
             Self::BookMaterialize => "book-materialize",
             Self::TxtPreview => "txt-preview",
+            Self::TxtManaged => "txt-managed",
             Self::TxtReference => "txt-reference",
             Self::PendingDeleteCleanup => "delete-cleanup",
         }

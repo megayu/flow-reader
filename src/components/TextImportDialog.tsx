@@ -49,6 +49,24 @@ interface ChapterPreviewNode extends TextImportChapterPreview {
   children: ChapterPreviewNode[]
 }
 
+interface PreviewBatch {
+  paths: string[]
+  encodings: Record<string, string>
+  items: TextImportPreview[]
+}
+
+async function loadPreviews(paths: string[], encodings: Record<string, string>, previous: PreviewBatch | null) {
+  if (previous?.paths !== paths) return previewTextImportPaths(paths, encodings)
+
+  // Diff against the last completed batch, including changes that superseded a pending request.
+  const pending = paths.filter((path) => previous.encodings[path] !== encodings[path])
+  if (!pending.length) return previous.items
+  const overrides = Object.fromEntries(pending.map((path) => [path, encodings[path] ?? 'auto']))
+  const updates = await previewTextImportPaths(pending, overrides)
+  const changed = new Map(updates.map((item) => [item.path, item]))
+  return previous.items.map((item) => changed.get(item.path) ?? item)
+}
+
 export const TextImportDialog: React.FC<TextImportDialogProps> = ({
   defaultCopySourceFiles,
   paths,
@@ -84,6 +102,7 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const initializedSelectionRef = useRef(false)
+  const lastPreview = useRef<PreviewBatch | null>(null)
   useEffect(() => {
     getTextImportEncodings().then(setEncodings).catch(console.error)
   }, [])
@@ -92,13 +111,27 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
     if (!paths.length) return
 
     let disposed = false
-    setLoading(true)
     setError('')
-
-    previewTextImportPaths(paths, encodingOverrides)
+    setLoading(true)
+    const previous = lastPreview.current
+    loadPreviews(paths, encodingOverrides, previous)
       .then((items) => {
-        if (disposed) return
+        if (disposed || items === previous?.items) return
+        lastPreview.current = { paths, encodings: encodingOverrides, items }
         setPreviews(items)
+        const currentPaths = new Set(items.map((item) => item.path))
+        const initializeSelection = !initializedSelectionRef.current
+        initializedSelectionRef.current = true
+        setSelectedPaths((current) => {
+          const next = new Set([...current].filter((path) => currentPaths.has(path)))
+          for (const item of items) {
+            if (initializeSelection && item.selected) next.add(item.path)
+            if (item.status === 'error' || item.status === 'skipped') next.delete(item.path)
+          }
+          return next
+        })
+        if (previous?.paths === paths) return
+        setActivePath((current) => (current && currentPaths.has(current) ? current : items[0]?.path))
         setAutoDetectedEncodingLabels((current) => {
           const next = { ...current }
           for (const item of items) {
@@ -120,20 +153,6 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
           }
           return next
         })
-        const paths = new Set(items.map((item) => item.path))
-        const initializeSelection = !initializedSelectionRef.current
-        initializedSelectionRef.current = true
-        setSelectedPaths((current) => {
-          const next = new Set([...current].filter((path) => paths.has(path)))
-          for (const item of items) {
-            if (initializeSelection && item.selected) {
-              next.add(item.path)
-            }
-            if (item.status === 'error') next.delete(item.path)
-          }
-          return next
-        })
-        setActivePath((current) => (current && paths.has(current) ? current : items[0]?.path))
       })
       .catch((error) => {
         if (!disposed) {
@@ -193,18 +212,6 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
     hasFocusedInitialPreviewRef.current = true
   }, [activePreview])
 
-  const selectedImports: TextImportSelection[] = []
-  for (const preview of previews) {
-    if (selectedPaths.has(preview.path) && preview.status !== 'error' && preview.status !== 'skipped') {
-      selectedImports.push({
-        path: preview.path,
-        encoding: encodingOverrides[preview.path] ?? preview.encoding,
-        title: (titleOverrides[preview.path] ?? preview.title).trim(),
-        creator: (creatorOverrides[preview.path] ?? preview.creator ?? '').trim(),
-      })
-    }
-  }
-
   const toggleSelected = (preview: TextImportPreview) => {
     if (preview.status === 'error' || preview.status === 'skipped') return
     setSelectedPaths((current) => {
@@ -218,8 +225,20 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
     })
   }
 
+  const canImport = !loading && !error && selectedPaths.size > 0
   const importSelected = () => {
-    if (!selectedImports.length) return
+    if (!canImport) return
+
+    const selectedImports: TextImportSelection[] = []
+    for (const preview of previews) {
+      if (!selectedPaths.has(preview.path)) continue
+      selectedImports.push({
+        path: preview.path,
+        encoding: encodingOverrides[preview.path] ?? preview.encoding,
+        title: (titleOverrides[preview.path] ?? preview.title).trim(),
+        creator: (creatorOverrides[preview.path] ?? preview.creator ?? '').trim(),
+      })
+    }
 
     onClose()
     onImport(selectedImports, openAfterImport, defaultCopySourceFiles === undefined ? undefined : copySourceFiles)
@@ -440,7 +459,7 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
               <Button variant="secondary" onClick={onClose}>
                 {t('action.cancel')}
               </Button>
-              <Button disabled={!selectedImports.length} onClick={importSelected}>
+              <Button disabled={!canImport} onClick={importSelected}>
                 {t('text_import.import_selected')}
               </Button>
             </div>

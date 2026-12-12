@@ -949,7 +949,7 @@ fn preview_text_import_path(
 ) -> TextImportPreview {
     let key = path_to_client_string(path);
     let encoding = encodings.get(&key).map(String::as_str);
-    let prepared = match prepare_text_import(storage, tasks, path, encoding, rules) {
+    let prepared = match prepare_text_import(storage, tasks, path, encoding, rules, false) {
         Ok(prepared) => prepared,
         Err(error) => return create_text_import_error_preview(path, error, rules),
     };

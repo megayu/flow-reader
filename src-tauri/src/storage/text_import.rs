@@ -1092,6 +1092,7 @@ fn prepare_text_import_entry(
     encoding: Option<&str>,
     rules: Option<&TextImportRulesInput>,
     key: TextImportPreparedKey,
+    keep_source: bool,
 ) -> Result<Arc<PreparedTextImport>, String> {
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
     let hash = hash_text_import_bytes(&bytes);
@@ -1099,7 +1100,7 @@ fn prepare_text_import_entry(
     let source = prepared_text_source(path, encoding, rules, key, hash, &decoded.encoding)?;
     Ok(Arc::new(PreparedTextImport {
         source,
-        original_bytes,
+        original_bytes: original_bytes.filter(|_| keep_source),
         decoded,
     }))
 }
@@ -1269,9 +1270,15 @@ pub(super) fn prepare_text_import(
     path: &Path,
     encoding: Option<&str>,
     rules: Option<&TextImportRulesInput>,
+    keep_source: bool,
 ) -> Result<Arc<PreparedTextImport>, String> {
-    run_text_prepare(storage, tasks, path, encoding, rules, TaskKind::TxtPreview, |key| {
-        prepare_text_import_entry(path, encoding, rules, key)
+    let kind = if keep_source {
+        TaskKind::TxtManaged
+    } else {
+        TaskKind::TxtPreview
+    };
+    run_text_prepare(storage, tasks, path, encoding, rules, kind, |key| {
+        prepare_text_import_entry(path, encoding, rules, key, keep_source)
     })
 }
 
@@ -1285,7 +1292,7 @@ pub(super) fn prepare_text_selection(
 ) -> Result<PreparedTextSelection, String> {
     let materialize = eager_import_materialization_enabled();
     if copy_source_file || materialize {
-        let document = prepare_text_import(storage, tasks, path, encoding, rules)?;
+        let document = prepare_text_import(storage, tasks, path, encoding, rules, copy_source_file)?;
         if document.decoded.confidence == TextEncodingConfidence::Failed {
             return Err("Unable to decode text file".to_string());
         }
@@ -1396,7 +1403,7 @@ pub(super) fn materialize_library_text_publication(storage: &AppStorage, book: &
     let encoding = source_encoding_id_from_metadata(&book.metadata);
     let rules = Some(storage.text_import_rules()?);
     let key = text_import_prepared_key(&source_path, encoding.as_deref(), rules.as_ref())?;
-    let prepared = prepare_text_import_entry(&source_path, encoding.as_deref(), rules.as_ref(), key)?;
+    let prepared = prepare_text_import_entry(&source_path, encoding.as_deref(), rules.as_ref(), key, false)?;
     let cover = fs::read(storage.book_dir(&book.id).join("cover.svg"))
         .ok()
         .filter(|data| !data.is_empty())
