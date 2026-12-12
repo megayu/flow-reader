@@ -2,7 +2,7 @@ import { proxy, ref, type Snapshot, snapshot, useSnapshot } from 'valtio'
 import { shallow } from 'zustand/shallow'
 
 import type { Book, Contents, Location, Rendition } from '@flow/epub-engine'
-import ePub from '@flow/epub-engine'
+import ePub, { BACKGROUND_EXPIRY_MS } from '@flow/epub-engine'
 import type Navigation from '@flow/epub-engine/navigation'
 import type { NavItem } from '@flow/epub-engine/navigation'
 import type { ReaderOperation, ReaderView, RenditionSpread } from '@flow/epub-engine/rendition'
@@ -212,6 +212,7 @@ function createRevisionedEpubRequest(getBook: () => Pick<BookRecord, 'sourceRevi
 
 const SECTION_DOCUMENT_HIGH_WATERMARK = 48
 const SECTION_DOCUMENT_LOW_WATERMARK = 32
+const BACKGROUND_SECTION_DOCUMENT_LIMIT = 4
 const SECTION_DOCUMENT_TRIM_DELAY_MS = 5000
 
 function compareDefinition(d1: string, d2: string) {
@@ -316,6 +317,8 @@ export class BookTab {
   private sectionDocumentAccess = new Map<number, number>()
   private pendingSectionInfoIndexes = new Set<number>()
   private sectionDocumentTrimTimer?: ReturnType<typeof setTimeout>
+  private backgroundExpiryTimer?: ReturnType<typeof setTimeout>
+  private backgroundSince?: number
   rejectedLocationEventCount = 0
 
   get container() {
@@ -1698,6 +1701,7 @@ export class BookTab {
   destroy(onSaveFailure: () => void) {
     if (this.destroyPromise) return this.destroyPromise
 
+    this.cancelBackgroundExpiry()
     this.epub?.resources?.imageResources?.destroy()
     this.searchController.cancel()
     this.renderGeneration++
@@ -1736,6 +1740,7 @@ export class BookTab {
   }
 
   private destroyRendering() {
+    this.cancelBackgroundExpiry()
     this.layoutTransactions.invalidate()
 
     try {
@@ -1901,6 +1906,36 @@ export class BookTab {
     return indexes
   }
 
+  private cancelBackgroundExpiry() {
+    clearTimeout(this.backgroundExpiryTimer)
+    this.backgroundExpiryTimer = undefined
+    this.backgroundSince = undefined
+  }
+
+  updateResourceActivity(foreground: boolean, now: number) {
+    if (!this.epub || this.destroyPromise) return
+    this.epub.resources?.imageResources?.updateForeground(foreground, now)
+    if (foreground) {
+      if (this.backgroundSince !== undefined) this.cancelBackgroundExpiry()
+      return
+    }
+    if (this.backgroundSince !== undefined) return
+    this.backgroundSince = now
+    const expire = () => {
+      if (this.backgroundSince === undefined) return
+      const current = Date.now()
+      const remaining = this.backgroundSince + BACKGROUND_EXPIRY_MS + 1 - current
+      if (remaining > 0) {
+        this.backgroundExpiryTimer = setTimeout(expire, remaining)
+        return
+      }
+      this.backgroundExpiryTimer = undefined
+      this.epub?.resources?.imageResources?.updateForeground(false, current)
+      this.trimSectionDocuments(BACKGROUND_SECTION_DOCUMENT_LIMIT, BACKGROUND_SECTION_DOCUMENT_LIMIT)
+    }
+    this.backgroundExpiryTimer = setTimeout(expire, BACKGROUND_EXPIRY_MS + 1)
+  }
+
   private scheduleSectionDocumentTrim() {
     if (this.sectionDocumentTrimTimer) return
     if (this.loadedSectionDocumentCount() <= SECTION_DOCUMENT_HIGH_WATERMARK) {
@@ -1913,12 +1948,12 @@ export class BookTab {
     }, SECTION_DOCUMENT_TRIM_DELAY_MS)
   }
 
-  private trimSectionDocuments() {
+  private trimSectionDocuments(threshold = SECTION_DOCUMENT_HIGH_WATERMARK, limit = SECTION_DOCUMENT_LOW_WATERMARK) {
     const sections = this.sections
     if (!sections) return
 
     const loaded = sections.filter((section) => !!section.document?.documentElement)
-    if (loaded.length <= SECTION_DOCUMENT_HIGH_WATERMARK) return
+    if (loaded.length <= threshold) return
 
     const protectedIndexes = this.protectedSectionDocumentIndexes()
     const candidates = loaded
@@ -1927,7 +1962,7 @@ export class BookTab {
 
     let loadedCount = loaded.length
     for (const section of candidates) {
-      if (loadedCount <= SECTION_DOCUMENT_LOW_WATERMARK) break
+      if (loadedCount <= limit) break
 
       try {
         section.unload()
@@ -2403,7 +2438,7 @@ export class Reader {
       this.imageWindowFocused && !globalThis.document?.hidden && useAppStore.getState().viewMode === 'reader'
     const selected = foreground ? this.focusedBookTab : undefined
     const now = Date.now()
-    for (const tab of tabs) tab.epub?.resources?.imageResources?.updateForeground(tab === selected, now)
+    for (const tab of tabs) tab.updateResourceActivity(tab === selected, now)
   }
 
   private setSelectedRuntimeActive(active: boolean) {

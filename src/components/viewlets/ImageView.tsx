@@ -466,7 +466,14 @@ const Block: React.FC<BlockProps> = ({ assetLookup, expanded, images, onToggle, 
                   void reader.focusedBookTab?.displayImage(section, src, image.index)
                 }}
               >
-                <img className="w-full px-5 py-2" src={imageSrc} alt={asset?.href ?? src} />
+                <img
+                  className="h-auto w-full px-5 py-2"
+                  loading="lazy"
+                  width={240}
+                  height={IMAGE_SECTION_ESTIMATED_THUMBNAIL_HEIGHT}
+                  src={imageSrc}
+                  alt={asset?.href ?? src}
+                />
               </button>
             )
           })}

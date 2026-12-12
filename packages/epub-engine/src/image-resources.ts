@@ -1,6 +1,8 @@
 const MIN_IMAGE_BYTES = 11 * 256 * 1024
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024
-const BACKGROUND_EXPIRY_MS = 60_000
+// Bound extra Blob registrations per view. Overflow keeps its original URL.
+const MAX_VIEW_IMAGES = 4
+export const BACKGROUND_EXPIRY_MS = 60_000
 const LOCAL_RESOURCE_URL = /^(?:https?:\/\/(?:epub|asset)\.localhost\/|(?:epub|asset):\/\/localhost\/)/i
 const originalSources = new Map<string, string>()
 
@@ -189,7 +191,7 @@ export class ImageResourceScope {
       if (!this.candidates.has(candidateKey(source))) continue
       const entry = images.get(source)
       if (entry) entry.attributes.push(attribute)
-      else images.set(source, { attributes: [attribute] })
+      else if (images.size < MAX_VIEW_IMAGES) images.set(source, { attributes: [attribute] })
     }
     if (!images.size) return
 
@@ -213,19 +215,15 @@ export class ImageResourceScope {
       }
       images.clear()
     }
-    const remaining = images.entries()
-    const ready = Promise.all(Array.from({ length: Math.min(4, images.size) }, async () => {
-      for (const [source, entry] of remaining) {
-        if (this.closed) return
-        const resource = (entry.resource = this.acquire(source))
-        if (resource) await Promise.race([resource.ready, cancelled])
-        if (state === 'released') return
-        if (!resource?.url || this.resources.get(source) !== resource) {
-          images.delete(source)
-          if (resource) {
-            this.finishLoading(resource)
-            this.release(resource)
-          }
+    const ready = Promise.all(Array.from(images, async ([source, entry]) => {
+      const resource = (entry.resource = this.acquire(source))
+      if (resource) await Promise.race([resource.ready, cancelled])
+      if (state === 'released') return
+      if (!resource?.url || this.resources.get(source) !== resource) {
+        images.delete(source)
+        if (resource) {
+          this.finishLoading(resource)
+          this.release(resource)
         }
       }
     })).then(() => {
