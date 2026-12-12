@@ -381,7 +381,17 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
   )
   const [annotationNotesChanged, setAnnotationNotesChanged] = useState(false)
   const replacementRef = useRef<HTMLTextAreaElement>(null)
-  const currentReplaceTarget = useMemo(() => createTextReplaceTarget(range, section), [range, section])
+  const bookEditRestriction = tab.book.archive
+    ? 'book.edit_text_unsupported'
+    : tab.book.scope === 'external'
+      ? 'menu.edit_text_import_first'
+      : !tab.book.editable
+        ? 'menu.edit_text_enable_first'
+        : undefined
+  const currentReplaceTarget = useMemo(
+    () => (bookEditRestriction ? undefined : createTextReplaceTarget(range, section)),
+    [bookEditRestriction, range, section],
+  )
   const replacementSnapshotRef = useRef<TextReplaceTarget | undefined>(undefined)
   const [editing, setEditing] = useState(false)
   const [editorChanged, setEditorChanged] = useState(false)
@@ -392,15 +402,11 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
   const initialAnnotationNotes = annotation?.notes ?? ''
   const annotationColorChanged = draftAnnotationColor !== (annotation?.color ?? DEFAULT_ANNOTATION_COLOR)
   const annotationChanged = annotationNotesChanged || annotationColorChanged
-  const editTextDisabledReason = tab.book.archive
-    ? t('book.edit_text_unsupported')
-    : tab.book.scope === 'external'
-      ? t('menu.edit_text_import_first')
-      : !tab.book.editable
-        ? t('menu.edit_text_enable_first')
-        : !currentReplaceTarget
-          ? t(`menu.${selectionSpansParagraphs(range) ? 'edit_text_one_paragraph' : 'edit_text_reselect'}`)
-          : undefined
+  const editTextDisabledReason = bookEditRestriction
+    ? t(bookEditRestriction)
+    : !currentReplaceTarget
+      ? t(`menu.${selectionSpansParagraphs(range) ? 'edit_text_one_paragraph' : 'edit_text_reselect'}`)
+      : undefined
   const closeMenu = () => {
     if (savingReplacementRef.current) return
     hide()
