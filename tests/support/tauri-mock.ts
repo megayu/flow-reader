@@ -310,7 +310,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
       }
       internals.runCallback = (id, ...args) => callbacks[id]?.(...args)
       internals.invoke = async (command, args) => {
-        if (['update_settings', 'flush_settings', 'reset_text_import_rule'].includes(command)) {
+        if (['update_settings', 'flush_settings'].includes(command)) {
           globalWindow.__FLOW_TEST_TAURI__?.settingsDiagnostics.push({
             command,
             time: performance.now(),
@@ -529,16 +529,6 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
           }
           if (args?.flush === true) {
             localStorage.setItem(settingsStorageKey, JSON.stringify(settingsStore))
-          }
-          return null
-        }
-        if (command === 'reset_text_import_rule') {
-          const kind = String(args?.kind ?? '') as keyof TextImportRulesConfiguration
-          globalWindow.__FLOW_TEST_TAURI__?.settingsOperations.push(`reset:${kind}`)
-          const rules = (settingsStore.textImportRules ?? {}) as Partial<TextImportRulesConfiguration>
-          settingsStore.textImportRules = {
-            ...rules,
-            [kind]: [...fixtureTextImportRuleDefaults[kind]],
           }
           return null
         }

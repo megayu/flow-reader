@@ -1,8 +1,6 @@
-import { flushSettingsInStorage, resetTextImportRuleInStorage, updateSettingsInStorage } from '@/storage/client'
+import { flushSettingsInStorage, updateSettingsInStorage } from '@/storage/client'
 
 import type { Settings, TextImportRulesConfiguration } from './configuration'
-
-export type TextImportRuleKind = keyof TextImportRulesConfiguration
 
 export interface SettingsBootstrap {
   settings: Partial<Settings>
@@ -24,11 +22,6 @@ function enqueue<T>(operation: () => Promise<T>) {
 export function updateNativeSettings(settings: Settings, flush: boolean) {
   if (!flush) revision += 1
   return enqueue(() => updateSettingsInStorage(settings, flush))
-}
-
-export function resetNativeTextImportRule(kind: TextImportRuleKind) {
-  revision += 1
-  return enqueue(() => resetTextImportRuleInStorage(kind))
 }
 
 export function currentSettingsRevision() {

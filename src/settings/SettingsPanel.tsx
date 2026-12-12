@@ -27,7 +27,6 @@ import {
   createDefaultTranslationSettings,
   normalizeTextImportRules,
   type TextImportRulesConfiguration,
-  useResetTextImportRule,
   useSettings,
   useTextImportRuleDefaults,
 } from '@/state'
@@ -87,7 +86,6 @@ export const SettingsPanel: React.FC = () => {
   const { locale, locales, setLocale } = useLocale()
   const [settings, setSettings] = useSettings()
   const textImportRuleDefaults = useTextImportRuleDefaults()
-  const resetTextImportRule = useResetTextImportRule()
   const t = useTranslation()
   const [activeTab, setActiveTab] = useState<SettingsTab>('basic')
   const textImportRules = normalizeTextImportRules(settings.textImportRules, textImportRuleDefaults)
@@ -112,7 +110,7 @@ export const SettingsPanel: React.FC = () => {
           className="text-muted-foreground hover:text-(--flow-text)"
           aria-label={label}
           disabled={arePatternListsEqual(textImportRules[key], textImportRuleDefaults[key])}
-          onClick={() => resetTextImportRule(key)}
+          onClick={() => updateTextImportRules({ [key]: [...textImportRuleDefaults[key]] })}
         >
           <RotateCcwIcon aria-hidden />
         </UiButton>

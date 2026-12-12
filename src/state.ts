@@ -13,7 +13,7 @@ import {
   type ViewMode,
 } from './settings/configuration'
 import { normalizeSettings } from './settings/normalize'
-import { resetNativeTextImportRule, type TextImportRuleKind, updateNativeSettings } from './settings/sync'
+import { updateNativeSettings } from './settings/sync'
 import { getSettingsFromStorage } from './storage/client'
 import type { ReadingStatus } from './storage/types'
 
@@ -71,7 +71,6 @@ interface AppStore {
   setReaderSidebarWidth(value: number): void
   setSettings: SetterOrUpdater<Settings>
   setSettingsDialogOpen: SetterOrUpdater<boolean>
-  resetTextImportRule(kind: TextImportRuleKind): void
   setViewMode: SetterOrUpdater<ViewMode>
   setZenMode: SetterOrUpdater<boolean>
   setZenTypographyOverrides: SetterOrUpdater<Record<string, TypographyConfiguration>>
@@ -166,19 +165,6 @@ export const useAppStore = create<AppStore>((set) => ({
         ? state.settingsDialogOpen
         : resolveUpdate(value, state.settingsDialogOpen),
     })),
-  resetTextImportRule: (kind) =>
-    set((state) => {
-      if (state.settingsReady) void resetNativeTextImportRule(kind).catch(console.error)
-      return {
-        settings: {
-          ...state.settings,
-          textImportRules: {
-            ...state.settings.textImportRules,
-            [kind]: [...state.textImportRuleDefaults[kind]],
-          },
-        },
-      }
-    }),
   setViewMode: (value) => set((state) => ({ viewMode: resolveUpdate(value, state.viewMode) })),
   setZenMode: (value) => set((state) => ({ zenMode: resolveUpdate(value, state.zenMode) })),
   setZenTypographyOverrides: (value) =>
@@ -410,10 +396,6 @@ export function getTypographyDefaults({ typography, spread, textAlign } = useApp
 
 export function useTextImportRuleDefaults() {
   return useAppStore((state) => state.textImportRuleDefaults)
-}
-
-export function useResetTextImportRule() {
-  return useAppStore((state) => state.resetTextImportRule)
 }
 
 export function useShowLibraryInTocValue() {

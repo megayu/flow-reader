@@ -103,18 +103,16 @@ export async function handleFilePaths(
     const batch = await runBookImportBatch((batch) =>
       runDirectTextImportBatch(epubPaths, directTextPaths, {
         onImportProgress,
-        importEpubPhase: (importId, onProgress) =>
+        importEpubPhase: (onProgress) =>
           importEpubPaths(epubPaths, {
             batch,
-            importId,
             onProgress,
           }),
-        importTextPhase: (importId, onProgress) =>
+        importTextPhase: (onProgress) =>
           importTextPaths(
             directTextPaths.map((path) => ({ path })),
             {
               batch,
-              importId,
               onProgress,
             },
           ),
@@ -145,17 +143,15 @@ export async function importTextSelections(
     onImportProgress?: (progress: BookImportProgress | undefined) => void
   } = {},
 ): Promise<BookImportResult> {
-  const batchImportId = createBookImportId()
-  onImportProgress?.(initialBookImportProgress(batchImportId, imports.length))
+  onImportProgress?.(initialBookImportProgress(imports.length))
   try {
     return await runBookImportPhase(
       onImportProgress,
-      (progress) => aggregateBookImportProgress(progress, batchImportId, imports.length),
+      (progress) => aggregateBookImportProgress(progress, imports.length),
       imports.length,
-      (importId, onProgress) =>
+      (onProgress) =>
         importTextPaths(imports, {
           copySourceFiles,
-          importId,
           onProgress,
         }),
     )
@@ -254,11 +250,10 @@ export async function setupNativeOpenFiles({
         const batch = await runDirectTextImportBatch(epubPaths, textPaths, {
           onImportProgress,
           importEpubPhase: () => openExternalEpubPaths(epubPaths),
-          importTextPhase: (importId, onProgress) =>
+          importTextPhase: (onProgress) =>
             importTextPaths(
               textPaths.map((path) => ({ path })),
               {
-                importId,
                 onProgress,
               },
             ),
@@ -342,13 +337,8 @@ export async function setupNativeOpenFiles({
   }
 }
 
-function createBookImportId() {
-  return `book-import-${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
-
-function initialBookImportProgress(importId: string, total: number): BookImportProgress {
+function initialBookImportProgress(total: number): BookImportProgress {
   return {
-    importId,
     total,
     completed: 0,
     imported: 0,
@@ -363,8 +353,8 @@ function emptyBookImportResult(): BookImportResult {
 
 interface DirectTextImportBatchOptions {
   onImportProgress?: (progress: BookImportProgress | undefined) => void
-  importEpubPhase: (importId: string, onProgress?: (progress: BookImportProgress) => void) => Promise<BookImportResult>
-  importTextPhase: (importId: string, onProgress?: (progress: BookImportProgress) => void) => Promise<BookImportResult>
+  importEpubPhase: (onProgress?: (progress: BookImportProgress) => void) => Promise<BookImportResult>
+  importTextPhase: (onProgress?: (progress: BookImportProgress) => void) => Promise<BookImportResult>
 }
 
 async function runDirectTextImportBatch(
@@ -375,14 +365,13 @@ async function runDirectTextImportBatch(
   const total = epubPaths.length + textPaths.length
   if (!total) return
 
-  const batchImportId = createBookImportId()
   try {
-    onImportProgress?.(initialBookImportProgress(batchImportId, total))
+    onImportProgress?.(initialBookImportProgress(total))
     let epubResult = emptyBookImportResult()
     if (epubPaths.length) {
       epubResult = await runBookImportPhase(
         onImportProgress,
-        (progress) => aggregateBookImportProgress(progress, batchImportId, total),
+        (progress) => aggregateBookImportProgress(progress, total),
         epubPaths.length,
         importEpubPhase,
       )
@@ -393,7 +382,7 @@ async function runDirectTextImportBatch(
       textResult = await runBookImportPhase(
         onImportProgress,
         (progress) =>
-          aggregateBookImportProgress(progress, batchImportId, total, {
+          aggregateBookImportProgress(progress, total, {
             completed: epubPaths.length,
             imported: epubResult.books.length,
             failed: epubResult.failures.length,
@@ -419,13 +408,11 @@ interface BookImportProgressOffset {
 
 function aggregateBookImportProgress(
   progress: BookImportProgress,
-  importId: string,
   total: number,
   offset: BookImportProgressOffset = { completed: 0, imported: 0, failed: 0, skipped: 0 },
 ): BookImportProgress {
   return {
     ...progress,
-    importId,
     total,
     completed: offset.completed + progress.completed,
     imported: offset.imported + progress.imported,
@@ -438,16 +425,13 @@ async function runBookImportPhase(
   onImportProgress: ((progress: BookImportProgress) => void) | undefined,
   presentProgress: (progress: BookImportProgress) => BookImportProgress,
   total: number,
-  operation: (importId: string, onProgress?: (progress: BookImportProgress) => void) => Promise<BookImportResult>,
+  operation: (onProgress?: (progress: BookImportProgress) => void) => Promise<BookImportResult>,
 ) {
-  const importId = createBookImportId()
   const result = await operation(
-    importId,
     onImportProgress ? (progress) => onImportProgress(presentProgress(progress)) : undefined,
   )
   onImportProgress?.(
     presentProgress({
-      importId,
       total,
       completed: total,
       imported: result.books.length,

@@ -192,7 +192,6 @@ export interface BookImportResult {
 }
 
 export interface BookImportProgress {
-  importId: string
   total: number
   completed: number
   imported: number

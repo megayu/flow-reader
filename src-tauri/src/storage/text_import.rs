@@ -1256,10 +1256,10 @@ pub(super) fn should_skip_prepared_text_import_preview(
 
     Ok(state.library.books.iter().any(|book| {
         book.scope == BookScope::Library
-            && !has_unexported_book_changes(book)
-            && same_source_path(&book.source_path, &prepared.source.path)
             && !book.source_hash.is_empty()
             && book.source_hash == prepared.source.hash
+            && !has_unexported_book_changes(book)
+            && same_source_path(&book.source_path, &prepared.source.path)
     }))
 }
 

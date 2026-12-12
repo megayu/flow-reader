@@ -1,7 +1,7 @@
 import { type Channel, convertFileSrc, invoke as invokeNative } from '@tauri-apps/api/core'
 
 import type { Settings } from '../settings/configuration'
-import type { SettingsBootstrap, TextImportRuleKind } from '../settings/sync'
+import type { SettingsBootstrap } from '../settings/sync'
 
 import type {
   BookCacheClearProgress,
@@ -40,7 +40,7 @@ interface NativeBookReaderPreparation {
   imageCandidates?: string[]
 }
 
-type ImportProgressChannel = Channel<Omit<BookImportProgress, 'importId'>>
+type ImportProgressChannel = Channel<BookImportProgress>
 
 // Keep the wire contract next to the only storage invoke boundary. These types
 // are erased at build time; native commands still own validation and failures.
@@ -91,7 +91,6 @@ interface StorageCommands {
     oldText: string
     newText: string
   }): BookTextReplaceResult
-  reset_text_import_rule(args: { kind: TextImportRuleKind }): void
   reveal_book_source(args: { id: string }): boolean
   reveal_exported_file(args: { path: string }): void
   scan_import_folder(args: { root: string; recursive: boolean }): FolderImportCandidate[]

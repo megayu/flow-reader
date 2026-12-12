@@ -2,24 +2,14 @@ use crate::storage_activity::StorageAccess;
 
 use super::text_import::default_text_import_rules_input;
 use super::{AppStorage, TextImportRulesInput};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsBootstrap {
     settings: Value,
     text_import_rule_defaults: TextImportRulesInput,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-pub enum TextImportRuleKind {
-    #[serde(rename = "groupPatterns")]
-    Group,
-    #[serde(rename = "chapterPatterns")]
-    Chapter,
-    #[serde(rename = "filenamePatterns")]
-    Filename,
 }
 
 pub(super) fn initialize_first_launch_settings(settings: &mut Value) -> Result<(), String> {
@@ -78,38 +68,6 @@ pub(super) fn update_settings_impl(storage: &AppStorage, settings: Value, flush:
 
     storage.mark_settings_dirty();
     if flush { storage.flush_settings_dirty() } else { Ok(()) }
-}
-
-#[tauri::command]
-pub fn reset_text_import_rule(storage: StorageAccess<'_, AppStorage>, kind: TextImportRuleKind) -> Result<(), String> {
-    let defaults = default_text_import_rules_input();
-    let (key, patterns) = match kind {
-        TextImportRuleKind::Group => ("groupPatterns", defaults.group_patterns),
-        TextImportRuleKind::Chapter => ("chapterPatterns", defaults.chapter_patterns),
-        TextImportRuleKind::Filename => ("filenamePatterns", defaults.filename_patterns),
-    };
-    {
-        let mut state = storage.lock_state()?;
-        let settings = state
-            .settings
-            .as_object_mut()
-            .ok_or_else(|| "Settings root must be an object".to_string())?;
-        let rules = settings.entry("textImportRules").or_insert_with(|| json!({}));
-        if !rules.is_object() {
-            *rules = json!({});
-        }
-        rules
-            .as_object_mut()
-            .expect("text import rules were initialized as an object")
-            .insert(key.to_string(), json!(patterns.clone()));
-        match kind {
-            TextImportRuleKind::Group => state.text_import_rules.group_patterns = patterns,
-            TextImportRuleKind::Chapter => state.text_import_rules.chapter_patterns = patterns,
-            TextImportRuleKind::Filename => state.text_import_rules.filename_patterns = patterns,
-        }
-    }
-    storage.mark_settings_dirty();
-    Ok(())
 }
 
 #[tauri::command]

@@ -533,7 +533,6 @@ pub fn run() {
             storage::delete_books,
             storage::settings::get_settings,
             storage::settings::update_settings,
-            storage::settings::reset_text_import_rule,
             storage::settings::flush_settings,
         ])
         .build(tauri::generate_context!())

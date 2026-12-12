@@ -120,10 +120,11 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
           }
           return next
         })
+        const paths = new Set(items.map((item) => item.path))
         const initializeSelection = !initializedSelectionRef.current
         initializedSelectionRef.current = true
         setSelectedPaths((current) => {
-          const next = new Set([...current].filter((path) => items.some((item) => item.path === path)))
+          const next = new Set([...current].filter((path) => paths.has(path)))
           for (const item of items) {
             if (initializeSelection && item.selected) {
               next.add(item.path)
@@ -132,7 +133,7 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
           }
           return next
         })
-        setActivePath((current) => (current && items.some((item) => item.path === current) ? current : items[0]?.path))
+        setActivePath((current) => (current && paths.has(current) ? current : items[0]?.path))
       })
       .catch((error) => {
         if (!disposed) {

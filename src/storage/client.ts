@@ -2,7 +2,6 @@ import { Channel } from '@tauri-apps/api/core'
 
 import { RecentReadingModel } from '../library/recentReading'
 import type { Settings } from '../settings/configuration'
-import type { TextImportRuleKind } from '../settings/sync'
 
 import { storagePathToUrl as filePathToUrl, invokeStorage as invoke } from './native'
 import type {
@@ -24,7 +23,7 @@ import type {
 } from './types'
 
 type Listener = () => void
-type TableName = 'books' | 'bookImports' | 'covers' | 'pins' | 'recentBooks' | 'settings' | 'tags'
+type TableName = 'books' | 'bookImports' | 'covers' | 'pins' | 'recentBooks' | 'tags'
 const readingSummaryFields = ['cfi', 'percentage', 'updatedAt', 'lastReadAt'] as const
 
 interface BookImportCache {
@@ -274,8 +273,6 @@ function normalizeCoverRecord(record: CoverRecord) {
   }
 }
 
-type NativeBookImportProgress = Omit<BookImportProgress, 'importId'>
-
 export async function runBookImportBatch<T>(operation: (batch: BookImportCache) => Promise<T>) {
   // Register the whole batch before yielding so mixed-format imports cannot interleave.
   const previousWrites = Promise.allSettled([...pendingNativeWrites])
@@ -320,17 +317,15 @@ type BookImportRequest =
 
 async function importBooksWithProgress(
   request: BookImportRequest,
-  importId: string | undefined,
   onProgress: ((progress: BookImportProgress) => void) | undefined,
   batch?: BookImportCache,
 ): Promise<BookImportResult> {
   if (!batch) {
-    return runBookImportBatch((batch) => importBooksWithProgress(request, importId, onProgress, batch))
+    return runBookImportBatch((batch) => importBooksWithProgress(request, onProgress, batch))
   }
 
   const books = new Map<string, BookRecord>()
-  const progressChannel = new Channel<NativeBookImportProgress>((nativeProgress) => {
-    const progress = { ...nativeProgress, importId: importId ?? '' }
+  const progressChannel = new Channel<BookImportProgress>((progress) => {
     if (progress.book) {
       const received = batch.books.has(progress.book.id)
       books.set(progress.book.id, progress.book)
@@ -644,15 +639,13 @@ export async function importEpubPaths(
   paths: string[],
   {
     batch,
-    importId,
     onProgress,
   }: {
     batch?: BookImportCache
-    importId?: string
     onProgress?: (progress: BookImportProgress) => void
   } = {},
 ) {
-  return importBooksWithProgress({ command: 'import_epub_paths', args: { paths } }, importId, onProgress, batch)
+  return importBooksWithProgress({ command: 'import_epub_paths', args: { paths } }, onProgress, batch)
 }
 
 export async function openExternalEpubPaths(paths: string[]) {
@@ -679,18 +672,15 @@ export async function importTextPaths(
   {
     copySourceFiles,
     batch,
-    importId,
     onProgress,
   }: {
     copySourceFiles?: boolean
     batch?: BookImportCache
-    importId?: string
     onProgress?: (progress: BookImportProgress) => void
   } = {},
 ) {
   return importBooksWithProgress(
     { command: 'import_text_paths', args: { imports, copySourceFiles } },
-    importId,
     onProgress,
     batch,
   )
@@ -813,12 +803,6 @@ export async function getSettingsFromStorage() {
 
 export async function updateSettingsInStorage(settings: Settings, flush: boolean) {
   await trackNativeWrite(invoke('update_settings', { settings, flush }))
-  notify('settings')
-}
-
-export async function resetTextImportRuleInStorage(kind: TextImportRuleKind) {
-  await trackNativeWrite(invoke('reset_text_import_rule', { kind }))
-  notify('settings')
 }
 
 export async function flushSettingsInStorage() {
