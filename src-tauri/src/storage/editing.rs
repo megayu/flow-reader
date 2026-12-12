@@ -491,7 +491,7 @@ fn push_unique_text(values: &mut Vec<String>, value: Option<String>) {
 fn generated_txt_section_source_heading_candidates(
     text_dir: &Path,
     section_index: usize,
-    section_href: &str,
+    nav_heading: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let mut candidates = Vec::new();
     let path = text_dir.join(format!("part{:04}.xhtml", section_index + 1));
@@ -504,14 +504,7 @@ fn generated_txt_section_source_heading_candidates(
             .map(|text| text.trim().to_string()),
     );
 
-    let nav_path = text_dir
-        .parent()
-        .map(|oebps| oebps.join("nav.xhtml"))
-        .ok_or_else(|| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
-    if nav_path.exists() {
-        let nav_xhtml = fs::read_to_string(nav_path).map_err(|error| error.to_string())?;
-        push_unique_text(&mut candidates, generated_txt_nav_heading(&nav_xhtml, section_href));
-    }
+    push_unique_text(&mut candidates, nav_heading.map(unescape_xml_text));
 
     if candidates.is_empty() {
         return Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string());
@@ -519,15 +512,23 @@ fn generated_txt_section_source_heading_candidates(
     Ok(candidates)
 }
 
-fn generated_txt_matching_heading_occurrences_before(
-    text_dir: &Path,
-    target_section_index: usize,
-    target_candidates: &[String],
-) -> Result<usize, String> {
+fn generated_txt_source_headings(text_dir: &Path, target_section_index: usize) -> Result<(Vec<String>, usize), String> {
+    let nav_path = text_dir
+        .parent()
+        .map(|oebps| oebps.join("nav.xhtml"))
+        .ok_or_else(|| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
+    let nav = if nav_path.exists() {
+        fs::read_to_string(nav_path).map_err(|error| error.to_string())?
+    } else {
+        String::new()
+    };
+    let headings = generated_txt_nav_headings(&nav, target_section_index);
+    let candidates_for =
+        |index| generated_txt_section_source_heading_candidates(text_dir, index, headings.get(&index).copied());
+    let target_candidates = candidates_for(target_section_index)?;
     let mut occurrences = 0usize;
     for section_index in 0..target_section_index {
-        let href = format!("Text/part{:04}.xhtml", section_index + 1);
-        let candidates = generated_txt_section_source_heading_candidates(text_dir, section_index, &href)?;
+        let candidates = candidates_for(section_index)?;
         if candidates
             .iter()
             .any(|candidate| target_candidates.iter().any(|target| target == candidate))
@@ -535,7 +536,7 @@ fn generated_txt_matching_heading_occurrences_before(
             occurrences += 1;
         }
     }
-    Ok(occurrences)
+    Ok((target_candidates, occurrences))
 }
 
 fn selected_source_range<'a>(
@@ -626,10 +627,8 @@ pub(super) fn generated_txt_source_update_streaming(
     let encoding = streaming_source_encoding(metadata)?;
     let target_section_index =
         generated_text_section_index(&target.section_href).ok_or_else(|| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
-    let target_heading_candidates =
-        generated_txt_section_source_heading_candidates(text_dir, target_section_index, &target.section_href)?;
-    let mut matching_heading_occurrences_before =
-        generated_txt_matching_heading_occurrences_before(text_dir, target_section_index, &target_heading_candidates)?;
+    let (target_heading_candidates, mut matching_heading_occurrences_before) =
+        generated_txt_source_headings(text_dir, target_section_index)?;
     let target_paragraph_index = target.paragraph_index;
     let mut paragraph_index = 0usize;
     let mut inside_target_section = false;
@@ -697,9 +696,13 @@ fn quoted_attr_value(text: &str, attr: &str) -> Option<String> {
     None
 }
 
+fn normalized_generated_txt_href(href: &str) -> String {
+    normalize_zip_path(percent_decode_path(href.split('#').next().unwrap_or("")))
+}
+
 fn same_generated_txt_href(left: &str, right: &str) -> bool {
-    let left = normalize_zip_path(percent_decode_path(left.split('#').next().unwrap_or("")));
-    let right = normalize_zip_path(percent_decode_path(right.split('#').next().unwrap_or("")));
+    let left = normalized_generated_txt_href(left);
+    let right = normalized_generated_txt_href(right);
     if left.trim_start_matches('/') == right.trim_start_matches('/') {
         return true;
     }
@@ -708,27 +711,38 @@ fn same_generated_txt_href(left: &str, right: &str) -> bool {
         .is_some_and(|(left_index, right_index)| left_index == right_index)
 }
 
-fn generated_txt_nav_heading(nav_xhtml: &str, target_href: &str) -> Option<String> {
+fn generated_txt_nav_headings(nav_xhtml: &str, through: usize) -> HashMap<usize, &str> {
+    let mut headings = HashMap::new();
     let mut cursor = 0usize;
     while let Some(relative_anchor_start) = nav_xhtml[cursor..].find("<a") {
         let anchor_start = cursor + relative_anchor_start;
-        let relative_tag_end = nav_xhtml[anchor_start..].find('>')?;
+        let Some(relative_tag_end) = nav_xhtml[anchor_start..].find('>') else {
+            break;
+        };
         let content_start = anchor_start + relative_tag_end + 1;
         let tag = &nav_xhtml[anchor_start..content_start];
         let Some(href) = quoted_attr_value(tag, "href") else {
             cursor = content_start;
             continue;
         };
-        let relative_anchor_end = nav_xhtml[content_start..].find("</a>")?;
+        let Some(relative_anchor_end) = nav_xhtml[content_start..].find("</a>") else {
+            break;
+        };
         let content_end = content_start + relative_anchor_end;
-        if same_generated_txt_href(&href, target_href) {
-            return Some(unescape_xml_text(&nav_xhtml[content_start..content_end]));
+        if let Some(index) = generated_text_section_index(&normalized_generated_txt_href(&href))
+            && index <= through
+        {
+            // Keep the first link for each part, even when the navigation is out of order.
+            headings.entry(index).or_insert(&nav_xhtml[content_start..content_end]);
+            if headings.len() > through {
+                break;
+            }
         }
 
         cursor = content_end + "</a>".len();
     }
 
-    None
+    headings
 }
 
 fn replace_generated_txt_nav_heading(
