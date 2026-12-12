@@ -133,6 +133,7 @@ function selectChecks(files: string[], full: boolean) {
         ['test-static', 'unit', 'integration-chromium', 'integration-webkit', 'rust'],
         `${path}: shared fixtures or test tooling`,
       )
+      if (path === 'tests/support/search-contract.json') add(['epub-engine'], `${path}: EPUB engine search contract`)
     } else if (path.startsWith('src-tauri/')) {
       add(['rust'], `${path}: native application`)
       if (path.endsWith('.json')) add(['json'], `${path}: Tauri configuration`)
