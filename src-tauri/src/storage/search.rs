@@ -327,9 +327,26 @@ pub(super) fn load_or_build_search_text_cache(
     tasks: &TaskService,
     book: &StoredBook,
 ) -> Result<Arc<SearchTextCache>, String> {
-    let cache = load_or_build_derived_cache(storage, tasks, book, true)?
-        .search
-        .ok_or_else(|| "Search text cache was not built".to_string())?;
+    let cache = loop {
+        if let Some(cache) = load_search_text_memory_cache(storage, book)? {
+            break cache;
+        }
+        if let Ok(cache) = read_search_text_cache(storage, book) {
+            let cache = Arc::new(cache);
+            store_search_text_memory_cache(
+                storage,
+                book.id.clone(),
+                Arc::clone(&cache),
+                false,
+                book.scope == BookScope::Library,
+            )?;
+            break cache;
+        }
+        // An overlapping image-only task shares the key but does not produce text.
+        if let Some(cache) = build_shared_derived_cache(storage, tasks, book, true)?.search {
+            break cache;
+        }
+    };
     if book.word_count.is_none() {
         let word_count = word_count_from_search_sections(&cache.sections);
         storage.store_word_count_if_missing(&book.id, book.source_revision, word_count)?;
@@ -342,71 +359,34 @@ pub(super) fn load_or_build_image_index_cache(
     tasks: &TaskService,
     book: &StoredBook,
 ) -> Result<Arc<ImageIndexCache>, String> {
-    Ok(load_or_build_derived_cache(storage, tasks, book, false)?.image)
+    if let Some(cache) = load_image_index_memory_cache(storage, book)? {
+        return Ok(cache);
+    }
+    if let Ok(cache) = read_image_index_cache(storage, book) {
+        let cache = Arc::new(cache);
+        store_image_index_memory_cache(
+            storage,
+            book.id.clone(),
+            Arc::clone(&cache),
+            false,
+            book.scope == BookScope::Library,
+        )?;
+        return Ok(cache);
+    }
+    Ok(build_shared_derived_cache(storage, tasks, book, false)?.image)
 }
 
-fn load_or_build_derived_cache(
+fn build_shared_derived_cache(
     storage: &AppStorage,
     tasks: &TaskService,
     book: &StoredBook,
     include_search: bool,
 ) -> Result<DerivedCacheBuild, String> {
-    let memory_search = include_search
-        .then(|| load_search_text_memory_cache(storage, book))
-        .transpose()?
-        .flatten();
-    let memory_image = load_image_index_memory_cache(storage, book)?;
-    if (!include_search || memory_search.is_some())
-        && let Some(image) = memory_image
-    {
-        return Ok(DerivedCacheBuild {
-            search: memory_search,
-            image,
-        });
-    }
-
-    let disk_search = if include_search && memory_search.is_none() {
-        read_search_text_cache(storage, book).ok().map(Arc::new)
-    } else {
-        memory_search
-    };
-    let disk_image = if memory_image.is_none() {
-        read_image_index_cache(storage, book).ok().map(Arc::new)
-    } else {
-        memory_image
-    };
-    if let Some(search) = &disk_search {
-        store_search_text_memory_cache(
-            storage,
-            book.id.clone(),
-            Arc::clone(search),
-            false,
-            book.scope == BookScope::Library,
-        )?;
-    }
-    if let Some(image) = &disk_image {
-        store_image_index_memory_cache(
-            storage,
-            book.id.clone(),
-            Arc::clone(image),
-            false,
-            book.scope == BookScope::Library,
-        )?;
-    }
-    if (!include_search || disk_search.is_some())
-        && let Some(image) = disk_image
-    {
-        return Ok(DerivedCacheBuild {
-            search: disk_search,
-            image,
-        });
-    }
-
     let key = derived_cache_task_key(book);
     let task_storage = storage.clone();
     let task_book = book.clone();
     let task_runner = tasks.clone();
-    let built: DerivedCacheBuild = tasks.get_or_run(key, TaskPriority::Foreground, move || {
+    tasks.get_or_run(key, TaskPriority::Foreground, move || {
         task_runner.run_book_exclusive(&task_book.id, TaskPriority::Foreground, || {
             if let Some(image) = load_image_index_memory_cache(&task_storage, &task_book)? {
                 let search = if include_search {
@@ -447,12 +427,7 @@ fn load_or_build_derived_cache(
                 Ok(built)
             })
         })
-    })?;
-
-    if include_search && built.search.is_none() {
-        return load_or_build_derived_cache(storage, tasks, book, true);
-    }
-    Ok(built)
+    })
 }
 
 fn derived_cache_task_key(book: &StoredBook) -> TaskKey {
