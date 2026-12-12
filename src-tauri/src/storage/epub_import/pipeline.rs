@@ -553,7 +553,7 @@ pub(super) fn managed_library_book_for_epub_path(
     let Ok(path) = fs::canonicalize(path) else {
         return Ok(None);
     };
-    if !path.is_file() || !is_epub_file(&path) {
+    if !is_epub_file(&path) {
         return Ok(None);
     }
     let Ok(root) = fs::canonicalize(books_root(storage.root())) else {

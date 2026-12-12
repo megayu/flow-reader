@@ -587,19 +587,18 @@ pub(super) fn import_epub_paths_impl(
     let _import_guard = storage.lock_import()?;
     let started = Instant::now();
     let source_count = paths.len();
-    let total = paths.iter().filter(|path| is_epub_file(Path::new(path))).count();
     let mut books = Vec::new();
     let mut failures = Vec::new();
     let mut skipped = Vec::new();
     let mut finalizers = Vec::new();
     let mut import_index = BookImportLookupIndex::load(storage)?;
-    let mut progress = BookImportProgressReporter::new(on_progress, total);
 
     let paths = paths
         .into_iter()
         .map(PathBuf::from)
         .filter(|path| is_epub_file(path))
         .collect::<Vec<_>>();
+    let mut progress = BookImportProgressReporter::new(on_progress, paths.len());
     if !paths.is_empty() {
         check_import_library_writable(storage)?;
     }

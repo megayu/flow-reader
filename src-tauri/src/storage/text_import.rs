@@ -2020,18 +2020,21 @@ fn import_text_path_locked(
     result
 }
 
+pub(super) fn import_format_from_extension(path: &Path) -> Option<BookSourceFormat> {
+    let extension = path.extension()?.to_str()?;
+    if extension.eq_ignore_ascii_case("epub") {
+        Some(BookSourceFormat::Epub)
+    } else if extension.eq_ignore_ascii_case("txt") {
+        Some(BookSourceFormat::Txt)
+    } else {
+        None
+    }
+}
+
 pub fn is_epub_file(path: &Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("epub"))
+    import_format_from_extension(path) == Some(BookSourceFormat::Epub) && path.is_file()
 }
 
 pub fn is_txt_file(path: &Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"))
+    import_format_from_extension(path) == Some(BookSourceFormat::Txt) && path.is_file()
 }

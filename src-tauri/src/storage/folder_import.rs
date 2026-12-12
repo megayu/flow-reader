@@ -58,8 +58,8 @@ fn ignored_directory(path: &Path) -> bool {
     })
 }
 
-fn link_like_directory(_path: &Path, file_type: fs::FileType) -> bool {
-    if file_type.is_symlink() {
+fn link_like_directory(metadata: &fs::Metadata) -> bool {
+    if metadata.is_symlink() {
         return true;
     }
 
@@ -68,9 +68,7 @@ fn link_like_directory(_path: &Path, file_type: fs::FileType) -> bool {
         use std::os::windows::fs::MetadataExt;
 
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        fs::symlink_metadata(_path)
-            .map(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-            .unwrap_or(true)
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
 
     #[cfg(not(windows))]
@@ -105,17 +103,24 @@ fn scan_import_folder_impl(root: PathBuf, recursive: bool) -> Result<Vec<FolderI
         };
         let mut paths = entries
             .filter_map(Result::ok)
-            .map(|entry| entry.path())
+            .filter_map(|entry| {
+                let path = entry.path();
+                let format = text_import::import_format_from_extension(&path);
+                if format.is_none() && (!recursive || entry.file_type().is_ok_and(|kind| !kind.is_dir())) {
+                    return None;
+                }
+                Some((path, format))
+            })
             .collect::<Vec<_>>();
-        paths.sort_by_key(|path| entry_sort_key(path));
+        paths.sort_by_key(|(path, _)| entry_sort_key(path));
 
-        for path in paths {
-            let file_type = match fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata.file_type(),
+        for (path, format) in paths {
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
                 Err(_) => continue,
             };
-            if file_type.is_dir() {
-                if !recursive || ignored_directory(&path) || link_like_directory(&path, file_type) {
+            if metadata.is_dir() {
+                if !recursive || ignored_directory(&path) || link_like_directory(&metadata) {
                     continue;
                 }
                 let Some(name) = directory_name(&path) else {
@@ -126,17 +131,10 @@ fn scan_import_folder_impl(root: PathBuf, recursive: bool) -> Result<Vec<FolderI
                 directories.push_back((path, child_directories));
                 continue;
             }
-            if !file_type.is_file() {
+            if !metadata.is_file() {
                 continue;
             }
 
-            let format = if is_epub_file(&path) {
-                Some(BookSourceFormat::Epub)
-            } else if is_txt_file(&path) {
-                Some(BookSourceFormat::Txt)
-            } else {
-                None
-            };
             let Some(format) = format else {
                 continue;
             };
