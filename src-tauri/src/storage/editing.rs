@@ -589,12 +589,22 @@ pub(super) fn generated_txt_source_update_streaming(
             .find(|n| n.has_tag_name("title"))
             .and_then(|n| n.text())
             .ok_or_else(stale)?;
-        let mut paragraphs = document.descendants().filter(|n| n.has_tag_name("p")).peekable();
+        // Clearing a paragraph leaves its DOM slot, but the source reader skips blank lines.
+        let mut paragraphs = document
+            .descendants()
+            .filter(|n| n.has_tag_name("p"))
+            .enumerate()
+            .filter_map(|(index, paragraph)| {
+                let node = paragraph.first_child()?;
+                let text = node.text()?;
+                (!xhtml[node.range()].trim().is_empty()).then_some((index, text))
+            })
+            .peekable();
         let line = next_line()?;
         let value: String = super::text_import::text_characters(&line.text, false)
             .map(|(_, c)| c)
             .collect();
-        let first = paragraphs.peek().and_then(|n| n.text());
+        let first = paragraphs.peek().map(|&(_, text)| text);
         let mut pending = if first == Some(value.as_str()) {
             if title == value {
                 return Err(stale());
@@ -622,7 +632,7 @@ pub(super) fn generated_txt_source_update_streaming(
             }
             None
         };
-        for (paragraph_index, paragraph) in paragraphs.enumerate() {
+        for (paragraph_index, paragraph) in paragraphs {
             let line = match pending.take() {
                 Some(line) => line,
                 None => next_line()?,
@@ -632,7 +642,7 @@ pub(super) fn generated_txt_source_update_streaming(
             }
             if !super::text_import::text_characters(&line.text, false)
                 .map(|(_, c)| c)
-                .eq(paragraph.text().unwrap_or_default().chars())
+                .eq(paragraph.chars())
             {
                 return Err(stale());
             }

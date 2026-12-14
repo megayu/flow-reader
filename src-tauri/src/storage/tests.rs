@@ -4055,6 +4055,38 @@ fn editing_untitled_txt_does_not_treat_the_book_name_as_a_heading() {
 }
 
 #[test]
+fn txt_edit_after_clearing_a_paragraph_preserves_dom_indexes() {
+    let root = temp_root("txt-empty-paragraph");
+    fs::create_dir_all(&root).unwrap();
+    let source = root.join("source.txt");
+    fs::write(&source, "\nrepeat\nrepeat\n").unwrap();
+    let mut document = parse_text_import_document("old\nrepeat\nrepeat\n", "Notes", None);
+    document.sections[0].paragraphs[0] = "";
+    fs::write(root.join("part0001.xhtml"), text_section_xhtml(&document.sections[0])).unwrap();
+    let target = BookTextReplaceTarget {
+        section_href: "Text/part0001.xhtml".into(),
+        text_node_index: 0,
+        text_node_text: "repeat".into(),
+        start_offset: 0,
+        end_offset: 6,
+        paragraph_index: Some(2),
+    };
+    let update = super::editing::generated_txt_source_update_streaming(
+        &source,
+        &json!({"sourceEncodingId":"utf-8"}),
+        &root,
+        &target,
+        "repeat",
+        "last",
+        None,
+    )
+    .unwrap();
+    super::editing::write_source_text_update(&source, &update).unwrap();
+    assert_eq!(fs::read_to_string(source).unwrap(), "\nrepeat\nlast\n");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn replaces_selected_xhtml_text_node_by_dom_index() {
     let xhtml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>alpha</p><p>\r\nbeta target gamma\r\n</p></body></html>";
     let target = BookTextReplaceTarget {
