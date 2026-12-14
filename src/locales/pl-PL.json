@@ -177,6 +177,7 @@
   "image_preview.zoom_in": "Powiększ",
   "image_preview.zoom_out": "Pomniejsz",
 
+  "import.result.folder_tags_failed": "Nie udało się dodać tagów folderów.",
   "import.result.summary": "Zaimportowano: {1}, nieudane: {2}, pominięte: {3}",
   "import.result.unsaved": "Nie udało się zapisać biblioteki. Po ponownym uruchomieniu może być konieczny ponowny import książek.",
   "import.title.progress": "Importowanie książek",

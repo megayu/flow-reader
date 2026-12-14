@@ -177,6 +177,7 @@
   "image_preview.zoom_in": "Zoom in",
   "image_preview.zoom_out": "Zoom out",
 
+  "import.result.folder_tags_failed": "Couldn’t add folder tags.",
   "import.result.summary": "Imported: {1}, failed: {2}, skipped: {3}",
   "import.result.unsaved": "Couldn’t save the library. You may need to import the books again after restarting.",
   "import.title.progress": "Importing books",

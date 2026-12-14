@@ -177,6 +177,7 @@
   "image_preview.zoom_in": "Ingrandisci",
   "image_preview.zoom_out": "Rimpicciolisci",
 
+  "import.result.folder_tags_failed": "Impossibile aggiungere i tag delle cartelle.",
   "import.result.summary": "Importati: {1}, non riusciti: {2}, ignorati: {3}",
   "import.result.unsaved": "Impossibile salvare la libreria. Potrebbe essere necessario reimportare i libri dopo il riavvio.",
   "import.title.progress": "Importazione libri in corso",

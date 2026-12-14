@@ -8,6 +8,26 @@ import { createTestBook } from '../support/book-fixtures'
 const native = vi.hoisted(() => ({ invokeStorage: vi.fn() }))
 vi.mock('../../src/storage/native', () => native)
 
+test('failed folder tags still deliver the imported revision for reader refresh', async () => {
+  const { applyFolderImportTagsToResult } = await import('../../src/file')
+  const book = createTestBook({ sourcePath: 'Shelf/book.epub', sourceRevision: 2 })
+  const imported = { imported: 1, books: [book], failures: [], skipped: [] }
+  native.invokeStorage.mockRejectedValueOnce(new Error('Tag write failed'))
+  const result = await applyFolderImportTagsToResult(imported, {
+    candidates: [
+      {
+        path: book.sourcePath,
+        format: 'epub',
+        rootDirectory: 'Shelf',
+        intermediateDirectories: [],
+        directDirectory: 'Shelf',
+      },
+    ],
+    tagRules: { rootDirectory: true, intermediateDirectories: false, directDirectory: false },
+  })
+  assert.deepEqual(result, { ...imported, folderTagsFailed: true })
+})
+
 test('keeps every completed book when a mixed import stops after reporting progress', async () => {
   vi.resetModules()
   const { db, importEpubPaths, importTextPaths, runBookImportBatch } = await import('../../src/storage/client')

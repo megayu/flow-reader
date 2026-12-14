@@ -204,7 +204,11 @@ export async function applyFolderImportTagsToResult(result: BookImportResult, se
   )
   if (!assignments.length) return result
 
-  const tagged = await applyFolderImportTags(assignments)
+  const tagged = await applyFolderImportTags(assignments).catch((error) => {
+    console.error(error)
+    return undefined
+  })
+  if (!tagged) return { ...result, folderTagsFailed: true }
   const taggedById = new Map(tagged.books.map((book) => [book.id, book]))
   return {
     ...result,

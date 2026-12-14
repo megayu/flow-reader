@@ -177,6 +177,7 @@
   "image_preview.zoom_in": "확대",
   "image_preview.zoom_out": "축소",
 
+  "import.result.folder_tags_failed": "폴더 태그를 추가하지 못했습니다.",
   "import.result.summary": "{1}권 가져오기 완료, {2}권 실패, {3}권 건너뜀",
   "import.result.unsaved": "서재를 저장하지 못했습니다. 앱을 다시 시작한 후 책을 다시 가져와야 할 수 있습니다.",
   "import.title.progress": "도서 가져오는 중",

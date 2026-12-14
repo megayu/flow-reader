@@ -177,6 +177,7 @@
   "image_preview.zoom_in": "Увеличить",
   "image_preview.zoom_out": "Уменьшить",
 
+  "import.result.folder_tags_failed": "Не удалось добавить теги папок.",
   "import.result.summary": "Импортировано: {1}, с ошибками: {2}, пропущено: {3}",
   "import.result.unsaved": "Не удалось сохранить библиотеку. После перезапуска может потребоваться повторный импорт книг.",
   "import.title.progress": "Импорт книг",

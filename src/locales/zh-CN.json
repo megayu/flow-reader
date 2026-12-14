@@ -177,6 +177,7 @@
   "image_preview.zoom_in": "放大",
   "image_preview.zoom_out": "缩小",
 
+  "import.result.folder_tags_failed": "未能添加文件夹标签。",
   "import.result.summary": "已导入 {1} 本，失败 {2} 本，跳过 {3} 本",
   "import.result.unsaved": "书架保存失败，重启后可能需要重新导入。",
   "import.title.progress": "正在导入书籍",

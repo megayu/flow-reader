@@ -177,6 +177,7 @@
   "image_preview.zoom_in": "Ampliar",
   "image_preview.zoom_out": "Reduzir",
 
+  "import.result.folder_tags_failed": "Não foi possível adicionar as etiquetas das pastas.",
   "import.result.summary": "Importados: {1}, falhas: {2}, ignorados: {3}",
   "import.result.unsaved": "Não foi possível salvar a biblioteca. Talvez seja necessário importar os livros novamente após reiniciar o aplicativo.",
   "import.title.progress": "Importando livros",

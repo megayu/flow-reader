@@ -177,6 +177,7 @@
   "image_preview.zoom_in": "Vergrößern",
   "image_preview.zoom_out": "Verkleinern",
 
+  "import.result.folder_tags_failed": "Die Ordner-Tags konnten nicht hinzugefügt werden.",
   "import.result.summary": "{1} importiert, {2} fehlgeschlagen, {3} übersprungen",
   "import.result.unsaved": "Die Bibliothek konnte nicht gespeichert werden. Nach einem Neustart müssen Sie die Bücher eventuell erneut importieren.",
   "import.title.progress": "Bücher werden importiert",
