@@ -1,7 +1,6 @@
 import type { Book } from './public-rendition'
 import type Section from './section'
-import type { Deferred } from './utils/core'
-import type { ManagerLocation, ManagerSettings } from './managers/default'
+import type { ManagerSettings } from './managers/default'
 import type { LayoutSettings, LayoutProperties } from './layout'
 import type { PackagingMetadataObject } from './packaging'
 import type { AnnotationData } from './annotations'
@@ -107,7 +106,7 @@ import DefaultViewManager from './managers/default/index'
 import IframeView from './managers/views/iframe'
 import Themes from './themes'
 import { EVENTS, DOM_EVENTS } from './utils/constants'
-import { extend, defer } from './utils/core'
+import { extend } from './utils/core'
 import Hook from './utils/hook'
 import Queue from './utils/queue'
 import ReaderSession from './reader-session'
@@ -155,14 +154,10 @@ class Rendition extends EventEmitter<RenditionEvents> {
   declare epubcfi: EpubCFI
   declare q: Queue<Rendition>
   declare location: Location | undefined
-  declare starting: Deferred<void>
   declare started: Promise<void>
-  declare displaying: Deferred<Section | void> | undefined
   declare manager: DefaultViewManager
   declare _layout: Layout
   declare destroyed: boolean | undefined
-  declare _displayRequestId: number
-  declare _locationRequestId: number
   declare _flowSuppressResizeRedisplay: boolean | undefined
 
   constructor(book: Book, options?: RenditionOptions) {
@@ -231,46 +226,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
 
     this.q = new Queue(this)
 
-    /**
-     * A Rendered Location Range
-     * @typedef location
-     * @type {Object}
-     * @property {object} start
-     * @property {string} start.index
-     * @property {string} start.href
-     * @property {object} start.displayed
-     * @property {EpubCFI} start.cfi
-     * @property {number} start.location
-     * @property {number} start.percentage
-     * @property {number} start.displayed.page
-     * @property {number} start.displayed.total
-     * @property {object} end
-     * @property {string} end.index
-     * @property {string} end.href
-     * @property {object} end.displayed
-     * @property {EpubCFI} end.cfi
-     * @property {number} end.location
-     * @property {number} end.percentage
-     * @property {number} end.displayed.page
-     * @property {number} end.displayed.total
-     * @property {boolean} atStart
-     * @property {boolean} atEnd
-     * @memberof Rendition
-     */
-    this.location = undefined
-
-    // Hold queue until book is opened
-    this.q.enqueue(this.book.opened)
-
-    this.starting = new defer()
-    /**
-     * @member {promise} started returns after the rendition has started
-     * @memberof Rendition
-     */
-    this.started = this.starting.promise
-
-    // Block the queue until rendering is started
-    this.q.enqueue(this.start)
+    this.started = this.book.opened.then(() => this.start())
   }
 
   /**
@@ -317,7 +273,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
     this.layout(this.settings.globalLayoutProperties)
 
     // Listen for displayed views
-    this.manager.on(EVENTS.MANAGERS.ADDED, this.afterDisplayed.bind(this))
+    this.manager.prepareView = this.prepareView.bind(this)
     this.manager.on(EVENTS.MANAGERS.REMOVED, this.afterRemoved.bind(this))
 
     // Listen for resizing
@@ -330,7 +286,9 @@ class Rendition extends EventEmitter<RenditionEvents> {
     )
 
     // Listen for scroll changes
-    this.manager.on(EVENTS.MANAGERS.SCROLLED, () => this.reportLocation())
+    this.manager.on(EVENTS.MANAGERS.SCROLLED, () => {
+      if (this.location) this.emit(EVENTS.RENDITION.RELOCATED, this.location, {})
+    })
 
     /**
      * Emit that rendering has started
@@ -339,142 +297,26 @@ class Rendition extends EventEmitter<RenditionEvents> {
      */
     this.emit(EVENTS.RENDITION.STARTED)
 
-    // Start processing queue
-    this.starting.resolve()
   }
 
-  /**
-   * Call to attach the container to an element in the dom
-   * Container must be attached before rendering can begin
-   * @param  {element} element to attach to
-   * @return {Promise}
-   */
-  attachTo(element: HTMLElement) {
-    return this.q.enqueue(
-      function (this: Rendition) {
-        // Start rendering
-        this.manager.render(element, {
-          width: this.settings.width,
-          height: this.settings.height,
-        })
-
-        /**
-         * Emit that rendering has attached to an element
-         * @event attached
-         * @memberof Rendition
-         */
-        this.emit(EVENTS.RENDITION.ATTACHED)
-      }.bind(this),
-    )
+  async attachTo(element: HTMLElement) {
+    await this.started
+    if (this.destroyed) return
+    this.manager.render(element, {
+      width: this.settings.width,
+      height: this.settings.height,
+    })
+    this.emit(EVENTS.RENDITION.ATTACHED)
   }
 
-  /**
-   * Display a point in the book
-   * The request will be added to the rendering Queue,
-   * so it will wait until book is opened, rendering started
-   * and all other rendering tasks have finished to be called.
-   * @param  {string} target Url or EpubCFI
-   * @return {Promise}
-   */
-  display(target?: string | number, options?: RenditionDisplayOptions) {
-    if (this.destroyed) return Promise.resolve()
-    if (this.displaying) {
-      this.displaying.resolve()
-    }
-
-    this._displayRequestId = (this._displayRequestId || 0) + 1
-    this.beginLocationRequest()
-    const displayRequestId = this._displayRequestId
-    const locationRequestId = this._locationRequestId
-
-    return this.q
-      .enqueue(this._display, target, displayRequestId, options)
-      .then((section) => {
-        if (displayRequestId !== this._displayRequestId) {
-          return section
-        }
-
-        return this.reportLocation(locationRequestId).then(() => section)
-      })
+  async display(target?: string | number, options?: RenditionDisplayOptions) {
+    const section = this.book.spine.get(target)
+    if (!section) throw new Error('No Section Found')
+    await this.manager.display(section, target, options)
+    if (!this.destroyed) this.emit(EVENTS.RENDITION.DISPLAYED, section)
   }
 
-  /**
-   * Tells the manager what to display immediately
-   * @private
-   * @param  {string} target Url or EpubCFI
-   * @return {Promise}
-   */
-  _display(
-    target: string | number | undefined,
-    requestId: number,
-    options?: RenditionDisplayOptions,
-  ) {
-    if (!this.book) {
-      return
-    }
-    var displaying = new defer<Section | void>()
-    var displayed = displaying.promise
-    var section: Section | null | undefined
-    this.displaying = displaying
-
-    if (requestId !== this._displayRequestId) {
-      displaying.resolve()
-      return displayed
-    }
-
-    section = this.book.spine.get(target)
-
-    if (!section) {
-      this.displaying = undefined
-      displaying.reject(new Error('No Section Found'))
-      return displayed
-    }
-
-    this.manager.display(section, target, options).then(
-      () => {
-        if (requestId !== this._displayRequestId) {
-          displaying.resolve(section!)
-          return
-        }
-
-        displaying.resolve(section!)
-        this.displaying = undefined
-
-        /**
-         * Emit that a section has been displayed
-         * @event displayed
-         * @param {Section} section
-         * @memberof Rendition
-         */
-        this.emit(EVENTS.RENDITION.DISPLAYED, section!)
-      },
-      (err) => {
-        if (requestId !== this._displayRequestId) {
-          displaying.resolve()
-          return
-        }
-
-        /**
-         * Emit that has been an error displaying
-         * @event displayError
-         * @param {Section} section
-         * @memberof Rendition
-         */
-        this.displaying = undefined
-        this.emit(EVENTS.RENDITION.DISPLAY_ERROR, err)
-        displaying.reject(err)
-      },
-    )
-
-    return displayed
-  }
-
-  /**
-   * Report what section has been displayed
-   * @private
-   * @param  {*} view
-   */
-  afterDisplayed(view: IframeView) {
+  private async prepareView(view: IframeView) {
     view.on(EVENTS.VIEWS.MARK_CLICKED, (cfiRange, data) =>
       this.triggerMarkEvent(cfiRange, data, view.contents),
     )
@@ -482,29 +324,10 @@ class Rendition extends EventEmitter<RenditionEvents> {
       this.emit(EVENTS.VIEWS.WHEEL, event, view.contents),
     )
 
-    this.hooks.render
-      .trigger(view, this)
-      .then(() => {
-        if (this.destroyed) return
-        if (view.contents) {
-          return this.hooks.content.trigger(view.contents, this).then(() => {
-            if (this.destroyed) return
-            /**
-             * Emit that a section has been rendered
-             * @event rendered
-             * @param {Section} section
-             * @param {View} view
-             * @memberof Rendition
-             */
-            this.emit(EVENTS.RENDITION.RENDERED, view.section, view)
-          })
-        } else {
-          this.emit(EVENTS.RENDITION.RENDERED, view.section, view)
-        }
-      })
-      .catch((error) => {
-        if (!this.destroyed) this.emit(EVENTS.RENDITION.DISPLAY_ERROR, error)
-      })
+    await this.hooks.render.trigger(view, this)
+    if (this.destroyed || !view.displayed) return
+    if (view.contents) await this.hooks.content.trigger(view.contents, this)
+    if (!this.destroyed && view.displayed) this.emit(EVENTS.RENDITION.RENDERED, view.section, view)
   }
 
   /**
@@ -559,7 +382,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
     }
 
     if (this.location && this.location.start) {
-      this.display(epubcfi || this.location.start.cfi).catch((err) => {
+      this.session.display(epubcfi || this.location.start.cfi).finished.catch((err) => {
         this.emit(EVENTS.RENDITION.DISPLAY_ERROR, err)
       })
     }
@@ -593,32 +416,6 @@ class Rendition extends EventEmitter<RenditionEvents> {
       this.settings.height = height
     }
     this.manager.resize(width, height, epubcfi)
-  }
-
-  /**
-   * Go to the next "page" in the rendition
-   * @return {Promise}
-   */
-  next() {
-    if (this.destroyed) return Promise.resolve()
-    let requestId = this.beginLocationRequest()
-
-    return this.q
-      .enqueue(this.manager.next.bind(this.manager))
-      .then(() => this.reportLocation(requestId))
-  }
-
-  /**
-   * Go to the previous "page" in the rendition
-   * @return {Promise}
-   */
-  prev() {
-    if (this.destroyed) return Promise.resolve()
-    let requestId = this.beginLocationRequest()
-
-    return this.q
-      .enqueue(this.manager.prev.bind(this.manager))
-      .then(() => this.reportLocation(requestId))
   }
 
   //-- http://www.idpf.org/epub/301/spec/epub-publications.html#meta-properties-rendering
@@ -707,7 +504,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
 
     if (this.manager && this.manager.isRendered() && this.location) {
       this.manager.clear()
-      this.display(this.location.start.cfi).catch((err) => {
+      this.session.display(this.location.start.cfi).finished.catch((err) => {
         this.emit(EVENTS.RENDITION.DISPLAY_ERROR, err)
       })
     }
@@ -770,106 +567,17 @@ class Rendition extends EventEmitter<RenditionEvents> {
 
     if (this.manager && this.manager.isRendered() && this.location) {
       this.manager.clear()
-      this.display(this.location.start.cfi).catch((err) => {
+      this.session.display(this.location.start.cfi).finished.catch((err) => {
         this.emit(EVENTS.RENDITION.DISPLAY_ERROR, err)
       })
     }
   }
 
-  /**
-   * Report the current location
-   * @fires relocated
-   * @fires locationChanged
-   */
-  reportLocation(requestId?: number) {
-    if (this.destroyed) return Promise.resolve()
-    return this.q.enqueue(
-      function reportedLocation(this: Rendition) {
-        return new Promise<Location | void>(
-          function (
-            this: Rendition,
-            resolve: (value?: Location) => void,
-            reject: (error: unknown) => void,
-          ) {
-            requestAnimationFrame(
-              function reportedLocationAfterRAF(this: Rendition) {
-                if (
-                  this.destroyed ||
-                  (typeof requestId === 'number' &&
-                    requestId !== this._locationRequestId)
-                ) {
-                  resolve()
-                  return
-                }
-
-                var emitLocation = function (
-                  this: Rendition,
-                  result: ManagerLocation[],
-                ) {
-                  if (
-                    this.destroyed ||
-                    (typeof requestId === 'number' &&
-                      requestId !== this._locationRequestId)
-                  ) {
-                    resolve()
-                    return
-                  }
-                  let located = this.located(result)
-
-                  if (!located || !located.start || !located.end) {
-                    resolve()
-                    return
-                  }
-
-                  this.book.resources?.imageResources?.commitDisplayedViews(this.manager.views.all())
-                  this.location = located
-
-                  /**
-                   * @event relocated
-                   * @type {displayedLocation}
-                   * @memberof Rendition
-                   */
-                  this.emit(EVENTS.RENDITION.RELOCATED, this.location, {
-                    requestId,
-                  })
-                  resolve(this.location)
-                }.bind(this)
-
-                try {
-                  var location = this.manager.currentLocation()
-                  if (location) {
-                    emitLocation(location)
-                  } else {
-                    resolve()
-                  }
-                } catch (error) {
-                  reject(error)
-                }
-              }.bind(this),
-            )
-          }.bind(this),
-        )
-      }.bind(this),
-    )
-  }
-
-  beginLocationRequest() {
-    this._locationRequestId = (this._locationRequestId || 0) + 1
-    return this._locationRequestId
-  }
-
-  /**
-   * Creates a Rendition#locationRange from location
-   * passed by the Manager
-   * @returns {displayedLocation}
-   * @private
-   */
-  located(
-    location: ManagerLocation[],
-  ): Location | { start?: never; end?: never } {
-    if (!location.length) {
-      return {}
-    }
+  async reportLocation(): Promise<Location | undefined> {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    if (this.destroyed) return
+    const location = this.manager.currentLocation()
+    if (!location.length) throw new Error('No visible page after navigation')
     let start = location[0]!
     let end = location[location.length - 1]!
 
@@ -919,13 +627,8 @@ class Rendition extends EventEmitter<RenditionEvents> {
   destroy() {
     if (this.destroyed) return
     this.destroyed = true
-    this.beginLocationRequest()
-    this._displayRequestId = (this._displayRequestId || 0) + 1
     this.session.destroy()
     this.q.stop()
-    this.displaying?.resolve()
-    this.displaying = undefined
-    this.starting.resolve()
     for (const hook of this.spineContentHooks)
       this.book?.spine?.hooks?.content?.deregister(hook)
     this.spineContentHooks = []
@@ -1007,9 +710,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
    */
   adjustImages(contents: Contents) {
     if (this._layout.name === 'pre-paginated') {
-      return new Promise<void>(function (resolve) {
-        resolve()
-      })
+      return
     }
 
     let computed = contents.window.getComputedStyle(contents.content, null)
@@ -1037,12 +738,6 @@ class Rendition extends EventEmitter<RenditionEvents> {
       },
     })
 
-    return new Promise<void>(function (resolve, reject) {
-      // Wait to apply
-      setTimeout(function (this: Rendition) {
-        resolve()
-      }, 1)
-    })
   }
 
   /**
@@ -1067,7 +762,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
         }
 
         let relative = this.book.path.relative(href)
-        this.display(relative).catch((err) => {
+        this.session.display(relative).finished.catch((err) => {
           this.emit(EVENTS.RENDITION.DISPLAY_ERROR, err)
         })
       })

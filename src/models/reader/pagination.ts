@@ -1,6 +1,6 @@
 import type { Location } from '@flow/epub-engine'
 import type Navigation from '@flow/epub-engine/navigation'
-import type { ReaderPage, ReaderSession, ReaderSpread } from '@flow/epub-engine/rendition'
+import type { ReaderSnapshot, ReaderSpread } from '@flow/epub-engine/rendition'
 import { sameHref } from '@/noteLinks'
 
 import {
@@ -113,10 +113,6 @@ export interface HeaderPathItem {
   label: string
 }
 
-export interface RelocatedEventMeta {
-  requestId?: number
-}
-
 export interface LocationRequestIntent {
   anchorTarget?: string
   layoutKey?: string
@@ -147,25 +143,13 @@ export interface SectionNavIndex {
   entries: SectionNavEntry[]
 }
 
-function snapshotReflowablePage(page: ReaderPage | undefined): ReadingSpreadPageRecord | undefined {
-  if (!page) return
-
-  return {
-    sectionIndex: page.section.index,
-    pageIndex: page.pageIndex,
-  }
-}
-
-/** Add the application's storage version and style identity to the engine's spread anchor. */
+/** Add the application's storage version and style identity to the committed anchor. */
 export function snapshotReflowableSpread(
-  session: ReaderSession | undefined,
+  spread: ReaderSnapshot['spread'],
   layoutStyleSignature?: string,
-  location?: Location,
 ): ReadingSpreadRecord | undefined {
-  const spread = session?.captureSpread(location)
   if (!spread) return
-  const left = snapshotReflowablePage(spread.left)
-  const right = snapshotReflowablePage(spread.right)
+  const { left, right } = spread
   const page = spread.anchor === 'right' ? right : left
   if (!page) return
 

@@ -5,7 +5,12 @@ import type { Book, Contents, Location, Rendition } from '@flow/epub-engine'
 import ePub from '@flow/epub-engine'
 import type Navigation from '@flow/epub-engine/navigation'
 import type { NavItem } from '@flow/epub-engine/navigation'
-import type { ReaderOperation, ReaderView, RenditionSpread } from '@flow/epub-engine/rendition'
+import type {
+  ReaderSnapshot as EngineSnapshot,
+  ReaderOperation,
+  ReaderView,
+  RenditionSpread,
+} from '@flow/epub-engine/rendition'
 import epubRequest from '@flow/epub-engine/request'
 import type Section from '@flow/epub-engine/section'
 import { type AnnotationColor, createAnnotationSpine } from '@/annotation'
@@ -53,7 +58,6 @@ import {
   type LocationRequestIntent,
   mergeConfigurationWithSpread,
   type PaginationSnapshot,
-  type RelocatedEventMeta,
   readingSpreadSectionIndexes,
   type SectionNavAnchorEntry,
   type SectionNavEntry,
@@ -296,7 +300,6 @@ export class BookTab {
   allowLocationJump = false
   navigationDirection?: -1 | 1
   relayoutAnchorSectionIndexes?: number[]
-  private acceptedLocationRequests = new Map<number, LocationRequestIntent>()
   private runtimeAnchorCfi?: string
   runtimeSpreadAnchor?: ReadingSpreadRecord
   contentReloadTarget?: string
@@ -905,10 +908,9 @@ export class BookTab {
     this.bumpOverlayVersion()
   }
 
-  private commitPaginationSnapshot(location: Location, percentage?: number, activeSection = this.section) {
-    const session = this.rendition?.session
-    const divisor = session?.layout?.divisor
-    const paginationModel = session?.paginationModel?.()
+  private commitPaginationSnapshot(result: EngineSnapshot, percentage?: number, activeSection = this.section) {
+    const { location, layout, pagination: paginationModel } = result
+    const { divisor } = layout
 
     this.paginationVersion++
     this.paginationSnapshot = {
@@ -931,52 +933,31 @@ export class BookTab {
 
   async commitReaderOperation(operation: ReaderOperation | undefined, intent: LocationRequestIntent) {
     if (!operation) return
-    const { requestId } = operation
-    this.acceptedLocationRequests.set(requestId, intent)
+    const rendition = this.rendition
+    const style = this.layoutStyleSignature
     try {
-      const location = await operation.finished
-      if (location && this.acceptedLocationRequests.has(requestId)) {
-        this.commitRelocatedLocation(location, { requestId })
-      }
+      const result = await operation.finished
+      if (!result || rendition !== this.rendition || result.requestId !== operation.requestId) return
+      this.commitReaderSnapshot(result, intent, style)
     } finally {
-      this.acceptedLocationRequests.delete(requestId)
       reader.refreshImageResourceActivity()
     }
   }
 
-  private consumeLocationEventIntent(meta?: RelocatedEventMeta) {
-    const requestId = meta?.requestId
-
-    if (typeof requestId === 'number') {
-      const intent = this.acceptedLocationRequests.get(requestId)
-      if (intent) {
-        this.acceptedLocationRequests.delete(requestId)
-        return intent
-      }
-
-      this.rejectedLocationEventCount++
-      return
-    }
-
-    this.rejectedLocationEventCount++
-  }
-
-  private commitRelocatedLocation(loc: Location, meta?: RelocatedEventMeta) {
-    const locationIntent = this.consumeLocationEventIntent(meta)
-    if (!locationIntent) return
-
+  private commitReaderSnapshot(result: EngineSnapshot, locationIntent: LocationRequestIntent, style?: string) {
+    const loc = result.location
     this.syncFrames()
     let percentage = fallbackReadingPercentage(loc)
-    const visibleSections = this.visibleSectionsForLocation(loc)
-    const end = loc.end ?? loc.start
-    const hasKnownEndSection = this.sections?.some((section) => section.href === end.href)
+    const visibleSections = this.visibleSectionsForLocation(result)
+    const end = loc.end
+    const hasKnownEndSection = this.sectionFromLocationPoint(end)?.href === end.href
 
     if (this.sections && hasKnownEndSection) {
       percentage = calculateReadingPercentage({
         location: loc,
         readingMetrics: this.readingMetrics,
         sectionCount: this.sections.length,
-        sectionAsPage: this.isScrolledDocument || this.rendition?.session?.layout?.name === 'pre-paginated',
+        sectionAsPage: this.isScrolledDocument || result.layout.name === 'pre-paginated',
       })
     }
 
@@ -985,7 +966,7 @@ export class BookTab {
       return
     }
 
-    const currentSpreadState = snapshotReflowableSpread(this.rendition?.session, this.layoutStyleSignature, loc)
+    const currentSpreadState = snapshotReflowableSpread(result.spread, style)
     this.currentLocation = loc
     this.observeRecentReadingLocation(loc, locationIntent)
     this.currentSpreadState = currentSpreadState
@@ -1017,7 +998,7 @@ export class BookTab {
       }
     }
 
-    this.commitPaginationSnapshot(loc, percentage, activeSection)
+    this.commitPaginationSnapshot(result, percentage, activeSection)
     this.clearLocationIntent()
     this.rendered = true
   }
@@ -1460,27 +1441,20 @@ export class BookTab {
     )
   }
 
-  private visibleSectionsForLocation(location: Location) {
+  private visibleSectionsForLocation(result: EngineSnapshot) {
     const sections: ISection[] = []
-    const seen = new Set<number>()
-    const add = (section?: ISection) => {
-      if (!section || seen.has(section.index)) return
-
-      this.assignSectionNavItem(section)
-      seen.add(section.index)
-      sections.push(section)
+    for (const index of result.visibleSectionIndexes) {
+      const section = this.sections?.[index]
+      const visible = section?.index === index ? section : this.sections?.find((item) => item.index === index)
+      if (visible) {
+        this.assignSectionNavItem(visible)
+        sections.push(visible)
+      }
     }
-
-    const spread = this.rendition?.session?.currentSpread
-    add(spread?.left?.section as ISection | undefined)
-    add(spread?.right?.section as ISection | undefined)
-    add(this.sectionFromLocationPoint(location.start))
-    add(this.sectionFromLocationPoint(location.end))
-
     return sections
   }
 
-  private commitVisibleSections(location: Location, visibleSections = this.visibleSectionsForLocation(location)) {
+  private commitVisibleSections(location: Location, visibleSections: ISection[]) {
     this.visibleSections = markSectionsRuntime(visibleSections)
     this.visibleSectionIndexes = visibleSections.map((section) => section.index)
 
@@ -1753,11 +1727,11 @@ export class BookTab {
     this.preferredSectionIndex = undefined
     this.runtimeAnchorCfi = undefined
     this.runtimeSpreadAnchor = undefined
+    this.currentSpreadState = undefined
     this.contentReloadTarget = undefined
     this.pendingDeepLinkTarget = undefined
     this.deepLinkNavigationPromise = undefined
     this.initialPositionPromise = undefined
-    this.acceptedLocationRequests.clear()
     this.spreadAnchorsByLayout.clear()
     this.rendered = false
     this._el = undefined
@@ -1945,13 +1919,7 @@ export class BookTab {
     if (!key) return
     if (!replace && this.spreadAnchorsByLayout.has(key)) return
 
-    const currentSpread =
-      spread ??
-      snapshotReflowableSpread(
-        this.rendition?.session,
-        this.layoutStyleSignature,
-        this.rendition?.location ?? this.currentLocation,
-      )
+    const currentSpread = spread ?? this.currentSpreadState
     if (
       currentSpread &&
       this.visibleSectionIndexes.length &&
@@ -2157,18 +2125,9 @@ export class BookTab {
       this.rendition.spread(this.isScrolledDocument ? 'none' : initialSpread)
     }
 
-    this.rendition.on('relocated', (loc: Location, meta?: RelocatedEventMeta) =>
-      this.commitRelocatedLocation(loc, meta),
-    )
-
     this.rendition.on('rendered', (renderedSection) => {
       const section = renderedSection as ISection
       markSectionRuntime(section)
-      if (!this.section) this.section = section
-      if (!this.visibleSections.length) {
-        this.visibleSections = markSectionsRuntime([section])
-        this.visibleSectionIndexes = [section.index]
-      }
       void this.ensureSectionInfo(section)
       if (!this.syncFrames()) this.bumpViewVersion()
     })

@@ -14,7 +14,7 @@ export type {
   RenditionDisplayOptions,
   RenditionOptions,
 } from './rendition'
-export type { ReaderOperation } from './reader-session'
+export type { ReaderOperation, ReaderSnapshot } from './reader-session'
 export type { ReaderPage, ReaderSpread } from './managers/default'
 export type ReaderView = Readonly<
   Pick<

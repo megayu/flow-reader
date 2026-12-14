@@ -5,6 +5,22 @@ import Rendition from '../src/rendition'
 import request from '../src/utils/request'
 
 describe('Rendition layout compatibility', function () {
+  it('does not publish a position when asynchronous content preparation fails', async () => {
+    const book = new Book('/fixtures/search/OPS/package.opf')
+    const host = document.body.appendChild(document.createElement('div'))
+    try {
+      const rendition = await book.renderTo(host, { width: 600, height: 480 })
+      rendition.hooks.content.register(async () => {
+        throw new Error('Content preparation failed')
+      })
+      await expect(rendition.session.display().finished).rejects.toThrow('Content preparation failed')
+      assert.isUndefined(rendition.location)
+    } finally {
+      book.destroy()
+      host.remove()
+    }
+  })
+
   it('removes saved and search highlights independently at the same range', async () => {
     const book = new Book('/fixtures/search/OPS/package.opf')
     const host = document.body.appendChild(document.createElement('div'))
@@ -42,10 +58,10 @@ describe('Rendition layout compatibility', function () {
       await session.display().finished
       await session.next().finished
       const third = await session.next().finished
-      assert.equal(third?.start.displayed.page, 3)
+      assert.equal(third?.location.start.displayed.page, 3)
       await session.display().finished
-      const restored = await session.display(third!.start.cfi).finished
-      assert.equal(restored?.start.displayed.page, 3)
+      const restored = await session.display(third!.location.start.cfi).finished
+      assert.equal(restored?.location.start.displayed.page, 3)
     } finally {
       book.destroy()
       host.remove()

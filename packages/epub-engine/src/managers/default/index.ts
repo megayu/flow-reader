@@ -55,7 +55,6 @@ type ManagerEvents = {
   resize: [Section]
   resized: [Size, string | undefined]
   orientationchange: [number]
-  added: [IframeView]
   removed: [IframeView]
   scroll: [{ top: number; left: number }]
   scrolled: [{ top: number; left: number }]
@@ -64,13 +63,14 @@ import EventEmitter from '../../utils/event-emitter'
 
 import Mapping from '../../mapping'
 import { EVENTS } from '../../utils/constants'
-import { extend, defer, windowBounds, isNumber } from '../../utils/core'
+import { extend, windowBounds, isNumber } from '../../utils/core'
 import scrollType from '../../utils/scrolltype'
 import Stage from '../helpers/stage'
 import Views from '../helpers/views'
 import SectionMeasurements from '../helpers/section-measurements'
 
 class DefaultViewManager extends EventEmitter<ManagerEvents> {
+  prepareView?: (view: IframeView) => Promise<void>
   declare name: string
   declare optsSettings: ManagerSettings
   declare View: typeof IframeView
@@ -1574,13 +1574,14 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
         if (leftPrecedesRight === this.isRightFirstPagination()) return false
       }
 
-      this.trimRenderedViewsToReflowableSpread(spread)
       for (const view of prepared) {
-        if (views.indexOf(view) === -1) continue
-        if (placement === 'prepend') view.element.style.position = 'relative'
+        if (view !== left && view !== right) continue
         this.watchView(view)
-        this.afterDisplayed(view)
+        await this.prepareView?.(view)
+        if (!isCurrent()) return true
+        if (placement === 'prepend') view.element.style.position = 'relative'
       }
+      this.trimRenderedViewsToReflowableSpread(spread)
       this.applyReflowableSpreadPosition(spread, rendered)
       applied = true
       return true
@@ -1706,146 +1707,35 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     return offset
   }
 
-  display(
+  async display(
     section: Section,
     target?: string | number,
     options?: { alignTargetAsSpreadStart?: boolean },
   ) {
-    var displaying = new defer()
-    var displayed = displaying.promise
-
-    // Check if moving to target is needed
-    if (target === section.href || isNumber(target)) {
-      target = undefined
-    }
-
+    const anchor = target === section.href || isNumber(target) ? undefined : target as string | undefined
     if (this.canUseLogicalReflowableSpread()) {
-      this.displayReflowableSpread(
-        section,
-        target as string | undefined,
-        options,
-      ).then(
-        function (this: DefaultViewManager) {
-          displaying.resolve()
-        },
-        function (err) {
-          displaying.reject(err)
-        },
-      )
-      return displayed
+      await this.displayReflowableSpread(section, anchor, options)
+      return
     }
+    if (this.isPrePaginatedSpread()) return this.displayPrePaginatedSpread(section)
 
-    if (this.isPrePaginatedSpread()) {
-      this.displayPrePaginatedSpread(section).then(
-        function (this: DefaultViewManager) {
-          displaying.resolve()
-        },
-        function (err) {
-          displaying.reject(err)
-        },
-      )
-      return displayed
+    const visible = this.layout.name !== 'pre-paginated' && !this.isReflowableSpread()
+      ? this.views.find(section)
+      : undefined
+    const view = visible ?? await this.replaceSingleView(section)
+    if (this.canUseLogicalReflowableSpread()) {
+      await this.displayReflowableSpread(section, anchor, options)
+      return
     }
-
-    // Check to make sure the section we want isn't already shown
-    var visible = this.views.find(section)
-
-    // View is already shown, just move to correct location in view
-    if (
-      visible &&
-      section &&
-      this.layout.name !== 'pre-paginated' &&
-      !this.isReflowableSpread()
-    ) {
-      let offset = visible.offset()
-      let targetOffset: { left: number; top: number } | undefined
-      let targetWidth: number | undefined
-
-      if (target) {
-        targetOffset = visible.locationOf(target as string)
-        targetWidth = visible.width()
-      }
-
-      if (targetOffset) {
-        this.moveTo(targetOffset, targetWidth)
-      } else if (this.settings.direction === 'ltr') {
-        this.scrollTo(offset.left, offset.top, true)
-      } else {
-        let width = visible.width()
-        this.scrollTo(offset.left + width, offset.top, true)
-      }
-
-      displaying.resolve()
-      return displayed
+    if (anchor) {
+      const offset = view.locationOf(anchor)
+      if (offset) this.moveTo(offset, view.width())
+    } else if (visible) {
+      const offset = visible.offset()
+      const x = this.settings.direction === 'ltr' ? offset.left : offset.left + visible.width()
+      this.scrollTo(x, offset.top, true)
     }
-
-    // Hide all current views
-    this.clear()
-
-    let forceRight = false
-    if (
-      this.layout.name === 'pre-paginated' &&
-      this.layout.divisor === 2 &&
-      section.properties.includes('page-spread-right')
-    ) {
-      forceRight = true
-    }
-
-    let targetOffset: { left: number; top: number } | undefined
-    let targetWidth: number | undefined
-    let addedView: IframeView | undefined
-
-    this.append(section, forceRight)
-      .then(
-        function (this: DefaultViewManager, view: IframeView) {
-          addedView = view
-          // Move to correct place within the section, if needed
-          if (target) {
-            targetOffset = view.locationOf(target as string)
-            targetWidth = view.width()
-          }
-        }.bind(this),
-        (err) => {
-          displaying.reject(err)
-        },
-      )
-      .then(
-        function (this: DefaultViewManager) {
-          return this.handleNextPrePaginated(forceRight, section, this.append)
-        }.bind(this),
-      )
-      .then(
-        async function (this: DefaultViewManager) {
-          if (this.canUseLogicalReflowableSpread() && addedView) {
-            await this.displayReflowableSpread(
-              section,
-              target as string | undefined,
-            )
-            displaying.resolve()
-            return
-          }
-
-          if (targetOffset) {
-            this.moveTo(targetOffset, targetWidth)
-          }
-
-          this.views.show()
-
-          displaying.resolve()
-        }.bind(this),
-      )
-      .catch((err) => displaying.reject(err))
-    // .then(function(){
-    // 	return this.hooks.display.trigger(view);
-    // }.bind(this))
-    // .then(function(){
-    // 	this.views.show();
-    // }.bind(this));
-    return displayed
-  }
-
-  afterDisplayed(view: IframeView) {
-    this.emit(EVENTS.MANAGERS.ADDED, view)
+    this.views.show()
   }
 
   afterResized(view: IframeView) {
@@ -1916,7 +1806,6 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
   }
 
   private watchView(view: IframeView) {
-    view.onDisplayed = this.afterDisplayed.bind(this)
     view.onResize = this.afterResized.bind(this)
 
     view.on(EVENTS.VIEWS.AXIS, (axis) => {
@@ -1931,7 +1820,9 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
   private async displayNewView(view: IframeView) {
     this.watchView(view)
     try {
-      return await view.display(this.request)
+      await view.display(this.request)
+      await this.prepareView?.(view)
+      return view
     } catch (error) {
       if (this.views.indexOf(view) !== -1) {
         // A failed page invalidates the entire hidden spread under construction.

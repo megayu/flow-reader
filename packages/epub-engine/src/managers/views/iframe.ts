@@ -1558,30 +1558,13 @@ class IframeView extends EventEmitter<ViewEvents> {
     this.writingMode = mode
   }
 
-  display(request?: SectionRequest) {
-    var displayed = new defer<IframeView>()
-
+  async display(request?: SectionRequest) {
     if (!this.displayed) {
-      this.render(request).then(
-        function (this: IframeView) {
-          this.emit(EVENTS.VIEWS.DISPLAYED, this)
-          this.onDisplayed(this)
-
-          this.displayed = true
-          displayed.resolve(this)
-        }.bind(this),
-        function (this: IframeView, err: unknown) {
-          ;(displayed.reject as (reason: unknown, ignored: IframeView) => void)(
-            err,
-            this,
-          )
-        },
-      )
-    } else {
-      displayed.resolve(this)
+      await this.render(request)
+      this.displayed = true
+      this.emit(EVENTS.VIEWS.DISPLAYED, this)
     }
-
-    return displayed.promise
+    return this
   }
 
   show() {
@@ -1650,10 +1633,6 @@ class IframeView extends EventEmitter<ViewEvents> {
 
   renderedLocationOf(target: string) {
     return this.contents?.renderedLocationOf(target, this.settings.ignoreClass, this.writingMode)
-  }
-
-  onDisplayed(view: IframeView) {
-    // Stub, override with a custom functions
   }
 
   onResize(view: IframeView, e: ViewResize) {

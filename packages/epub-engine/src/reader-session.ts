@@ -3,17 +3,40 @@ import type { Location, RenditionDisplayOptions } from './rendition'
 import type Section from './section'
 import type { ReaderSpread } from './managers/default'
 import type { ViewSettings } from './managers/views/iframe'
-export interface ReaderOperation {
-  requestId: number
-  finished: Promise<Location | undefined>
+import { EVENTS } from './utils/constants'
+
+type PageSnapshot = Readonly<{ sectionIndex: number; pageIndex: number }>
+export interface ReaderSnapshot {
+  readonly requestId: number
+  readonly location: Location
+  readonly layout: Readonly<NonNullable<ReaderSession['layout']>>
+  readonly pagination: Readonly<ReturnType<ReaderSession['paginationModel']>>
+  readonly visibleSectionIndexes: readonly number[]
+  readonly spread?: Readonly<{
+    anchor: 'left' | 'right'
+    exact: boolean
+    left?: PageSnapshot
+    right?: PageSnapshot
+    endsAtSectionEnd: boolean
+  }>
 }
+
+export interface ReaderOperation {
+  readonly requestId: number
+  readonly finished: Promise<ReaderSnapshot | undefined>
+}
+
+function pageSnapshot(page: ReaderSpread['left']) {
+  return page && Object.freeze({ sectionIndex: page.section.index, pageIndex: page.pageIndex })
+}
+
 /** Application-facing operations. Manager state and layout sequencing stay inside the engine. */
 export default class ReaderSession {
   private declare rendition: Rendition | undefined
-  private declare pending: Set<() => void>
+  private requestId = 0
+  private lastDisplay = 0
   constructor(rendition: Rendition) {
     this.rendition = rendition
-    this.pending = new Set()
   }
 
   get container() {
@@ -44,7 +67,7 @@ export default class ReaderSession {
   get axis() {
     return this.rendition?.manager?.settings.axis
   }
-  captureSpread(location = this.rendition?.location): ReaderSpread | undefined {
+  private captureSpread(location: Location): ReaderSnapshot['spread'] {
     if (!this.supportsSpreadNavigation()) return
     const spread = this.currentSpread
     if (!spread) return
@@ -76,7 +99,10 @@ export default class ReaderSession {
             ? 'left'
             : 'right')
     if (!(anchor === 'right' ? right : left)) return
-    return { anchor, exact: !endsAtSectionEnd, left, right, endsAtSectionEnd }
+    return Object.freeze({
+      anchor, exact: !endsAtSectionEnd, endsAtSectionEnd,
+      left: pageSnapshot(left), right: pageSnapshot(right),
+    })
   }
   paginationModel(): Partial<
     ReturnType<Rendition['manager']['paginationModel']>
@@ -128,70 +154,80 @@ export default class ReaderSession {
     this.rendition?.manager?.resetReflowablePageState(true)
   }
 
-  private operation(work: (rendition: Rendition) => unknown) {
+  private operation(work: (rendition: Rendition) => unknown, replacesPosition = false): ReaderOperation {
     const rendition = this.rendition
     if (!rendition) throw new Error('Reader session is closed')
-    const pending = work(rendition)
-    const requestId = rendition._locationRequestId
-    const finished = new Promise<Location | undefined>((resolve, reject) => {
-      const cancel = () => resolve(undefined)
-      this.pending.add(cancel)
-      Promise.resolve(pending).then(
-        () => {
-          this.pending.delete(cancel)
-          resolve(
-            this.rendition && requestId === rendition._locationRequestId
-              ? rendition.location
-              : undefined,
-          )
-        },
-        (error) => {
-          this.pending.delete(cancel)
-          if (this.rendition) reject(error)
-          else resolve(undefined)
-        },
-      )
-    })
+    const requestId = ++this.requestId
+    if (replacesPosition) this.lastDisplay = requestId
+    const finished = rendition.q.enqueue(async () => {
+      if (!this.rendition || requestId < this.lastDisplay) return
+      try {
+        await work(rendition)
+        if (!this.rendition || requestId !== this.requestId) return
+        // Keep preparation, layout and publication inside the same queue entry.
+        const location = await rendition.reportLocation()
+        if (!location || !this.rendition || requestId !== this.requestId) return
+        return this.commit(rendition, requestId, location)
+      } catch (error) {
+        if (!this.rendition || requestId < this.lastDisplay) return
+        rendition.emit(EVENTS.RENDITION.DISPLAY_ERROR, error)
+        throw error
+      }
+    }).then((result) => result || undefined)
     return { requestId, finished }
   }
+
+  private commit(rendition: Rendition, requestId: number, location: Location): ReaderSnapshot {
+    const manager = rendition.manager
+    for (const point of [location.start, location.end]) {
+      Object.freeze(point.displayed)
+      Object.freeze(point)
+    }
+    const spread = this.captureSpread(location)
+    const indexes = new Set<number>()
+    if (spread?.left) indexes.add(spread.left.sectionIndex)
+    if (spread?.right) indexes.add(spread.right.sectionIndex)
+    indexes.add(location.start.index)
+    indexes.add(location.end.index)
+    const snapshot = Object.freeze({
+      requestId,
+      location: Object.freeze(location),
+      layout: Object.freeze(this.layout!),
+      pagination: Object.freeze(this.paginationModel()),
+      spread,
+      visibleSectionIndexes: Object.freeze([...indexes]),
+    })
+    rendition.book.resources.imageResources?.commitDisplayedViews(manager.views.all())
+    rendition.location = location
+    rendition.emit(EVENTS.RENDITION.RELOCATED, location, { requestId })
+    return snapshot
+  }
+
   display(target?: string | number, options?: RenditionDisplayOptions) {
-    return this.operation((rendition) => rendition.display(target, options))
+    return this.operation((r) => r.display(target, options), true)
   }
   next() {
-    return this.operation((rendition) => rendition.next())
+    return this.operation((r) => r.manager.next())
   }
   prev() {
-    return this.operation((rendition) => rendition.prev())
+    return this.operation((r) => r.manager.prev())
   }
   restoreSpread(spread: ReaderSpread) {
-    return this.operation((rendition) => {
-      const requestId = rendition.beginLocationRequest()
-      return rendition.manager
-        .renderReflowableSpread(spread)
-        .then(() => rendition.reportLocation(requestId))
-    })
+    return this.operation((r) => r.manager.renderReflowableSpread(spread), true)
   }
-  resize(
-    width: number,
-    height: number,
-    target?: string,
-    spread?: ReaderSpread,
-  ) {
-    const rendition = this.rendition
-    if (!rendition) throw new Error('Reader session is closed')
-    rendition._flowSuppressResizeRedisplay = true
-    try {
-      rendition.resize(width, height, target)
-    } finally {
-      rendition._flowSuppressResizeRedisplay = false
-    }
-    return spread ? this.restoreSpread(spread) : this.display(target)
+  resize(width: number, height: number, target?: string, spread?: ReaderSpread) {
+    return this.operation((r) => {
+      r._flowSuppressResizeRedisplay = true
+      try {
+        r.resize(width, height, target)
+      } finally {
+        r._flowSuppressResizeRedisplay = false
+      }
+      return spread ? r.manager.renderReflowableSpread(spread) : r.display(target)
+    }, true)
   }
   refreshSection(section: Section) {
-    return this.operation((rendition) => {
-      rendition.manager.refreshSection(section)
-      return rendition.reportLocation(rendition.beginLocationRequest())
-    })
+    return this.operation((r) => r.manager.refreshSection(section))
   }
   sectionLayoutKey(section: Section) {
     return this.rendition?.manager?.sectionMeasurements.layoutKey(section)
@@ -224,7 +260,6 @@ export default class ReaderSession {
   }
   destroy() {
     this.rendition = undefined
-    for (const cancel of this.pending) cancel()
-    this.pending.clear()
+    this.requestId++
   }
 }
