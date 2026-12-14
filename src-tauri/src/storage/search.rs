@@ -525,7 +525,7 @@ fn visit_derived_spine_documents(
         let Some(item) = itemref.attribute("idref").and_then(|idref| manifest.get(idref)) else {
             continue;
         };
-        if !is_search_text_document_media_type(&item.media_type) {
+        if !is_text_document_media_type(&item.media_type) {
             continue;
         }
 
@@ -1137,7 +1137,7 @@ fn collect_node_text(node: roxmltree::Node, output: &mut String) {
     }
 }
 
-fn is_search_text_document_media_type(media_type: &str) -> bool {
+pub(super) fn is_text_document_media_type(media_type: &str) -> bool {
     matches!(
         media_type,
         "application/xhtml+xml" | "text/html" | "application/xml" | "text/xml"

@@ -1801,6 +1801,11 @@ fn numeric_character_reference(value: &str) -> Option<(usize, char)> {
 // Match the single entity-decoding pass performed when generated XHTML is parsed.
 pub(super) fn text_characters(mut value: &str, xml_entities: bool) -> impl Iterator<Item = (&str, char)> {
     std::iter::from_fn(move || {
+        if xml_entities && value.starts_with('\r') {
+            let (source, rest) = value.split_at(if value.starts_with("\r\n") { 2 } else { 1 });
+            value = rest;
+            return Some((source, '\n'));
+        }
         let character = value.chars().next()?;
         let reference = numeric_character_reference(value).or_else(|| {
             if !xml_entities || character != '&' {

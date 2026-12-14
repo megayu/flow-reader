@@ -353,13 +353,6 @@ fn book_cover_assets_bound_lossy_webp_dimensions_and_preserve_svg() {
     fs::remove_dir_all(root).unwrap();
 }
 
-fn wait_until_next_epoch_second() {
-    let start = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    while SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() == start {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 impl AppStorage {
     fn mark_library_dirty(&self) {
         self.inner.state.lock().unwrap().library_dirty = true;
@@ -4002,6 +3995,56 @@ fn reads_ncx_titles_for_search_sections() {
 }
 
 #[test]
+fn editing_trailing_body_text_preserves_identical_earlier_text() {
+    let xml = "<html><body><p>repeat</p>repeat</body></html>";
+    let target = BookTextReplaceTarget {
+        section_href: "part.xht".into(),
+        text_node_index: 1,
+        text_node_text: "repeat".into(),
+        start_offset: 0,
+        end_offset: 6,
+        paragraph_index: None,
+    };
+    assert_eq!(
+        replace_xhtml_text_node(xml, &target, "repeat", "changed").unwrap(),
+        "<html><body><p>repeat</p>changed</body></html>"
+    );
+}
+
+#[test]
+fn editing_untitled_txt_does_not_treat_the_book_name_as_a_heading() {
+    let root = temp_root("untitled-edit");
+    let dir = root.join("Text");
+    fs::create_dir_all(&dir).unwrap();
+    let source = root.join("source.txt");
+    let text = "repeat\nNotebook\nrepeat\n";
+    let document = parse_text_import_document(text, "Notebook", None);
+    fs::write(&source, text).unwrap();
+    fs::write(dir.join("part0001.xhtml"), text_section_xhtml(&document.sections[0])).unwrap();
+    let target = BookTextReplaceTarget {
+        section_href: "Text/part0001.xhtml".into(),
+        text_node_index: 0,
+        text_node_text: "repeat".into(),
+        start_offset: 0,
+        end_offset: 6,
+        paragraph_index: Some(0),
+    };
+    let update = super::editing::generated_txt_source_update_streaming(
+        &source,
+        &json!({"sourceEncodingId":"utf-8"}),
+        &dir,
+        &target,
+        "repeat",
+        "changed",
+        None,
+    )
+    .unwrap();
+    super::editing::write_source_text_update(&source, &update).unwrap();
+    assert_eq!(fs::read_to_string(source).unwrap(), "changed\nNotebook\nrepeat\n");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn replaces_selected_xhtml_text_node_by_dom_index() {
     let xhtml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>alpha</p><p>\r\nbeta target gamma\r\n</p></body></html>";
     let target = BookTextReplaceTarget {
@@ -4893,6 +4936,7 @@ fn exports_epub_reuses_original_entries_and_rewrites_changed_files() {
     fs::write(unpacked.join("mimetype"), "application/epub+zip").unwrap();
     fs::write(unpacked.join("OEBPS/content.opf"), "<package>original</package>").unwrap();
     fs::write(unpacked.join("OEBPS/toc.ncx"), "<ncx>same</ncx>").unwrap();
+    fs::write(unpacked.join("OEBPS/page.xht"), "<p>tame</p>").unwrap();
     fs::write(unpacked.join("OEBPS/chapter.xhtml"), "<p>same</p>").unwrap();
     fs::write(unpacked.join("OEBPS/styles/book.css"), "p{color:red}").unwrap();
     fs::write(unpacked.join("OEBPS/images/page.jpg"), [9u8; 128]).unwrap();
@@ -4907,6 +4951,8 @@ fn exports_epub_reuses_original_entries_and_rewrites_changed_files() {
     writer.write_all(b"<package>original</package>").unwrap();
     writer.start_file("OEBPS/toc.ncx", stored).unwrap();
     writer.write_all(b"<ncx>same</ncx>").unwrap();
+    writer.start_file("OEBPS/page.xht", stored).unwrap();
+    writer.write_all(b"<p>same</p>").unwrap();
     writer.start_file("OEBPS/chapter.xhtml", stored).unwrap();
     writer.write_all(b"<p>same</p>").unwrap();
     writer.start_file("OEBPS/styles/book.css", stored).unwrap();
@@ -4915,7 +4961,6 @@ fn exports_epub_reuses_original_entries_and_rewrites_changed_files() {
     writer.write_all(&[9u8; 128]).unwrap();
     writer.finish().unwrap();
 
-    wait_until_next_epoch_second();
     fs::write(unpacked.join("OEBPS/content.opf"), "<package>changed</package>").unwrap();
     fs::write(unpacked.join("OEBPS/toc.ncx"), "<ncx>changed</ncx>").unwrap();
     fs::write(unpacked.join("OEBPS/chapter.xhtml"), "<p>tame</p>").unwrap();
@@ -4988,6 +5033,13 @@ fn exports_epub_reuses_original_entries_and_rewrites_changed_files() {
         .unwrap();
     assert_eq!(image, vec![9u8; 128]);
 
+    content.clear();
+    archive
+        .by_name("OEBPS/page.xht")
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    assert_eq!(content, "<p>tame</p>");
     fs::remove_dir_all(&root).unwrap();
 }
 

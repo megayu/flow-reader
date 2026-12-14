@@ -71,31 +71,48 @@ fn epub_export_options() -> SimpleFileOptions {
     SimpleFileOptions::default().last_modified_time(modified)
 }
 
-fn epub_entry_is_editable_text(relative: &str) -> bool {
-    let extension = relative
-        .rsplit_once('.')
-        .map(|(_, extension)| extension.to_ascii_lowercase())
-        .unwrap_or_default();
-    matches!(extension.as_str(), "htm" | "html" | "xhtml" | "opf" | "ncx")
-}
-
-fn unpacked_file_was_modified(path: &Path) -> Result<bool, String> {
-    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
-    let modified = metadata.modified().map_err(|error| error.to_string())?;
-    let created = match metadata.created() {
-        Ok(created) => created,
-        Err(_) => return Ok(true),
-    };
-
-    Ok(created != modified)
-}
-
-fn should_copy_original_zip_entry(relative: &str, path: &Path) -> Result<bool, String> {
-    if !epub_entry_is_editable_text(relative) {
-        return Ok(true);
+fn manifest_documents(root: &Path) -> Result<HashSet<String>, String> {
+    use super::publication::{href_without_fragment, join_zip_path, parent_zip_path, percent_decode_path};
+    let opf = find_unpacked_opf_path(root)?;
+    let relative = zip_relative_path(root, &opf)?;
+    let xml = read_epub_xml_file(&opf, "EPUB package")?;
+    let doc = roxmltree::Document::parse_with_options(
+        &xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let mut paths = HashSet::new();
+    for item in doc.descendants().filter(|node| node.has_tag_name("item")) {
+        if let Some(href) = item.attribute("href")
+            && super::search::is_text_document_media_type(item.attribute("media-type").unwrap_or_default())
+        {
+            let path = join_zip_path(parent_zip_path(&relative), href_without_fragment(href));
+            paths.insert(normalize_zip_path(percent_decode_path(&path)));
+            paths.insert(normalize_zip_path(path));
+        }
     }
+    Ok(paths)
+}
 
-    Ok(!unpacked_file_was_modified(path)?)
+fn matches_original(path: &Path, entry: &mut impl Read) -> Result<bool, String> {
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut original = [0u8; 8192];
+    let mut current = [0u8; 8192];
+    loop {
+        let len = entry.read(&mut original).map_err(|error| error.to_string())?;
+        if len == 0 {
+            return file
+                .read(&mut current[..1])
+                .map(|n| n == 0)
+                .map_err(|error| error.to_string());
+        }
+        if file.read_exact(&mut current[..len]).is_err() || current[..len] != original[..len] {
+            return Ok(false);
+        }
+    }
 }
 
 fn original_epub_file_count<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<usize, String> {
@@ -174,6 +191,7 @@ pub(super) fn write_epub_from_original_and_unpacked(
     }
 
     let source = fs::File::open(original_epub).map_err(|error| error.to_string())?;
+    let documents = manifest_documents(unpacked_dir).unwrap_or_default();
     let mut archive = ZipArchive::new(source).map_err(|error| error.to_string())?;
     let files = collect_files_sorted(unpacked_dir)?;
     if original_epub_file_count(&mut archive)? != files.len() {
@@ -205,18 +223,24 @@ pub(super) fn write_epub_from_original_and_unpacked(
                 continue;
             }
 
-            let entry = archive.by_index(index).map_err(|error| error.to_string())?;
+            let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
             if entry.is_dir() {
                 continue;
             }
-            drop(entry);
-
             let unpacked_path = unpacked_dir.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
             if !unpacked_path.is_file() {
                 continue;
             }
 
-            if should_copy_original_zip_entry(&relative, &unpacked_path)? {
+            let ext = unpacked_path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let compare = documents.contains(&relative)
+                || matches!(ext.as_str(), "htm" | "html" | "xht" | "xhtml" | "xml" | "opf" | "ncx");
+            if !compare || matches_original(&unpacked_path, &mut entry)? {
+                drop(entry);
                 let raw_entry = archive.by_index(index).map_err(|error| error.to_string())?;
                 if !raw_entry.comment().is_ascii() && raw_entry.flags().as_u16() & (1 << 11) == 0 {
                     // Raw copying keeps the legacy-name flag but writes decoded comments as UTF-8.
@@ -291,7 +315,10 @@ pub(super) fn export_book_impl(
             materialize_library_text_publication(storage, &initial)?;
         }
         write_epub_from_unpacked_dir(&unpacked, &output_path, Some(TXT_EPUB_DEFLATE_LEVEL))?;
-    } else if let Ok(source) = available_book_source_path(storage, &initial) {
+    } else if let Ok(source) = available_book_source_path(storage, &initial)
+        && (initial.source_storage == SourceStorage::Managed
+            || hash_file(&source).is_ok_and(|hash| hash == initial.source_hash))
+    {
         write_epub_from_original_and_unpacked(&source, &unpacked, &output_path)?;
     } else {
         write_epub_from_unpacked_dir(&unpacked, &output_path, None)?;

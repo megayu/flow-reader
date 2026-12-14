@@ -138,6 +138,7 @@ pub(super) fn check_book_content_mode_switch_impl(
 // source by rename until both the new EPUB and its library entry are usable.
 fn overwrite_epub_source(
     source: &Path,
+    reuse_source: bool,
     unpacked: &Path,
     finish: impl FnOnce(Option<(String, u64)>) -> Result<BookRecord, String>,
 ) -> Result<BookRecord, String> {
@@ -149,7 +150,7 @@ fn overwrite_epub_source(
     let previous = work.join("previous");
     let result = (|| {
         let exists = source.try_exists().map_err(|error| error.to_string())?;
-        if exists {
+        if exists && reuse_source {
             write_epub_from_original_and_unpacked(source, unpacked, &next)?;
         } else {
             write_epub_from_unpacked_dir(unpacked, &next, None)?;
@@ -280,7 +281,12 @@ pub(super) fn switch_book_content_mode_impl(
     let record = if overwrite {
         find_unpacked_opf_path(&unpacked_dir)?;
         storage.release_archive_resource(&book.id);
-        overwrite_epub_source(&source_path, &unpacked_dir, finish)?
+        overwrite_epub_source(
+            &source_path,
+            source.as_ref().is_some_and(|(hash, _)| *hash == book.source_hash),
+            &unpacked_dir,
+            finish,
+        )?
     } else {
         let adopted = if matches!(resolution, Some(BookModeSwitchResolution::Adopt)) {
             let source = source.ok_or_else(|| "Book source is unavailable".to_string())?;

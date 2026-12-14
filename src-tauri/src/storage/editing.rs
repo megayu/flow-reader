@@ -82,52 +82,56 @@ pub(super) fn replace_xhtml_text_node(
         return Ok(xhtml.to_string());
     }
 
-    let (body_start, body_end) =
-        body_content_range(xhtml).ok_or_else(|| TEXT_REPLACE_SECTION_BODY_NOT_FOUND.to_string())?;
-    let mut text_node_index = 0usize;
-    let mut cursor = body_start;
-    let mut target_index_seen = false;
-    let mut unique_text_range = None;
-    let mut text_match_is_ambiguous = false;
-
-    while cursor < body_end {
-        let Some(relative_text_end) = xhtml[cursor..body_end].find('<') else {
-            break;
-        };
-        let text_end = cursor + relative_text_end;
-        if text_end > cursor {
-            let decoded_text = unescape_xml_text(&xhtml[cursor..text_end]);
-            if decoded_text.trim() == target.text_node_text.trim() {
-                if unique_text_range.is_some() {
-                    text_match_is_ambiguous = true;
-                } else {
-                    unique_text_range = Some((cursor, text_end));
-                }
-            }
-            if text_node_index == target.text_node_index {
-                target_index_seen = true;
-                if decoded_text.trim() == target.text_node_text.trim() {
-                    return replace_xhtml_text_range(xhtml, cursor, text_end, target, old_text, new_text);
-                }
-            }
-            text_node_index += 1;
-        }
-
-        let Some(relative_tag_end) = xhtml[text_end..body_end].find('>') else {
-            break;
-        };
-        cursor = text_end + relative_tag_end + 1;
+    let document = parse_edit_document(xhtml)?;
+    let body = document
+        .descendants()
+        .find(|node| node.has_tag_name("body"))
+        .ok_or_else(|| TEXT_REPLACE_SECTION_BODY_NOT_FOUND.to_string())?;
+    // XML parsers may coalesce CDATA with adjacent text. DOM SHOW_TEXT excludes it.
+    if xhtml[body.range()].contains("<![CDATA[") {
+        return Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string());
     }
-
-    if !text_match_is_ambiguous && let Some((start, end)) = unique_text_range {
-        return replace_xhtml_text_range(xhtml, start, end, target, old_text, new_text);
-    }
-
-    Err(if target_index_seen {
-        TEXT_REPLACE_NODE_STALE_ERROR.to_string()
+    let texts = body.descendants().filter(|node| node.is_text());
+    let node = if let Some(node) = texts
+        .clone()
+        .nth(target.text_node_index)
+        .filter(|node| node.text() == Some(&target.text_node_text))
+    {
+        node
     } else {
-        TEXT_REPLACE_NODE_NOT_FOUND_ERROR.to_string()
-    })
+        // Rendering can introduce extra text nodes. Only accept an exact, unique source.
+        let mut matches = texts.filter(|node| node.text() == Some(&target.text_node_text));
+        let node = matches
+            .next()
+            .ok_or_else(|| TEXT_REPLACE_NODE_NOT_FOUND_ERROR.to_string())?;
+        if matches.next().is_some() {
+            return Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string());
+        }
+        node
+    };
+    let range = node.range();
+    let selected = selected_source_range(
+        super::text_import::text_characters(&xhtml[range.clone()], true),
+        old_text,
+        target,
+    )?;
+    let mut updated = xhtml.to_owned();
+    updated.replace_range(
+        range.start + selected.start..range.start + selected.end,
+        &escape_xml_text(new_text),
+    );
+    Ok(updated)
+}
+
+fn parse_edit_document(xhtml: &str) -> Result<roxmltree::Document<'_>, String> {
+    roxmltree::Document::parse_with_options(
+        xhtml,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .map_err(|_| TEXT_REPLACE_NODE_STALE_ERROR.to_string())
 }
 
 fn replace_xhtml_text_range(
@@ -253,14 +257,7 @@ fn replace_generated_txt_heading_xhtml(
     let Some(tag_name) = generated_txt_heading_tag(xhtml) else {
         return Ok(None);
     };
-    let document = roxmltree::Document::parse_with_options(
-        xhtml,
-        roxmltree::ParsingOptions {
-            allow_dtd: true,
-            ..Default::default()
-        },
-    )
-    .map_err(|_| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
+    let document = parse_edit_document(xhtml)?;
     let Some(element) = document.descendants().find(|node| node.has_tag_name(tag_name)) else {
         return Ok(None);
     };
@@ -384,15 +381,6 @@ fn generated_text_section_index(href: &str) -> Option<usize> {
     number.checked_sub(1)
 }
 
-fn extract_first_tag_text(xhtml: &str, tag_name: &str) -> Option<String> {
-    let open_tag = format!("<{tag_name}");
-    let close_tag = format!("</{tag_name}>");
-    let tag_start = xhtml.find(&open_tag)?;
-    let content_start = xhtml[tag_start..].find('>')? + tag_start + 1;
-    let content_end = xhtml[content_start..].find(&close_tag)? + content_start;
-    Some(unescape_xml_text(&xhtml[content_start..content_end]))
-}
-
 struct SourceTextLine {
     text: String,
     offset: u64,
@@ -435,7 +423,7 @@ fn read_until_encoded_newline<R: Read>(
     while reader.read(&mut byte)? != 0 {
         buffer.push(byte[0]);
         total += 1;
-        if buffer.ends_with(delimiter) {
+        if total.is_multiple_of(2) && buffer.ends_with(delimiter) {
             break;
         }
     }
@@ -477,66 +465,6 @@ fn decode_source_line(bytes: &[u8], encoding: &str, first_line: bool) -> Result<
         text: decoded[trimmed_start..trimmed_end].to_string(),
         offset: (bom_len + prefix_len) as u64,
     }))
-}
-
-fn push_unique_text(values: &mut Vec<String>, value: Option<String>) {
-    let Some(value) = value else {
-        return;
-    };
-    if !value.is_empty() && !values.iter().any(|existing| existing == &value) {
-        values.push(value);
-    }
-}
-
-fn generated_txt_section_source_heading_candidates(
-    text_dir: &Path,
-    section_index: usize,
-    nav_heading: Option<&str>,
-) -> Result<Vec<String>, String> {
-    let mut candidates = Vec::new();
-    let path = text_dir.join(format!("part{:04}.xhtml", section_index + 1));
-    let xhtml = fs::read_to_string(path).map_err(|_| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
-    push_unique_text(&mut candidates, extract_first_tag_text(&xhtml, "title"));
-    push_unique_text(
-        &mut candidates,
-        generated_txt_heading_tag(&xhtml)
-            .and_then(|tag_name| extract_first_tag_text(&xhtml, tag_name))
-            .map(|text| text.trim().to_string()),
-    );
-
-    push_unique_text(&mut candidates, nav_heading.map(unescape_xml_text));
-
-    if candidates.is_empty() {
-        return Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string());
-    }
-    Ok(candidates)
-}
-
-fn generated_txt_source_headings(text_dir: &Path, target_section_index: usize) -> Result<(Vec<String>, usize), String> {
-    let nav_path = text_dir
-        .parent()
-        .map(|oebps| oebps.join("nav.xhtml"))
-        .ok_or_else(|| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
-    let nav = if nav_path.exists() {
-        fs::read_to_string(nav_path).map_err(|error| error.to_string())?
-    } else {
-        String::new()
-    };
-    let headings = generated_txt_nav_headings(&nav, target_section_index);
-    let candidates_for =
-        |index| generated_txt_section_source_heading_candidates(text_dir, index, headings.get(&index).copied());
-    let target_candidates = candidates_for(target_section_index)?;
-    let mut occurrences = 0usize;
-    for section_index in 0..target_section_index {
-        let candidates = candidates_for(section_index)?;
-        if candidates
-            .iter()
-            .any(|candidate| target_candidates.iter().any(|target| target == candidate))
-        {
-            occurrences += 1;
-        }
-    }
-    Ok((target_candidates, occurrences))
 }
 
 fn selected_source_range<'a>(
@@ -624,64 +552,93 @@ pub(super) fn generated_txt_source_update_streaming(
         return Err(TEXT_REPLACE_TEXT_STALE_ERROR.to_string());
     }
 
+    if new_text.contains(['\r', '\n']) {
+        return Err(TEXT_REPLACE_TEXT_STALE_ERROR.to_string());
+    }
     let encoding = streaming_source_encoding(metadata)?;
     let target_section_index =
         generated_text_section_index(&target.section_href).ok_or_else(|| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
-    let (target_heading_candidates, mut matching_heading_occurrences_before) =
-        generated_txt_source_headings(text_dir, target_section_index)?;
-    let target_paragraph_index = target.paragraph_index;
-    let mut paragraph_index = 0usize;
-    let mut inside_target_section = false;
-    let mut first_line = true;
-    let mut line_offset = 0u64;
     let mut reader = BufReader::new(fs::File::open(source_path).map_err(|error| error.to_string())?);
     let mut bytes = Vec::new();
-
-    loop {
-        bytes.clear();
-        let read = read_until_encoded_newline(&mut reader, &encoding, &mut bytes).map_err(|error| error.to_string())?;
-        if read == 0 {
-            break;
-        }
-
-        if let Some(mut line) = decode_source_line(&bytes, &encoding, first_line)? {
-            line.offset = line.offset.saturating_add(line_offset);
-            if !inside_target_section {
-                let heading: String = super::text_import::text_characters(&line.text, false)
-                    .map(|(_, character)| character)
-                    .collect();
-                if target_heading_candidates.contains(&heading) {
-                    if matching_heading_occurrences_before > 0 {
-                        matching_heading_occurrences_before -= 1;
-                    } else {
-                        inside_target_section = true;
-                        if let Some((old_heading, new_heading)) = heading_update {
-                            let mut heading_target = target.clone();
-                            heading_target.text_node_text = old_heading.clone();
-                            heading_target.start_offset = 0;
-                            heading_target.end_offset = old_heading.encode_utf16().count();
-                            return source_update_for_streamed_line(
-                                line,
-                                old_heading,
-                                new_heading,
-                                &encoding,
-                                &heading_target,
-                            );
-                        }
-                    }
-                }
-            } else if target_paragraph_index == Some(paragraph_index) {
-                return source_update_for_streamed_line(line, old_text, new_text, &encoding, target);
-            } else {
-                paragraph_index += 1;
+    let mut offset = 0u64;
+    let stale = || TEXT_REPLACE_NODE_STALE_ERROR.to_string();
+    let mut next_line = || -> Result<SourceTextLine, String> {
+        loop {
+            bytes.clear();
+            let read =
+                read_until_encoded_newline(&mut reader, &encoding, &mut bytes).map_err(|error| error.to_string())?;
+            if read == 0 {
+                return Err(stale());
+            }
+            let start = offset;
+            offset += read as u64;
+            if let Some(mut line) = decode_source_line(&bytes, &encoding, start == 0)? {
+                line.offset += start;
+                return Ok(line);
             }
         }
+    };
 
-        first_line = false;
-        line_offset = line_offset.saturating_add(read as u64);
+    // Walk both representations in order. A generated title consumes no source line.
+    for index in 0..=target_section_index {
+        let path = text_dir.join(format!("part{:04}.xhtml", index + 1));
+        let xhtml = fs::read_to_string(path).map_err(|_| stale())?;
+        let document = parse_edit_document(&xhtml)?;
+        let title = document
+            .descendants()
+            .find(|n| n.has_tag_name("title"))
+            .and_then(|n| n.text())
+            .ok_or_else(stale)?;
+        let mut paragraphs = document.descendants().filter(|n| n.has_tag_name("p")).peekable();
+        let line = next_line()?;
+        let value: String = super::text_import::text_characters(&line.text, false)
+            .map(|(_, c)| c)
+            .collect();
+        let first = paragraphs.peek().and_then(|n| n.text());
+        let mut pending = if first == Some(value.as_str()) {
+            if title == value {
+                return Err(stale());
+            }
+            Some(line)
+        } else {
+            if title != value {
+                // Legacy publications combined the volume and chapter in the title.
+                let chapter = title
+                    .strip_prefix(&value)
+                    .and_then(|s| s.strip_prefix(' '))
+                    .ok_or_else(stale)?;
+                let chapter_line = next_line()?;
+                if chapter != chapter_line.text {
+                    return Err(stale());
+                }
+            } else if index == target_section_index
+                && let Some((old_heading, new_heading)) = heading_update
+            {
+                let mut heading_target = target.clone();
+                heading_target.text_node_text = old_heading.clone();
+                heading_target.start_offset = 0;
+                heading_target.end_offset = old_heading.encode_utf16().count();
+                return source_update_for_streamed_line(line, old_heading, new_heading, &encoding, &heading_target);
+            }
+            None
+        };
+        for (paragraph_index, paragraph) in paragraphs.enumerate() {
+            let line = match pending.take() {
+                Some(line) => line,
+                None => next_line()?,
+            };
+            if index == target_section_index && target.paragraph_index == Some(paragraph_index) {
+                return source_update_for_streamed_line(line, old_text, new_text, &encoding, target);
+            }
+            if !super::text_import::text_characters(&line.text, false)
+                .map(|(_, c)| c)
+                .eq(paragraph.text().unwrap_or_default().chars())
+            {
+                return Err(stale());
+            }
+        }
     }
-
-    Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string())
+    Err(stale())
 }
 
 fn quoted_attr_value(text: &str, attr: &str) -> Option<String> {
@@ -709,40 +666,6 @@ fn same_generated_txt_href(left: &str, right: &str) -> bool {
     generated_text_section_index(&left)
         .zip(generated_text_section_index(&right))
         .is_some_and(|(left_index, right_index)| left_index == right_index)
-}
-
-fn generated_txt_nav_headings(nav_xhtml: &str, through: usize) -> HashMap<usize, &str> {
-    let mut headings = HashMap::new();
-    let mut cursor = 0usize;
-    while let Some(relative_anchor_start) = nav_xhtml[cursor..].find("<a") {
-        let anchor_start = cursor + relative_anchor_start;
-        let Some(relative_tag_end) = nav_xhtml[anchor_start..].find('>') else {
-            break;
-        };
-        let content_start = anchor_start + relative_tag_end + 1;
-        let tag = &nav_xhtml[anchor_start..content_start];
-        let Some(href) = quoted_attr_value(tag, "href") else {
-            cursor = content_start;
-            continue;
-        };
-        let Some(relative_anchor_end) = nav_xhtml[content_start..].find("</a>") else {
-            break;
-        };
-        let content_end = content_start + relative_anchor_end;
-        if let Some(index) = generated_text_section_index(&normalized_generated_txt_href(&href))
-            && index <= through
-        {
-            // Keep the first link for each part, even when the navigation is out of order.
-            headings.entry(index).or_insert(&nav_xhtml[content_start..content_end]);
-            if headings.len() > through {
-                break;
-            }
-        }
-
-        cursor = content_end + "</a>".len();
-    }
-
-    headings
 }
 
 fn replace_generated_txt_nav_heading(
