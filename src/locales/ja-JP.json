@@ -178,6 +178,7 @@
   "image_preview.zoom_out": "縮小",
 
   "import.result.summary": "{1} 冊取り込み完了、{2} 冊失敗、{3} 冊スキップ",
+  "import.result.unsaved": "ライブラリを保存できませんでした。再起動後に本を再度取り込む必要がある場合があります。",
   "import.title.progress": "書籍を取り込み中",
 
   "language.title": "言語",

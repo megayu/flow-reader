@@ -8,6 +8,67 @@ import { createTestBook } from '../support/book-fixtures'
 const native = vi.hoisted(() => ({ invokeStorage: vi.fn() }))
 vi.mock('../../src/storage/native', () => native)
 
+test('keeps every completed book when a mixed import stops after reporting progress', async () => {
+  vi.resetModules()
+  const { db, importEpubPaths, importTextPaths, runBookImportBatch } = await import('../../src/storage/client')
+  const committed = createTestBook({ id: 'accepted' })
+  const second = createTestBook({ id: 'second' })
+  native.invokeStorage.mockResolvedValueOnce([])
+  await db.books.toArray()
+  vi.stubGlobal('window', { __TAURI_INTERNALS__: { transformCallback: () => 1 } })
+  try {
+    native.invokeStorage.mockImplementationOnce(async (_, { onProgress }) => {
+      onProgress.onmessage({ book: committed, addedToLibrary: true })
+      return { books: [], failures: [], skipped: [] }
+    })
+    native.invokeStorage.mockImplementationOnce(async (_, { onProgress }) => {
+      onProgress.onmessage({ book: second, addedToLibrary: true })
+      assert.equal(db.books.peekImport()?.addedBooks.length, 2)
+      throw new Error('Import interrupted')
+    })
+    await assert.rejects(
+      runBookImportBatch(async (batch) => {
+        await importEpubPaths(['first.epub'], { batch })
+        await importTextPaths([{ path: 'second.txt' }], { batch })
+      }),
+      /Import interrupted/,
+    )
+    assert.equal(db.books.peekImport(), undefined)
+    assert.deepEqual(
+      db.books.peekAll()?.map((book) => book.id),
+      [committed.id, second.id],
+    )
+  } finally {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  }
+})
+
+test('publishes imported content without reverting local progress since the preview', async () => {
+  vi.resetModules()
+  const { db, importEpubPaths } = await import('../../src/storage/client')
+  const book = createTestBook({ cfi: 'previous', percentage: 0.2, lastReadAt: 100 })
+  native.invokeStorage.mockResolvedValueOnce([book])
+  await db.books.toArray()
+  vi.stubGlobal('window', { __TAURI_INTERNALS__: { transformCallback: () => 1 } })
+  try {
+    native.invokeStorage.mockImplementationOnce(async (_, { onProgress }) => {
+      onProgress.onmessage({ book: { ...book, sourceRevision: 2 } })
+      db.books.updateCachedFields(book.id, { cfi: 'current', percentage: 0.1, lastReadAt: 200 })
+      return { books: [], failures: [], skipped: [] }
+    })
+    await importEpubPaths(['book.epub'])
+    const saved = db.books.peek(book.id)
+    assert.equal(saved?.sourceRevision, 2)
+    assert.equal(saved?.cfi, 'current')
+    assert.equal(saved?.percentage, 0.1)
+    assert.equal(saved?.lastReadAt, 200)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  }
+})
+
 test('repairs the cached reading summary without replacing newer local progress', async () => {
   const { db } = await import('../../src/storage/client')
   const previous = createTestBook({ cfi: 'old-position', percentage: 0.2, updatedAt: 50, lastReadAt: 60 })

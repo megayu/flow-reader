@@ -360,6 +360,12 @@ fn wait_until_next_epoch_second() {
     }
 }
 
+impl AppStorage {
+    fn mark_library_dirty(&self) {
+        self.inner.state.lock().unwrap().library_dirty = true;
+    }
+}
+
 fn test_storage_with_book(root: &Path, book: StoredBook) -> AppStorage {
     test_storage_with_books(root, vec![book])
 }
@@ -458,6 +464,42 @@ fn test_library_book_with_id(id: &str, source_format: BookSourceFormat) -> Store
     book.id = id.to_string();
     book.name = format!("{id}.epub");
     book
+}
+
+#[test]
+fn a_blocked_generated_publication_cover_does_not_prevent_saving_the_title() {
+    let root = temp_root("flow-reader-blocked-publication-cover");
+    let storage = test_storage_with_book(&root, test_library_book(BookSourceFormat::Txt));
+    let dir = storage.book_dir("book");
+    fs::create_dir_all(dir.join(UNPACKED_DIR).join("OEBPS/Images/cover.svg")).unwrap();
+
+    let changes = json!({"metadata": {"title": "Changed"}});
+    let cover = super::commands::update_book_impl(&storage, "book".into(), changes).unwrap();
+    assert!(cover.unwrap().cover.is_some());
+    let book = test_storage_from_disk(&root).library_book("book").unwrap();
+    assert_eq!(book.metadata["title"], "Changed");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn rejected_metadata_update_keeps_both_generated_covers() {
+    let root = temp_root("flow-reader-rejected-metadata");
+    let book = test_library_book(BookSourceFormat::Txt);
+    let storage = test_storage_with_book(&root, book.clone());
+    let dir = storage.book_dir("book");
+    let cover = dir.join("cover.svg");
+    let unpacked = dir.join(UNPACKED_DIR).join("OEBPS/Images/cover.svg");
+    fs::create_dir_all(unpacked.parent().unwrap()).unwrap();
+    fs::write(&cover, "shelf").unwrap();
+    fs::write(&unpacked, "publication").unwrap();
+    fs::create_dir(library_path(&root).unwrap()).unwrap();
+
+    let changes = json!({"metadata": {"title": "Changed"}});
+    assert!(super::commands::update_book_impl(&storage, "book".into(), changes).is_err());
+    assert_eq!(fs::read_to_string(cover).unwrap(), "shelf");
+    assert_eq!(fs::read_to_string(unpacked).unwrap(), "publication");
+    assert_eq!(storage.library_book("book").unwrap().metadata, book.metadata);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -641,6 +683,27 @@ fn delete_books_rejects_ids_outside_the_library_without_touching_the_path() {
 }
 
 #[test]
+fn failed_deletion_restores_files_and_cannot_be_replayed_by_a_later_flush() {
+    let root = temp_root("flow-reader-delete-rollback");
+    let storage = test_storage_with_book(&root, test_library_book(BookSourceFormat::Txt));
+    write_book_dir(&storage, "book", "original");
+    let library = library_path(&root).unwrap();
+    fs::create_dir_all(&library).unwrap();
+    storage.mark_library_dirty();
+
+    assert!(super::delete_books_impl(&storage, &TaskService::default(), vec!["book".into()]).is_err());
+    assert!(storage.library_book("book").is_ok());
+    assert_eq!(
+        fs::read_to_string(storage.book_dir("book").join("marker.txt")).unwrap(),
+        "original"
+    );
+    fs::remove_dir(library).unwrap();
+    storage.flush_content_dirty().unwrap();
+    assert!(test_storage_from_disk(&root).library_book("book").is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn delete_books_renames_all_book_directories_in_place_before_cleanup() {
     let root = temp_root("flow-reader-deferred-delete-test");
     let storage = test_storage_with_books(
@@ -796,6 +859,33 @@ fn cache_clear_deletes_only_external_books_with_missing_sources() {
     assert_eq!(persisted.books.len(), 2);
     assert!(persisted.books.iter().all(|book| book.id != "missing-external"));
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn rejected_cache_discard_keeps_the_edited_text_and_working_copy() {
+    let root = temp_root("flow-reader-rejected-discard");
+    let mut book = test_library_book(BookSourceFormat::Txt);
+    book.revision = 2;
+    book.source_path = root.join("original.txt");
+    let storage = test_storage_with_book(&root, book.clone());
+    let dir = storage.book_dir("book");
+    fs::create_dir_all(dir.join(UNPACKED_DIR)).unwrap();
+    fs::write(&book.source_path, "original").unwrap();
+    fs::write(dir.join(SOURCE_TEXT_FILE), "edited").unwrap();
+    let body = dir.join(UNPACKED_DIR).join("body.xhtml");
+    fs::write(&body, "edited body").unwrap();
+    fs::create_dir(library_path(&root).unwrap()).unwrap();
+
+    assert!(
+        super::deletion::clear_book_caches_impl(&storage, &TaskService::default(), true, Default::default(), |_, _| {})
+            .is_err()
+    );
+    assert_eq!(fs::read(dir.join(SOURCE_TEXT_FILE)).unwrap(), b"edited");
+    assert_eq!(fs::read(body).unwrap(), b"edited body");
+    assert!(super::has_unexported_book_changes(
+        &storage.library_book("book").unwrap()
+    ));
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -2096,6 +2186,156 @@ fn epub_import_extracts_covers_across_supported_package_variants() {
 }
 
 #[test]
+fn import_progress_reports_the_published_book_and_preserves_concurrent_reading_state() {
+    let root = temp_root("flow-reader-import-interleaved");
+    let source = root.join("replace.epub");
+    write_minimal_epub_file(&source, "Book", "old body");
+    let storage = test_storage_with_books(&root, Vec::new());
+    let original = import_single_epub_for_test(&storage, &source).unwrap();
+    write_minimal_epub_file(&source, "Book", "new body");
+
+    let other = storage.clone();
+    let id = original.id.clone();
+    let progress = tauri::ipc::Channel::new(move |_| {
+        super::checkpoint::apply_book_state_checkpoints(
+            &other,
+            vec![BookStateCheckpointInput {
+                id: id.clone(),
+                state: BookStateCheckpoint {
+                    cfi: Some("reading-position".into()),
+                    percentage: Some(0.4),
+                    definitions: vec![],
+                    annotations: vec![],
+                    configuration: None,
+                },
+                state_updated_at: None,
+                last_read_at: Some(200),
+            }],
+        )
+        .unwrap();
+        apply_folder_import_tags_impl(
+            &other,
+            vec![FolderImportTagAssignment {
+                book_id: id.clone(),
+                tag_names: vec!["History".into()],
+            }],
+        )
+        .unwrap();
+        let disk = test_storage_from_disk(other.root());
+        assert!(disk.library_book(&id).unwrap().source_revision > original.source_revision);
+        Ok(())
+    });
+
+    import_epub_paths_impl(
+        &storage,
+        &TaskService::default(),
+        vec![path_to_client_string(&source)],
+        Some(progress),
+    )
+    .unwrap();
+    let disk = test_storage_from_disk(&root);
+    for store in [&storage, &disk] {
+        let book = store.library_book(&original.id).unwrap();
+        assert_eq!(book.source_hash, hash_file(&source).unwrap());
+        assert_eq!(book.cfi.as_deref(), Some("reading-position"));
+        assert_eq!(book.tag_ids, [store.lock_state().unwrap().library.tags[0].id.clone()]);
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn completed_imports_survive_a_failed_batch_write_and_can_be_flushed_later() {
+    let root = temp_root("flow-reader-import-publish-failure");
+    let source = root.join("replace.epub");
+    let other = root.join("other.epub");
+    write_minimal_epub_file(&source, "Replacement", "new");
+    write_minimal_epub_file(&other, "Other", "other");
+    let mut book = test_library_book(BookSourceFormat::Epub);
+    book.source_path = source.clone();
+    let storage = test_storage_with_book(&root, book);
+    let original = storage.book_dir("book").join(BOOK_FILE);
+    write_minimal_epub_file(&original, "Original", "old");
+    let library = library_path(&root).unwrap();
+    let block = library.clone();
+    let progress = tauri::ipc::Channel::new(move |_| {
+        fs::create_dir_all(&block).unwrap();
+        Ok(())
+    });
+    let result = import_epub_paths_impl(
+        &storage,
+        &TaskService::default(),
+        vec![path_to_client_string(&source), path_to_client_string(&other)],
+        Some(progress),
+    );
+    assert!(result.unwrap().library_save_failed);
+    assert_eq!(fs::read(original).unwrap(), fs::read(&source).unwrap());
+    let other_id = id_from_hash(&hash_file(&other).unwrap());
+    assert!(storage.library_book(&other_id).is_ok());
+    fs::remove_dir(library).unwrap();
+    storage.flush_content_dirty().unwrap();
+    let disk = test_storage_from_disk(&root);
+    assert_eq!(
+        disk.library_book("book").unwrap().source_hash,
+        hash_file(&source).unwrap()
+    );
+    assert!(disk.library_book(&other_id).is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failed_import_record_is_not_published_with_other_successful_books() {
+    for ext in ["epub", "txt"] {
+        let root = temp_root("flow-reader-import-state-error");
+        let storage = test_storage_with_books(&root, Vec::new());
+        let tasks = TaskService::default();
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join(format!("old.{ext}"));
+        let other = root.join(format!("other.{ext}"));
+        let write = |path: &Path, text: &str| {
+            if ext == "epub" {
+                write_minimal_epub_file(path, text, text);
+            } else {
+                fs::write(path, text).unwrap();
+            }
+        };
+        let import = |paths: Vec<&Path>| {
+            let paths = paths.into_iter().map(path_to_client_string).collect::<Vec<_>>();
+            if ext == "epub" {
+                import_epub_paths_impl(&storage, &tasks, paths, None).unwrap()
+            } else {
+                let selections = paths
+                    .into_iter()
+                    .map(|path| TextImportSelection {
+                        path,
+                        encoding: None,
+                        title: None,
+                        creator: None,
+                    })
+                    .collect();
+                super::commands::import_text_paths_impl(&storage, &tasks, selections, None, None, None).unwrap()
+            }
+        };
+        write(&source, "Original");
+        let original = import(vec![&source]).books.pop().unwrap();
+        let dir = storage.book_dir(&original.id);
+        fs::write(dir.join(STATE_FILE), b"{").unwrap();
+        write(&source, "Replacement");
+        write(&other, "Independent");
+        let result = import(vec![&source, &other]);
+        assert_eq!((result.books.len(), result.failures.len()), (1, 1));
+        let disk = test_storage_from_disk(&root);
+        assert!(disk.library_book(&result.books[0].id).is_ok());
+        let file = dir.join(if ext == "epub" { BOOK_FILE } else { SOURCE_TEXT_FILE });
+        for store in [&storage, &disk] {
+            let book = store.library_book(&original.id).unwrap();
+            assert_eq!(book.source_hash, hash_file(&file).unwrap(), "{ext}");
+            assert_eq!(book.source_revision, original.source_revision);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
 fn epub_import_command_returns_successes_when_later_source_fails() {
     let root = temp_root("flow-reader-epub-partial-import-test");
     let source = root.join("valid.epub");
@@ -2469,6 +2709,27 @@ fn archive_only_epub_text_replacement_is_not_supported() {
 }
 
 #[test]
+fn export_publishes_newly_detected_archive_access_only_with_the_export_record() {
+    let root = temp_root("flow-reader-export-detected-access");
+    let storage = test_storage_with_book(&root, test_library_book(BookSourceFormat::Epub));
+    write_minimal_epub_with_invalid_windows_entry(&storage.book_dir("book").join(BOOK_FILE));
+    let output = root.join("target.epub");
+    fs::create_dir(&output).unwrap();
+
+    assert!(export_book_impl(&storage, "book".into(), BookExportFormat::Epub, output.clone()).is_err());
+    assert!(storage.library_book("book").unwrap().editable);
+    assert!(!library_path(&root).unwrap().exists());
+
+    fs::remove_dir(&output).unwrap();
+    export_book_impl(&storage, "book".into(), BookExportFormat::Epub, output).unwrap();
+    let persisted = test_storage_from_disk(&root).library_book("book").unwrap();
+    assert_eq!(persisted.content_mode, BookContentMode::ArchiveOnly);
+    assert!(!persisted.editable);
+    assert_eq!(persisted.latest_export_revision, Some(1));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn archive_only_epub_export_copies_original_package_without_unpacking() {
     let root = temp_root("flow-reader-archive-export-test");
     let mut book = test_library_book(BookSourceFormat::Epub);
@@ -2501,13 +2762,13 @@ fn failed_flush_keeps_library_dirty_for_retry() {
     storage.mark_library_dirty();
 
     assert!(storage.flush_content_dirty().is_err());
-    assert!(storage.inner.dirty.lock().unwrap().library);
+    assert!(storage.lock_state().unwrap().library_dirty);
 
     fs::remove_dir(&path).unwrap();
     storage
         .flush_content_dirty()
         .expect("dirty library should be retryable");
-    assert!(!storage.inner.dirty.lock().unwrap().library);
+    assert!(!storage.lock_state().unwrap().library_dirty);
     assert!(path.is_file());
 
     let _ = fs::remove_dir_all(root);
@@ -2674,7 +2935,7 @@ fn book_state_checkpoint_flushes_the_unified_book_aggregate() {
     assert_eq!(persisted_library_book.content_edited_at, Some(150));
     assert_eq!(persisted_library_book.updated_at, Some(250));
     assert_eq!(persisted_library_book.last_read_at, Some(350));
-    assert!(!storage.inner.dirty.lock().unwrap().library);
+    assert!(!storage.lock_state().unwrap().library_dirty);
 
     persist_book_states_and_flush(
         &storage,
@@ -2693,7 +2954,7 @@ fn book_state_checkpoint_flushes_the_unified_book_aggregate() {
     )
     .unwrap();
 
-    assert!(!storage.inner.dirty.lock().unwrap().library);
+    assert!(!storage.lock_state().unwrap().library_dirty);
     let library_after_external_checkpoint: Library =
         serde_json::from_slice(&fs::read(library_path(&root).unwrap()).unwrap()).unwrap();
     let persisted_external_book = library_after_external_checkpoint
@@ -4427,6 +4688,30 @@ fn writes_splice_txt_source_update_without_losing_tail() {
 }
 
 #[test]
+fn completed_export_survives_a_failed_library_write() {
+    let root = temp_root("flow-reader-export-commit-error");
+    let storage = test_storage_with_book(&root, test_library_book(BookSourceFormat::Txt));
+    let dir = storage.book_dir("book");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(SOURCE_TEXT_FILE), "current").unwrap();
+    fs::create_dir(library_path(&root).unwrap()).unwrap();
+    for previous in [Some("previous"), None] {
+        let output = root.join("export.txt");
+        if let Some(previous) = previous {
+            fs::write(&output, previous).unwrap();
+        }
+        let record = export_book_impl(&storage, "book".into(), BookExportFormat::Txt, output.clone()).unwrap();
+        assert!(record.is_none());
+        assert_eq!(fs::read_to_string(&output).unwrap(), "current");
+        assert_eq!(storage.library_book("book").unwrap().latest_export_revision, None);
+        if previous.is_some() {
+            fs::remove_file(output).unwrap();
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn book_exports_replace_only_the_destination_and_preserve_files_on_failure() {
     let root = temp_root("flow-reader-export-safety");
     for kind in ["txt", "epub-copy", "epub-rebuild", "epub-reuse"] {
@@ -5176,6 +5461,54 @@ fn referenced_mode_switch_writes_only_the_defined_source_path_and_preserves_edit
     assert!(!source.exists());
 
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn rejected_mode_switch_does_not_reuse_the_uncommitted_unpack_on_retry() {
+    let root = temp_root("flow-reader-rejected-enable");
+    let mut book = test_library_book(BookSourceFormat::Epub);
+    book.editable = false;
+    let storage = test_storage_with_book(&root, book);
+    let dir = storage.book_dir("book");
+    let source = dir.join(BOOK_FILE);
+    write_minimal_epub_file(&source, "Book", "first body");
+    let path = library_path(&root).unwrap();
+    fs::create_dir(&path).unwrap();
+    let tasks = TaskService::default();
+    assert!(switch_book_content_mode_impl(&storage, &tasks, "book".into(), true, None).is_err());
+    assert!(!storage.library_book("book").unwrap().editable);
+
+    fs::remove_dir(path).unwrap();
+    write_minimal_epub_file(&source, "Book", "current body");
+    switch_book_content_mode_impl(&storage, &tasks, "book".into(), true, None).unwrap();
+    let body = fs::read_to_string(dir.join(UNPACKED_DIR).join("OEBPS/chapter.xhtml")).unwrap();
+    assert!(body.contains("current body"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn mode_switch_with_unreadable_state_keeps_the_previous_publication() {
+    let root = temp_root("flow-reader-mode-state-error");
+    let storage = test_storage_with_book(&root, test_library_book(BookSourceFormat::Epub));
+    let dir = storage.book_dir("book");
+    write_minimal_unpacked_package(&dir.join(UNPACKED_DIR), "working copy");
+    fs::write(dir.join(STATE_FILE), b"{").unwrap();
+    storage.mark_library_dirty();
+    storage.flush_content_dirty().unwrap();
+
+    let result = switch_book_content_mode_impl(
+        &storage,
+        &TaskService::default(),
+        "book".into(),
+        false,
+        Some(BookModeSwitchResolution::Overwrite),
+    );
+    assert!(result.is_err());
+    assert!(storage.library_book("book").unwrap().editable);
+    assert!(test_storage_from_disk(&root).library_book("book").unwrap().editable);
+    assert!(dir.join(UNPACKED_DIR).join("OEBPS/content.opf").exists());
+    assert!(!dir.join(BOOK_FILE).exists());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

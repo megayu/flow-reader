@@ -2,6 +2,8 @@ use super::*;
 
 pub(super) struct StorageState {
     pub(super) library: Library,
+    pub(super) library_dirty: bool,
+    pub(super) settings_dirty: bool,
     pub(super) settings: Value,
     pub(super) text_import_rules: TextImportRulesInput,
 }
@@ -11,37 +13,82 @@ impl StorageState {
         let text_import_rules = settings::text_import_rules_from_settings(&settings);
         Self {
             library,
+            library_dirty: false,
+            settings_dirty: false,
             settings,
             text_import_rules,
         }
     }
 }
 
-#[derive(Default)]
-pub(super) struct DirtyState {
-    pub(super) library: bool,
-    pub(super) settings: bool,
+// All mutations take the writer before touching live state. Reads can continue
+// against the last published library while a candidate is being saved.
+pub(super) struct StorageWriter<'a> {
+    storage: &'a AppStorage,
+    _guard: std::sync::MutexGuard<'a, ()>,
+}
+
+impl StorageWriter<'_> {
+    pub(super) fn state(&self) -> Result<std::sync::MutexGuard<'_, StorageState>, String> {
+        self.storage.lock_state_mut()
+    }
+
+    pub(super) fn commit<T>(&mut self, prepare: impl FnOnce(&mut Library) -> Result<T, String>) -> Result<T, String> {
+        self.commit_if_changed(|library| prepare(library).map(|result| (result, true)))
+    }
+
+    pub(super) fn commit_if_changed<T>(
+        &mut self,
+        prepare: impl FnOnce(&mut Library) -> Result<(T, bool), String>,
+    ) -> Result<T, String> {
+        let mut next = self.state()?.library.clone();
+        let (result, changed) = prepare(&mut next)?;
+        if changed {
+            write_json(&library_path(self.storage.root())?, &next)?;
+            // The file has already been replaced. Publish before releasing the writer.
+            let mut state = self
+                .storage
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            std::mem::swap(&mut state.library, &mut next);
+            state.library_dirty = false;
+        }
+        Ok(result)
+    }
 }
 
 impl AppStorage {
+    pub(super) fn lock_state(&self) -> Result<impl std::ops::Deref<Target = StorageState> + '_, String> {
+        self.lock_state_mut()
+    }
+
+    fn lock_state_mut(&self) -> Result<std::sync::MutexGuard<'_, StorageState>, String> {
+        self.inner
+            .state
+            .lock()
+            .map_err(|_| "storage state lock poisoned".to_string())
+    }
+
+    pub(super) fn writer(&self) -> Result<StorageWriter<'_>, String> {
+        let guard = self
+            .inner
+            .write_lock
+            .lock()
+            .map_err(|_| "storage write lock poisoned".to_string())?;
+        Ok(StorageWriter {
+            storage: self,
+            _guard: guard,
+        })
+    }
+
     pub fn flush_for_exit(&self) {
         if let Err(error) = self.flush_all_derived_caches() {
             eprintln!("Failed to flush derived book caches: {error}");
         }
         if let Err(error) = self.flush_all_dirty() {
             eprintln!("Failed to flush app storage: {error}");
-        }
-    }
-
-    pub(super) fn mark_library_dirty(&self) {
-        if let Ok(mut dirty) = self.inner.dirty.lock() {
-            dirty.library = true;
-        }
-    }
-
-    pub(super) fn mark_settings_dirty(&self) {
-        if let Ok(mut dirty) = self.inner.dirty.lock() {
-            dirty.settings = true;
         }
     }
 
@@ -58,61 +105,22 @@ impl AppStorage {
     }
 
     fn flush_selected_dirty(&self, flush_library: bool, flush_settings: bool) -> Result<(), String> {
-        let _flush_guard = self
-            .inner
-            .flush_lock
-            .lock()
-            .map_err(|_| "storage flush lock poisoned".to_string())?;
-        let dirty = {
-            let mut dirty = self
-                .inner
-                .dirty
-                .lock()
-                .map_err(|_| "storage dirty lock poisoned".to_string())?;
-            let snapshot = DirtyState {
-                library: flush_library && dirty.library,
-                settings: flush_settings && dirty.settings,
-            };
-            if flush_library {
-                dirty.library = false;
-            }
-            if flush_settings {
-                dirty.settings = false;
-            }
-            snapshot
+        let writer = self.writer()?;
+        let (library, settings) = {
+            let state = writer.state()?;
+            (
+                (flush_library && state.library_dirty).then(|| state.library.clone()),
+                (flush_settings && state.settings_dirty).then(|| state.settings.clone()),
+            )
         };
-
-        if !dirty.library && !dirty.settings {
-            return Ok(());
+        if let Some(library) = library {
+            write_json(&library_path(self.root())?, &library)?;
+            writer.state()?.library_dirty = false;
         }
-
-        let result = (|| {
-            let (library, settings) = {
-                let state = self.lock_state()?;
-                let library = dirty.library.then(|| clone_library(&state.library));
-                let settings = dirty.settings.then(|| state.settings.clone());
-                (library, settings)
-            };
-
-            if let Some(library) = library {
-                write_json(&library_path(self.root())?, &library)?;
-            }
-            if let Some(settings) = settings {
-                write_json(&settings_path(self.root())?, &settings)?;
-            }
-            Ok(())
-        })();
-
-        if result.is_err() {
-            let mut current = self
-                .inner
-                .dirty
-                .lock()
-                .map_err(|_| "storage dirty lock poisoned while restoring failed flush".to_string())?;
-            current.library |= dirty.library;
-            current.settings |= dirty.settings;
+        if let Some(settings) = settings {
+            write_json(&settings_path(self.root())?, &settings)?;
+            writer.state()?.settings_dirty = false;
         }
-
-        result
+        Ok(())
     }
 }

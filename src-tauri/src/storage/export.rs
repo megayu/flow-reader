@@ -254,87 +254,68 @@ pub(super) fn export_book_impl(
     format: BookExportFormat,
     output_path: PathBuf,
 ) -> Result<Option<BookRecord>, String> {
-    let initial_book = storage.library_book(&id)?;
-    let exported_revision = current_book_revision(&initial_book);
-    let source_format = initial_book.source_format;
-    let content_mode = inspect_and_store_book_content_access(storage, &initial_book)?;
-    let book_dir = storage.book_dir(&id);
-
-    match format {
-        BookExportFormat::Epub => {
-            let unpacked_dir = book_dir.join(UNPACKED_DIR);
-            match source_format {
-                BookSourceFormat::Epub
-                    if !initial_book.editable
-                        || content_mode == BookContentMode::ArchiveOnly
-                        || !unpacked_dir.exists() =>
-                {
-                    let book_path = available_book_source_path(storage, &initial_book)?;
-                    if let Some(parent) = output_path.parent() {
-                        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-                    }
-                    if !same_source_path(&book_path, &output_path) {
-                        crate::atomic_file::copy_file(&book_path, &output_path)?;
-                    }
-                }
-                BookSourceFormat::Epub => {
-                    let original_epub = available_book_source_path(storage, &initial_book).ok();
-                    if let Some(book_path) = original_epub {
-                        write_epub_from_original_and_unpacked(&book_path, &unpacked_dir, &output_path)?;
-                    } else {
-                        write_epub_from_unpacked_dir(&unpacked_dir, &output_path, None)?;
-                    }
-                }
-                BookSourceFormat::Txt => {
-                    if !unpacked_dir.exists() {
-                        materialize_library_text_publication(storage, &initial_book)?;
-                    }
-                    write_epub_from_unpacked_dir(&unpacked_dir, &output_path, Some(TXT_EPUB_DEFLATE_LEVEL))?;
-                }
-            }
-        }
+    let initial = storage.library_book(&id)?;
+    let content_mode = inspect_book_content_access(storage, &initial)?;
+    let dir = storage.book_dir(&id);
+    let unpacked = dir.join(UNPACKED_DIR);
+    let text = dir.join(SOURCE_TEXT_FILE);
+    let copy_source = match format {
         BookExportFormat::Txt => {
-            if source_format != BookSourceFormat::Txt {
+            if initial.source_format != BookSourceFormat::Txt {
                 return Err("Only TXT imports can be exported as TXT".to_string());
             }
-            if initial_book.source_storage == SourceStorage::Referenced {
+            if initial.source_storage == SourceStorage::Referenced {
                 return Err("A referenced TXT can only be exported as EPUB".to_string());
             }
+            Some(text.clone())
+        }
+        BookExportFormat::Epub
+            if initial.source_format == BookSourceFormat::Epub
+                && (!initial.editable || content_mode == BookContentMode::ArchiveOnly || !unpacked.exists()) =>
+        {
+            Some(available_book_source_path(storage, &initial)?)
+        }
+        BookExportFormat::Epub => None,
+    };
+    if let Some(source) = copy_source {
+        if !same_source_path(&source, &output_path) {
             if let Some(parent) = output_path.parent() {
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
-            let source = book_dir.join(SOURCE_TEXT_FILE);
-            if !same_source_path(&source, &output_path) {
-                crate::atomic_file::copy_file(&source, &output_path)?;
-            }
+            crate::atomic_file::copy_file(&source, &output_path)?;
+        } else if !source.is_file() {
+            return Err("Book source is unavailable".to_string());
         }
+    } else if initial.source_format == BookSourceFormat::Txt {
+        if !unpacked.exists() {
+            materialize_library_text_publication(storage, &initial)?;
+        }
+        write_epub_from_unpacked_dir(&unpacked, &output_path, Some(TXT_EPUB_DEFLATE_LEVEL))?;
+    } else if let Ok(source) = available_book_source_path(storage, &initial) {
+        write_epub_from_original_and_unpacked(&source, &unpacked, &output_path)?;
+    } else {
+        write_epub_from_unpacked_dir(&unpacked, &output_path, None)?;
     }
 
-    let exported_hash = match source_format {
-        BookSourceFormat::Epub => Some(hash_file(&output_path)?),
-        BookSourceFormat::Txt if initial_book.source_storage == SourceStorage::Managed => {
-            Some(hash_file(&book_dir.join(SOURCE_TEXT_FILE))?)
-        }
-        BookSourceFormat::Txt => None,
-    };
-
-    let book = {
-        let mut state = storage.lock_state()?;
-        let Some(book) = state
-            .library
-            .books
-            .iter_mut()
-            .find(|book| book.id == id && book.scope == BookScope::Library)
-        else {
-            return Ok(None);
+    // The output is complete. A missing record tells the client to keep the previous export badge.
+    let record = (|| {
+        let hash = match initial.source_format {
+            BookSourceFormat::Epub => Some(hash_file(&output_path)?),
+            BookSourceFormat::Txt if initial.source_storage == SourceStorage::Managed => Some(hash_file(&text)?),
+            BookSourceFormat::Txt => None,
         };
-        book.source_format = source_format;
-        mark_book_exported(book, exported_revision, exported_hash);
-        book.clone()
-    };
-
-    storage.mark_library_dirty();
-    storage.flush_content_dirty()?;
-
-    storage.compose_book(&book).map(Some)
+        storage.writer()?.commit(|library| {
+            let book = library
+                .books
+                .iter_mut()
+                .find(|book| book.id == id && book.scope == BookScope::Library)
+                .ok_or_else(|| "Book not found".to_string())?;
+            apply_content_access(book, content_mode);
+            mark_book_exported(book, current_book_revision(&initial), hash);
+            storage.compose_book(book)
+        })
+    })();
+    Ok(record
+        .inspect_err(|error| eprintln!("Failed to record export for {id}: {error}"))
+        .ok())
 }

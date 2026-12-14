@@ -14,10 +14,11 @@ export function useBookImportNotifications() {
       const imported = result.books.length
       const failed = result.failures.length
       const skipped = result.skipped.length
-      if (imported === 0 && failed === 0 && skipped === 0) return
+      if (imported === 0 && failed === 0 && skipped === 0 && !result.librarySaveFailed) return
 
       notify({
-        autoCloseMs: failed > 0 || skipped > 0 ? false : undefined,
+        autoCloseMs: failed > 0 || skipped > 0 || result.librarySaveFailed ? false : undefined,
+        description: result.librarySaveFailed ? t('import.result.unsaved') : undefined,
         items:
           failed > 0 || skipped > 0
             ? [
@@ -26,7 +27,7 @@ export function useBookImportNotifications() {
               ]
             : undefined,
         title: t('import.result.summary', imported, failed, skipped),
-        type: failed > 0 ? 'error' : skipped > 0 ? 'warning' : 'success',
+        type: failed > 0 ? 'error' : skipped > 0 || result.librarySaveFailed ? 'warning' : 'success',
       })
     },
     [notify, t],

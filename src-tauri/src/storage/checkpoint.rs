@@ -58,7 +58,8 @@ pub(super) fn apply_book_state_checkpoints(
         return Ok(());
     }
 
-    let mut state = storage.lock_state()?;
+    let writer = storage.writer()?;
+    let state = writer.state()?;
     let mut seen = HashSet::with_capacity(books.len());
     let mut resolved = Vec::with_capacity(books.len());
 
@@ -76,13 +77,16 @@ pub(super) fn apply_book_state_checkpoints(
             .iter()
             .position(|book| book.id == checkpoint.id)
             .ok_or_else(|| format!("Book not found: {}", checkpoint.id))?;
-        resolved.push(index);
+        let book = &state.library.books[index];
+        resolved.push((
+            index,
+            book.updated_at.max(checkpoint.state_updated_at),
+            book.last_read_at.max(checkpoint.last_read_at),
+        ));
     }
+    drop(state);
 
-    for (checkpoint, index) in books.into_iter().zip(resolved) {
-        let book = &mut state.library.books[index];
-        let updated_at = book.updated_at.max(checkpoint.state_updated_at);
-        let last_read_at = book.last_read_at.max(checkpoint.last_read_at);
+    for (checkpoint, (index, updated_at, last_read_at)) in books.into_iter().zip(resolved) {
         storage.write_book_state(
             &checkpoint.id,
             &BookState {
@@ -97,11 +101,13 @@ pub(super) fn apply_book_state_checkpoints(
             },
         )?;
         // Publish each summary only after its state commits. A later book may fail.
+        let mut state = writer.state()?;
+        let book = &mut state.library.books[index];
         book.cfi = checkpoint.state.cfi;
         book.percentage = checkpoint.state.percentage;
         book.updated_at = updated_at;
         book.last_read_at = last_read_at;
-        storage.mark_library_dirty();
+        state.library_dirty = true;
     }
     Ok(())
 }

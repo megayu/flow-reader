@@ -122,12 +122,15 @@ pub(super) fn clear_book_caches_impl(
         }
     }
 
-    let mut completed = 0;
-    let mut restored_source_ids = Vec::new();
-    let mut missing_external_ids = Vec::new();
-    for (book_index, book) in all_books.into_iter().enumerate() {
-        let id = book.id;
-        let restored_source = tasks.run_book_exclusive(&id, TaskPriority::Critical, || {
+    let mut files = Vec::new();
+    let mut permits = Vec::new();
+    let mut reported = 0;
+    let result = (|| {
+        let mut restored = HashMap::new();
+        let mut missing_external_ids = Vec::new();
+        for (book_index, book) in all_books.into_iter().enumerate() {
+            let id = book.id;
+            let permit = tasks.acquire_book(&id, TaskPriority::Critical)?;
             // The import lock keeps vector positions stable across this batch.
             let book = storage
                 .lock_state()?
@@ -140,8 +143,9 @@ pub(super) fn clear_book_caches_impl(
             if book.scope == BookScope::External {
                 match fs::metadata(&book.source_path) {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        missing_external_ids.push(id.clone());
-                        return Ok(false);
+                        missing_external_ids.push(id);
+                        permits.push(permit);
+                        continue;
                     }
                     Err(error) => return Err(error.to_string()),
                     Ok(_) => {}
@@ -182,11 +186,15 @@ pub(super) fn clear_book_caches_impl(
                 remove_book_derived_cache_files(storage, &id)?;
             }
             if !preserve_unpacked {
-                if let Some((source_path, _, _, true)) = source_restorations.get(&id) {
-                    fs::copy(source_path, storage.book_dir(&id).join(SOURCE_TEXT_FILE))
-                        .map_err(|error| error.to_string())?;
-                }
-                if book.scope == BookScope::External {
+                if let Some((source_path, size, hash, managed_text)) = source_restorations.remove(&id) {
+                    permits.push(permit);
+                    files.push(BookFileTransaction::begin_working_copy(storage, &id, managed_text)?);
+                    if managed_text {
+                        fs::copy(source_path, storage.book_dir(&id).join(SOURCE_TEXT_FILE))
+                            .map_err(|error| error.to_string())?;
+                    }
+                    restored.insert(id, (hash, size));
+                } else if book.scope == BookScope::External {
                     cleanup_external_book_heavy_files(storage, &id)?;
                 } else {
                     let unpacked = storage.book_dir(&id).join(UNPACKED_DIR);
@@ -195,82 +203,56 @@ pub(super) fn clear_book_caches_impl(
                     }
                 }
             }
-            let restored = !preserve_unpacked && source_restorations.contains_key(&id);
-            if restored {
-                let (_, size, hash, _) = &source_restorations[&id];
-                let mut state = storage.lock_state()?;
-                let book = state
-                    .library
-                    .books
-                    .get_mut(book_index)
-                    .filter(|book| book.id == id)
-                    .ok_or_else(|| "Book not found after cache clear".to_string())?;
-                adopt_book_source_fields(book, hash.clone(), *size)?;
-                book.updated_at = Some(now_ms());
-                drop(state);
-                storage.mark_library_dirty();
+            drop(_flush_guard);
+            // Report a completed prefix only after its working copies are committed.
+            if permits.is_empty() && book_index + 1 < total {
+                reported = book_index + 1;
+                report_progress(reported, total);
             }
-            Ok(restored)
-        })?;
-        if restored_source {
-            restored_source_ids.push(id);
         }
-        completed += 1;
-        if completed < total {
-            report_progress(completed, total);
+
+        if restored.is_empty() && missing_external_ids.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
         }
+        let _flush_guard = storage
+            .inner
+            .derived_cache_flush_lock
+            .lock()
+            .map_err(|_| "derived cache flush lock poisoned".to_string())?;
+        commit_book_cleanup(storage, &missing_external_ids, BookScope::External, restored)
+    })();
+    let (pending, books) = BookFileTransaction::finish(files, result)?;
+    drop(permits);
+    enqueue_pending_delete_cleanup(tasks, pending);
+    for completed in reported + 1..=total {
+        report_progress(completed, total);
     }
-
-    if !missing_external_ids.is_empty() {
-        let pending_deletes = tasks.run_books_exclusive(&missing_external_ids, TaskPriority::Critical, || {
-            let _flush_guard = storage
-                .inner
-                .derived_cache_flush_lock
-                .lock()
-                .map_err(|_| "derived cache flush lock poisoned".to_string())?;
-            rename_books_in_scope_for_deletion(storage, &missing_external_ids, BookScope::External)
-        })?;
-        storage.flush_content_dirty()?;
-        enqueue_pending_delete_cleanup(tasks, pending_deletes);
-    }
-
-    if restored_source_ids.is_empty() {
-        report_progress(total, total);
-        return Ok(Vec::new());
-    }
-
-    storage.flush_content_dirty()?;
-
-    let updated_books = restored_source_ids
-        .into_iter()
-        .map(|id| commands::get_book_impl(storage, id)?.ok_or_else(|| "Book not found after cache clear".to_string()))
-        .collect::<Result<Vec<_>, String>>()?;
-    report_progress(total, total);
-    Ok(updated_books)
+    Ok(books)
 }
 
 pub(super) fn rename_books_for_deletion(storage: &AppStorage, ids: &[String]) -> Result<Vec<PathBuf>, String> {
-    rename_books_in_scope_for_deletion(storage, ids, BookScope::Library)
+    commit_book_cleanup(storage, ids, BookScope::Library, HashMap::new()).map(|(paths, _)| paths)
 }
 
-fn rename_books_in_scope_for_deletion(
+fn commit_book_cleanup(
     storage: &AppStorage,
     ids: &[String],
     scope: BookScope,
-) -> Result<Vec<PathBuf>, String> {
+    mut restored: HashMap<String, (String, u64)>,
+) -> Result<(Vec<PathBuf>, Vec<BookRecord>), String> {
     let ids = ids.iter().filter(|id| !id.is_empty()).cloned().collect::<HashSet<_>>();
-
-    if ids.is_empty() {
-        return Ok(Vec::new());
+    if ids.is_empty() && restored.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
     }
     if ids.iter().any(|id| !is_valid_book_storage_id(id)) {
         return Err("Invalid book id".to_string());
     }
 
-    {
-        let state = storage.lock_state()?;
-        if state
-            .library
+    let mut updated = Vec::with_capacity(restored.len());
+    let mut renamed_books = Vec::new();
+    let mut writer = storage.writer()?;
+    let result = writer.commit(|library| {
+        if library
             .books
             .iter()
             .filter(|book| book.scope == scope && ids.contains(&book.id))
@@ -279,63 +261,64 @@ fn rename_books_in_scope_for_deletion(
         {
             return Err("Book not found".to_string());
         }
-    }
+        for book in &mut library.books {
+            if let Some((hash, size)) = restored.remove(&book.id) {
+                adopt_book_source_fields(book, hash, size)?;
+                book.updated_at = book.updated_at.max(Some(now_ms()));
+                updated.push(storage.compose_book(book)?);
+            }
+        }
+        if !restored.is_empty() {
+            return Err("Book not found after cache clear".to_string());
+        }
+        let mut deleted_authors = HashSet::new();
+        library.books.retain(|book| {
+            if !ids.contains(&book.id) {
+                return true;
+            }
+            if book.scope == BookScope::Library
+                && let Some(author) = library_book_author(book)
+            {
+                deleted_authors.insert(author);
+            }
+            false
+        });
+        for author in library
+            .books
+            .iter()
+            .filter(|book| book.scope == BookScope::Library)
+            .filter_map(library_book_author)
+        {
+            deleted_authors.remove(&author);
+        }
+        library.pins.authors.retain(|author| !deleted_authors.contains(author));
 
-    let mut renamed_books = Vec::new();
+        for id in &ids {
+            if let Some(path) = rename_path_for_deletion(&storage.book_dir(id))
+                .map_err(|error| format!("Failed to prepare book '{id}' for deletion: {error}"))?
+            {
+                renamed_books.push((id, path));
+            }
+        }
+        Ok(())
+    });
+    if let Err(mut error) = result {
+        for (id, path) in renamed_books.iter().rev() {
+            if let Err(restore) = fs::rename(path, storage.book_dir(id)) {
+                error.push_str(&format!(
+                    "; failed to restore '{id}' from {}: {restore}",
+                    path.display()
+                ));
+            }
+        }
+        return Err(error);
+    }
+    drop(writer);
     for id in &ids {
         storage.release_archive_resource(id);
         storage.remove_derived_memory_caches(id);
-        match rename_path_for_deletion(&storage.book_dir(id)) {
-            Ok(Some(path)) => renamed_books.push((id.clone(), path)),
-            Ok(None) => {}
-            Err(error) => {
-                restore_renamed_book_directories(storage, &renamed_books);
-                return Err(format!("Failed to prepare book '{id}' for deletion: {error}"));
-            }
-        }
     }
-
-    {
-        let mut state = storage.inner.state.lock().map_err(|error| {
-            restore_renamed_book_directories(storage, &renamed_books);
-            format!("storage state lock poisoned: {error}")
-        })?;
-        let deleted_authors = state
-            .library
-            .books
-            .iter()
-            .filter(|book| book.scope == BookScope::Library && ids.contains(&book.id))
-            .filter_map(library_book_author)
-            .collect::<HashSet<_>>();
-        state.library.books.retain(|book| !ids.contains(&book.id));
-        for author in deleted_authors {
-            if !state.library.pins.authors.contains(&author) {
-                continue;
-            }
-            if !state
-                .library
-                .books
-                .iter()
-                .filter(|book| book.scope == BookScope::Library)
-                .filter_map(library_book_author)
-                .any(|candidate| candidate == author)
-            {
-                state.library.pins.authors.retain(|candidate| candidate != &author);
-            }
-        }
-    }
-    storage.mark_library_dirty();
-
-    Ok(renamed_books.into_iter().map(|(_, path)| path).collect())
-}
-
-fn restore_renamed_book_directories(storage: &AppStorage, renamed_books: &[(String, PathBuf)]) {
-    for (id, renamed_path) in renamed_books.iter().rev() {
-        let original_path = storage.book_dir(id);
-        if let Err(error) = fs::rename(renamed_path, original_path) {
-            eprintln!("Failed to restore book directory after deferred-delete rename failure: {error}");
-        }
-    }
+    Ok((renamed_books.into_iter().map(|(_, path)| path).collect(), updated))
 }
 
 pub(super) fn rename_path_for_deletion(path: &Path) -> Result<Option<PathBuf>, String> {
@@ -406,7 +389,7 @@ pub(super) fn recover_pending_delete_paths(storage: &AppStorage) -> Result<Vec<P
         return Ok(Vec::new());
     }
 
-    // Memory can contain an unflushed deletion. Missing/invalid disk state proves nothing.
+    // A directory may have moved just before an interrupted library commit.
     // Unlike normal loading, recovery requires an explicit books list as commit evidence.
     #[derive(Deserialize)]
     struct PersistedLibrary {
@@ -555,7 +538,6 @@ pub(super) fn delete_books_impl(storage: &AppStorage, tasks: &TaskService, ids: 
         rename_books_for_deletion(storage, &ids)
     })?;
     let pending_delete_count = pending_deletes.len();
-    storage.flush_content_dirty()?;
     enqueue_pending_delete_cleanup(tasks, pending_deletes);
     let mut fields = vec![
         ("sources", source_count.to_string()),

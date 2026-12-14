@@ -178,6 +178,7 @@
   "image_preview.zoom_out": "Uitzoomen",
 
   "import.result.summary": "{1} geïmporteerd, {2} mislukt, {3} overgeslagen",
+  "import.result.unsaved": "De bibliotheek kon niet worden opgeslagen. Mogelijk moet u de boeken na een herstart opnieuw importeren.",
   "import.title.progress": "Boeken importeren",
 
   "language.title": "Taal",

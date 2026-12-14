@@ -1,4 +1,4 @@
-//! Shared lookup, file transaction, and deferred-cleanup support for book imports.
+//! Import identity, per-book publication, and file replacement.
 
 use super::*;
 
@@ -9,6 +9,7 @@ pub(super) fn eager_import_materialization_enabled() -> bool {
         .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
+#[derive(Default)]
 pub(super) struct BookImportLookupIndex {
     source_paths: HashMap<String, usize>,
     hashes: HashMap<String, usize>,
@@ -104,10 +105,6 @@ impl BookImportLookupIndex {
             .filter(|index| books[*index].scope == BookScope::Library)
     }
 
-    pub(super) fn contains_id(&self, id: &str) -> bool {
-        self.ids.contains_key(id)
-    }
-
     pub(super) fn export_hash_index(&self, books: &[StoredBook], hash: &str) -> Option<usize> {
         let index = *self.export_hashes.get(hash)?;
         if latest_export_hash_for_import_identity(&books[index]) == Some(hash) {
@@ -124,7 +121,15 @@ impl BookImportLookupIndex {
         self.external_books.get(hash)
     }
 
+    pub(super) fn by_id<'a>(&'a self, books: &'a [StoredBook], id: &str) -> Option<&'a StoredBook> {
+        self.ids.get(id).map(|&index| &books[index])
+    }
+
     pub(super) fn remember(&mut self, index: usize, book: &StoredBook) {
+        self.ids.entry(book.id.clone()).or_insert(index);
+        if self.book_keys.len() <= index {
+            self.book_keys.resize_with(index + 1, || None);
+        }
         if book.scope != BookScope::Library {
             return;
         }
@@ -180,15 +185,11 @@ impl BookImportLookupIndex {
                 .and_modify(|stored| *stored = (*stored).min(index))
                 .or_insert(index);
         }
-        self.ids.entry(book.id.clone()).or_insert(index);
         let keys = LibraryBookLookupKeys {
             source_path,
             hash,
             export_hash,
         };
-        if self.book_keys.len() <= index {
-            self.book_keys.resize_with(index + 1, || None);
-        }
         self.book_keys[index] = Some(keys);
     }
 }
@@ -202,14 +203,14 @@ pub(super) enum ExistingBookImport {
 }
 
 pub(super) fn existing_book_import(
-    index: &BookImportLookupIndex,
+    lookup: &BookImportLookupIndex,
     books: &[StoredBook],
     source_path: &Path,
     hash: &str,
 ) -> Option<ExistingBookImport> {
-    let source_path_index = index.source_path_index(source_path);
-    let identity_index = index.hash_index(hash).or_else(|| index.id_index(books, hash));
-    let export_identity_index = index.export_hash_index(books, hash);
+    let source_path_index = lookup.source_path_index(source_path);
+    let identity_index = lookup.hash_index(hash).or_else(|| lookup.id_index(books, hash));
+    let export_identity_index = lookup.export_hash_index(books, hash);
     if let Some(index) = source_path_index {
         let book = &books[index];
         return Some(
@@ -263,34 +264,55 @@ pub(super) fn same_content_book(existing: &StoredBook, name: &str, size: u64, so
     book
 }
 
-// The caller holds the storage state lock and owns record composition and lookup update ordering.
-pub(super) fn commit_imported_book_record(
-    books: &mut Vec<StoredBook>,
-    book: &mut StoredBook,
-    is_new: bool,
-    import_index: &BookImportLookupIndex,
-) -> Result<usize, String> {
-    if is_new {
-        if import_index.contains_id(&book.id)
-            || existing_book_import(import_index, books, &book.source_path, &book.source_hash).is_some()
-        {
-            return Err("Library changed while the book was being imported".to_string());
+impl BookImportLookupIndex {
+    pub(super) fn publish_book(
+        &mut self,
+        storage: &AppStorage,
+        mut book: StoredBook,
+        expected_scope: Option<BookScope>,
+    ) -> Result<BookRecord, String> {
+        let writer = storage.writer()?;
+        let state = writer.state()?;
+        let books = &state.library.books;
+        let index = match self.ids.get(&book.id).copied() {
+            Some(i) if Some(books[i].scope) == expected_scope => {
+                let current = &books[i];
+                if book.scope == BookScope::External {
+                    let mut updated = current.clone();
+                    updated.name = book.name;
+                    updated.size = book.size;
+                    updated.source_path = book.source_path;
+                    updated.last_read_at = book.last_read_at.max(current.last_read_at);
+                    book = updated;
+                } else {
+                    preserve_book_reading_state(&mut book, current);
+                }
+                i
+            }
+            None if expected_scope.is_none()
+                && (book.scope == BookScope::External
+                    || existing_book_import(self, books, &book.source_path, &book.source_hash).is_none()) =>
+            {
+                books.len()
+            }
+            _ => return Err("Library changed while the book was being imported".to_string()),
+        };
+        drop(state);
+        let record = storage.compose_book(&book)?;
+        self.remember(index, &book);
+        let mut state = writer.state()?;
+        let books = &mut state.library.books;
+        if index == books.len() {
+            books.push(book);
+        } else {
+            books[index] = book;
         }
-        books.push(book.clone());
-        return Ok(books.len() - 1);
+        state.library_dirty = true;
+        Ok(record)
     }
-
-    let stored_index = books
-        .iter()
-        .position(|stored| stored.id == book.id)
-        .ok_or_else(|| "Book was removed while it was being imported".to_string())?;
-    let stored = &mut books[stored_index];
-    preserve_book_reading_state(book, stored);
-    *stored = book.clone();
-    Ok(stored_index)
 }
 
-pub(super) fn preserve_book_reading_state(book: &mut StoredBook, current: &StoredBook) {
+fn preserve_book_reading_state(book: &mut StoredBook, current: &StoredBook) {
     book.reading_status = current.reading_status.clone();
     book.cfi = current.cfi.clone();
     book.percentage = current.percentage;
@@ -316,8 +338,8 @@ pub(super) fn import_work_path(root: &Path, prefix: &str, name: &str) -> PathBuf
     root.join(format!(".{prefix}-{}-{sequence}-{name}", std::process::id()))
 }
 
-pub(super) struct ImportFileTransaction {
-    scope: ImportFileScope,
+pub(super) struct BookFileTransaction {
+    scope: BookFileScope,
     book_dir: PathBuf,
     book_dir_existed: bool,
     backup_dir: PathBuf,
@@ -326,25 +348,40 @@ pub(super) struct ImportFileTransaction {
 }
 
 #[derive(Clone, Copy)]
-enum ImportFileScope {
+enum BookFileScope {
     Book,
     Cover,
+    WorkingCopy { managed_text: bool },
+    ManagedSource { cover: bool },
 }
 
-impl ImportFileScope {
+impl BookFileScope {
     fn targets(self, book_dir: &Path) -> io::Result<Vec<PathBuf>> {
-        let mut targets = Vec::new();
-        if matches!(self, Self::Book) {
-            targets.extend([BOOK_FILE, SOURCE_TEXT_FILE, UNPACKED_DIR].map(|name| book_dir.join(name)));
-        }
+        let mut targets = match self {
+            Self::WorkingCopy { managed_text } => {
+                let mut paths = vec![book_dir.join(UNPACKED_DIR)];
+                if managed_text {
+                    paths.push(book_dir.join(SOURCE_TEXT_FILE));
+                }
+                return Ok(paths);
+            }
+            Self::ManagedSource { cover: false } => return Ok(vec![book_dir.join(BOOK_FILE)]),
+            Self::ManagedSource { cover: true } => vec![book_dir.join(BOOK_FILE)],
+            Self::Cover => Vec::new(),
+            Self::Book => [BOOK_FILE, SOURCE_TEXT_FILE, UNPACKED_DIR]
+                .map(|name| book_dir.join(name))
+                .to_vec(),
+        };
         for entry in fs::read_dir(book_dir)? {
             let entry = entry?;
             let path = entry.path();
-            let included = match self {
-                Self::Cover => book_assets::is_cover_file(&path) && !entry.file_type()?.is_dir(),
-                Self::Book => entry.file_name().to_str().is_some_and(|name| {
-                    name.starts_with(&format!("{COVER_STEM}.")) || is_derived_cache_file_name(name)
-                }),
+            let included = if matches!(self, Self::Book) {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with(&format!("{COVER_STEM}.")) || is_derived_cache_file_name(name))
+            } else {
+                book_assets::is_cover_file(&path) && !entry.file_type()?.is_dir()
             };
             if included {
                 targets.push(path);
@@ -354,22 +391,28 @@ impl ImportFileScope {
     }
 }
 
-impl ImportFileTransaction {
+impl BookFileTransaction {
     pub(super) fn begin(storage: &AppStorage, id: &str) -> Result<Self, String> {
-        Self::begin_scoped(storage, id, ImportFileScope::Book)
+        Self::begin_scoped(storage, id, BookFileScope::Book)
     }
 
     pub(super) fn begin_cover(storage: &AppStorage, id: &str) -> Result<Self, String> {
-        Self::begin_scoped(storage, id, ImportFileScope::Cover)
+        Self::begin_scoped(storage, id, BookFileScope::Cover)
     }
 
-    fn begin_scoped(storage: &AppStorage, id: &str, scope: ImportFileScope) -> Result<Self, String> {
+    pub(super) fn begin_working_copy(storage: &AppStorage, id: &str, managed_text: bool) -> Result<Self, String> {
+        Self::begin_scoped(storage, id, BookFileScope::WorkingCopy { managed_text })
+    }
+
+    pub(super) fn begin_managed_source(storage: &AppStorage, id: &str, cover: bool) -> Result<Self, String> {
+        Self::begin_scoped(storage, id, BookFileScope::ManagedSource { cover })
+    }
+
+    fn begin_scoped(storage: &AppStorage, id: &str, scope: BookFileScope) -> Result<Self, String> {
         let book_dir = storage.book_dir(id);
         let book_dir_existed = book_dir.exists();
         fs::create_dir_all(&book_dir).map_err(|error| error.to_string())?;
-        let targets = scope.targets(&book_dir).map_err(|error| error.to_string())?;
         let backup_dir = import_work_path(&books_root(storage.root()), "import-backup", id);
-        fs::create_dir(&backup_dir).map_err(|error| error.to_string())?;
 
         let mut transaction = Self {
             scope,
@@ -379,6 +422,14 @@ impl ImportFileTransaction {
             moved: Vec::new(),
             prepared: false,
         };
+        if !book_dir_existed {
+            transaction.prepared = true;
+            return Ok(transaction);
+        }
+        let targets = scope
+            .targets(&transaction.book_dir)
+            .map_err(|error| error.to_string())?;
+        fs::create_dir(&transaction.backup_dir).map_err(|error| error.to_string())?;
         for target in targets {
             let Some(name) = target.file_name() else {
                 continue;
@@ -401,97 +452,133 @@ impl ImportFileTransaction {
         Ok(transaction)
     }
 
-    fn commit(self, pending_deletes: &mut Vec<PathBuf>) -> Result<(), String> {
-        if self.moved.is_empty() {
-            fs::remove_dir(self.backup_dir).map_err(|error| error.to_string())?;
-            return Ok(());
+    pub(super) fn finish<T>(files: Vec<Self>, result: Result<T, String>) -> Result<T, String> {
+        let value = match result {
+            Ok(value) => value,
+            Err(error) => return Err(Self::restore_all(files, error)),
+        };
+        for file in files {
+            file.discard_backup();
         }
+        Ok(value)
+    }
 
-        if let Some(path) = deletion::rename_path_for_deletion(&self.backup_dir)? {
-            pending_deletes.push(path);
+    fn discard_backup(self) {
+        if !self.book_dir_existed {
+            return;
         }
-        Ok(())
+        for (path, _) in self.moved {
+            if let Err(error) = remove_import_artifact(&path) {
+                eprintln!("Failed to clean up {}: {error}", path.display());
+            }
+        }
+        if let Err(error) = fs::remove_dir(&self.backup_dir) {
+            eprintln!("Failed to remove {}: {error}", self.backup_dir.display());
+        }
+    }
+
+    fn restore_all(files: Vec<Self>, mut error: String) -> String {
+        for file in files.into_iter().rev() {
+            if let Err(rollback) = file.rollback() {
+                error.push_str(&format!("; failed to restore book files: {rollback}"));
+            }
+        }
+        error
     }
 
     pub(super) fn rollback(self) -> Result<(), String> {
+        let mut errors = Vec::new();
         // Until preparation completes, paths not in `moved` still contain originals.
         if self.prepared {
             let current_targets = self.scope.targets(&self.book_dir).map_err(|error| {
                 format!(
-                    "Cannot inspect import output {}; backup retained at {}: {error}",
+                    "Cannot inspect {}; backup retained at {}: {error}",
                     self.book_dir.display(),
                     self.backup_dir.display()
                 )
             })?;
             for target in current_targets {
-                remove_import_artifact(&target).map_err(|error| {
-                    format!(
-                        "Cannot remove import output {}; backup retained at {}: {error}",
-                        target.display(),
-                        self.backup_dir.display()
-                    )
-                })?;
+                if let Err(error) = remove_import_artifact(&target) {
+                    errors.push(format!("Cannot remove {}: {error}", target.display()));
+                }
             }
         }
         for (backup, target) in self.moved {
-            fs::rename(&backup, &target).map_err(|error| {
-                format!(
-                    "Cannot restore {} to {}; remaining backup retained at {}: {error}",
+            if let Err(error) = fs::rename(&backup, &target) {
+                errors.push(format!(
+                    "Cannot restore {} to {}: {error}",
                     backup.display(),
-                    target.display(),
-                    self.backup_dir.display()
-                )
-            })?;
+                    target.display()
+                ));
+            }
         }
-        // Never recursively discard recovery material, including unexpected files.
-        fs::remove_dir(&self.backup_dir).map_err(|error| {
-            format!(
-                "Cannot remove restored backup directory {}: {error}",
+        if !errors.is_empty() {
+            return Err(format!(
+                "{}; backup retained at {}",
+                errors.join("; "),
                 self.backup_dir.display()
-            )
-        })?;
-        if !self.book_dir_existed {
-            fs::remove_dir(&self.book_dir).map_err(|error| {
-                format!(
-                    "Cannot remove empty import directory {}: {error}",
-                    self.book_dir.display()
-                )
-            })?;
+            ));
         }
+        // Remove only empty directories, never unexpected files or recovery material.
+        let empty_dir = if self.book_dir_existed {
+            self.backup_dir
+        } else {
+            self.book_dir
+        };
+        fs::remove_dir(&empty_dir).map_err(|error| format!("Cannot remove {}: {error}", empty_dir.display()))?;
         Ok(())
     }
 }
 
-pub(super) struct ImportFinalizer {
-    transaction: Option<ImportFileTransaction>,
-    cleanup_path: Option<PathBuf>,
-    pub(super) added_to_library: bool,
+pub(super) struct ImportBatch {
+    pub(super) index: BookImportLookupIndex,
+    pending_deletes: Vec<PathBuf>,
 }
 
-impl ImportFinalizer {
-    pub(super) fn new(transaction: Option<ImportFileTransaction>, added_to_library: bool) -> Self {
-        Self {
-            transaction,
-            cleanup_path: None,
-            added_to_library,
-        }
+impl ImportBatch {
+    pub(super) fn new(storage: &AppStorage) -> Result<Self, String> {
+        Ok(Self {
+            index: BookImportLookupIndex::load(storage)?,
+            pending_deletes: Vec::new(),
+        })
     }
 
-    pub(super) fn with_cleanup_path(mut self, path: Option<PathBuf>) -> Self {
-        self.cleanup_path = path;
-        self
+    pub(super) fn for_external(storage: &AppStorage) -> Result<Self, String> {
+        let state = storage.lock_state()?;
+        let mut index = BookImportLookupIndex::default();
+        for (i, book) in state.library.books.iter().enumerate() {
+            index.ids.entry(book.id.clone()).or_insert(i);
+        }
+        index.book_keys.resize_with(state.library.books.len(), || None);
+        Ok(Self {
+            index,
+            pending_deletes: Vec::new(),
+        })
     }
 
-    pub(super) fn finalize(self, pending_deletes: &mut Vec<PathBuf>) -> Result<(), String> {
-        if let Some(transaction) = self.transaction {
-            transaction.commit(pending_deletes)?;
+    pub(super) fn finish_book<T>(
+        &mut self,
+        files: Option<BookFileTransaction>,
+        result: Result<T, String>,
+    ) -> Result<T, String> {
+        let Some(files) = files else { return result };
+        if result.is_err() || !files.moved.iter().any(|(_, target)| target.ends_with(UNPACKED_DIR)) {
+            return BookFileTransaction::finish(vec![files], result);
         }
-        if let Some(path) = self.cleanup_path
-            && let Some(path) = deletion::rename_path_for_deletion(&path)?
-        {
-            pending_deletes.push(path);
+        // Only recursive removal of replaced publications needs background work.
+        match deletion::rename_path_for_deletion(&files.backup_dir) {
+            Ok(Some(path)) => self.pending_deletes.push(path),
+            Ok(None) => {}
+            Err(error) => eprintln!("Failed to clean up imported book files: {error}"),
         }
-        Ok(())
+        result
+    }
+
+    pub(super) fn commit(self, storage: &AppStorage, tasks: &TaskService) -> Result<(), String> {
+        deletion::enqueue_pending_delete_cleanup(tasks, self.pending_deletes);
+        storage
+            .flush_content_dirty()
+            .inspect_err(|error| eprintln!("Failed to save imported books: {error}"))
     }
 }
 
@@ -529,8 +616,8 @@ mod tests {
         fs::write(&book_dir, b"unrelated blocker").unwrap();
         let backup = backup_dir.join(SOURCE_TEXT_FILE);
         fs::write(&backup, b"original source").unwrap();
-        let transaction = ImportFileTransaction {
-            scope: ImportFileScope::Book,
+        let transaction = BookFileTransaction {
+            scope: BookFileScope::Book,
             book_dir: book_dir.clone(),
             book_dir_existed: true,
             backup_dir: backup_dir.clone(),

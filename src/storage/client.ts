@@ -74,12 +74,25 @@ function stripBookState(book: BookRecord): BookRecord {
   return { ...book, wordCount: book.wordCount, annotations: [], definitions: [], configuration: undefined }
 }
 
+// A content command can return a snapshot taken before a local turn or status change.
+function mergeContentSummary(current: BookRecord, incoming: BookRecord) {
+  incoming.readingStatus = current.readingStatus
+  incoming.tagIds = current.tagIds
+  if ((current.updatedAt ?? 0) > (incoming.updatedAt ?? 0)) incoming.updatedAt = current.updatedAt
+  if ((current.lastReadAt ?? 0) > (incoming.lastReadAt ?? 0)) {
+    incoming.lastReadAt = current.lastReadAt
+    incoming.cfi = current.cfi
+    incoming.percentage = current.percentage
+  }
+  return incoming
+}
+
 function upsertCachedBook(book: BookRecord) {
   if (book.scope !== 'library' || !booksCache) return
 
   const cacheableBook = stripBookState(book)
   const cached = booksCache.find((candidate) => candidate.id === book.id)
-  if (cached) Object.assign(cached, cacheableBook)
+  if (cached) Object.assign(cached, mergeContentSummary(cached, cacheableBook))
   else booksCache.push(cacheableBook)
   booksCache = [...booksCache]
 }
@@ -106,7 +119,7 @@ function upsertCachedBooks(books: BookRecord[]) {
     const update = updates.get(book.id)
     if (!update) return book
     seen.add(book.id)
-    return update
+    return mergeContentSummary(book, update)
   })
   updates.forEach((book) => {
     if (!seen.has(book.id)) next.push(book)
@@ -271,7 +284,7 @@ export async function runBookImportBatch<T>(operation: (batch: BookImportCache) 
       try {
         return await operation(batch)
       } finally {
-        // A rejected command can still have delivered successfully imported books.
+        // Progress reports completed books, including those imported before a later interruption.
         upsertCachedBooks([...batch.books.values()])
         if (coversCache && batch.covers.size) {
           coversCache = coversCache.map((cover) => {
@@ -312,6 +325,7 @@ async function importBooksWithProgress(
 
   const books = new Map<string, BookRecord>()
   const progressChannel = new Channel<BookImportProgress>((progress) => {
+    if (bookImportCache?.books !== batch.books) return
     if (progress.book) {
       const received = batch.books.has(progress.book.id)
       books.set(progress.book.id, progress.book)
@@ -319,7 +333,6 @@ async function importBooksWithProgress(
       if (!received && progress.addedToLibrary) batch.addedBooks.push(progress.book)
     }
     if (progress.cover) batch.covers.set(progress.cover.id, normalizeCoverRecord(progress.cover))
-    // Publish only the small batch snapshot; the normal library remains stable until completion.
     bookImportCache = { ...batch }
     notify('bookImports')
     onProgress?.(progress)
@@ -334,10 +347,15 @@ async function importBooksWithProgress(
     batch.books.set(book.id, book)
   })
   if (result.books.length && coversCache) {
-    const fallbackCovers = await invoke('list_covers', {
-      ids: result.books.map((book) => book.id),
-    })
-    fallbackCovers.forEach((cover) => batch.covers.set(cover.id, normalizeCoverRecord(cover)))
+    try {
+      const fallbackCovers = await invoke('list_covers', {
+        ids: result.books.map((book) => book.id),
+      })
+      fallbackCovers.forEach((cover) => batch.covers.set(cover.id, normalizeCoverRecord(cover)))
+    } catch (error) {
+      coversCache = undefined
+      console.error(error)
+    }
   }
   return { ...result, books: [...books.values()] }
 }

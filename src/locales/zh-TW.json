@@ -178,6 +178,7 @@
   "image_preview.zoom_out": "縮小",
 
   "import.result.summary": "已匯入 {1} 本，失敗 {2} 本，略過 {3} 本",
+  "import.result.unsaved": "書架儲存失敗，重新啟動後可能需要再次匯入。",
   "import.title.progress": "正在匯入書籍",
 
   "language.title": "語言",

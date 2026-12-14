@@ -178,6 +178,7 @@
   "image_preview.zoom_out": "Reduzir",
 
   "import.result.summary": "Importados: {1}, falhas: {2}, ignorados: {3}",
+  "import.result.unsaved": "Não foi possível salvar a biblioteca. Talvez seja necessário importar os livros novamente após reiniciar o aplicativo.",
   "import.title.progress": "Importando livros",
 
   "language.title": "Idioma",

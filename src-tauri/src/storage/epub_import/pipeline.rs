@@ -37,50 +37,6 @@ pub(super) fn remove_epub_import_temp(path: &Path) {
     }
 }
 
-struct ManagedSourceReplacement {
-    target: PathBuf,
-    backup: Option<PathBuf>,
-}
-
-impl ManagedSourceReplacement {
-    fn replace(temp: &Path, target: PathBuf) -> Result<Self, String> {
-        let backup = target
-            .exists()
-            .then(|| {
-                let parent = target
-                    .parent()
-                    .ok_or_else(|| "Managed EPUB source has no parent".to_string())?;
-                let name = target.file_name().and_then(|name| name.to_str()).unwrap_or(BOOK_FILE);
-                Ok::<_, String>(import_work_path(parent, "source-backup", name))
-            })
-            .transpose()?;
-        if let Some(backup) = &backup {
-            fs::rename(&target, backup).map_err(|error| error.to_string())?;
-        }
-        if let Err(error) = fs::rename(temp, &target) {
-            if let Some(backup) = &backup
-                && let Err(restore_error) = fs::rename(backup, &target)
-            {
-                return Err(format!(
-                    "{error}; failed to restore managed EPUB source: {restore_error}"
-                ));
-            }
-            return Err(error.to_string());
-        }
-        Ok(Self { target, backup })
-    }
-
-    fn rollback(self) -> Result<(), String> {
-        if self.target.exists() {
-            fs::remove_file(&self.target).map_err(|error| error.to_string())?;
-        }
-        if let Some(backup) = self.backup {
-            fs::rename(backup, self.target).map_err(|error| error.to_string())?;
-        }
-        Ok(())
-    }
-}
-
 pub(in crate::storage) fn materialize_epub_package(source_path: &Path, unpacked_dir: &Path) -> Result<bool, String> {
     unpack_epub(source_path, unpacked_dir)?;
     let mut changed = normalize_unpacked_epub_structure(unpacked_dir)?;
@@ -170,24 +126,26 @@ pub(in crate::storage) fn commit_prepared_epub_import(
     storage: &AppStorage,
     tasks: &TaskService,
     prepared: PreparedEpubImport,
-    import_index: &mut BookImportLookupIndex,
-) -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
-    let id = import_support::import_book_id(storage, import_index, &prepared.source_path, &prepared.hash)?;
-    tasks.run_book_exclusive(&id, TaskPriority::Foreground, || {
-        let _cache_flush_guard = storage
+    batch: &mut ImportBatch,
+) -> Result<Option<(BookRecord, bool)>, String> {
+    let lock = (|| {
+        let id = import_support::import_book_id(storage, &batch.index, &prepared.source_path, &prepared.hash)?;
+        let permit = tasks.acquire_book(&id, TaskPriority::Foreground)?;
+        let cache = storage
             .inner
             .derived_cache_flush_lock
             .lock()
             .map_err(|_| "derived cache flush lock poisoned".to_string())?;
-        commit_prepared_epub_import_locked(storage, prepared, import_index)
-    })
-}
-
-fn commit_prepared_epub_import_locked(
-    storage: &AppStorage,
-    prepared: PreparedEpubImport,
-    import_index: &mut BookImportLookupIndex,
-) -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
+        Ok((permit, cache))
+    })();
+    let (_permit, _cache_flush_guard) = match lock {
+        Ok(guard) => guard,
+        Err(error) => {
+            remove_epub_import_temp(&prepared.temp_path);
+            return Err(error);
+        }
+    };
+    let import_index = &mut batch.index;
     let PreparedEpubImport {
         source_path,
         source_storage,
@@ -199,10 +157,8 @@ fn commit_prepared_epub_import_locked(
     } = prepared;
 
     let mut file_transaction = None;
-    let mut promoted_managed_source = None;
-    let mut managed_source_replacement = None;
     let default_editable = storage.default_epub_editable();
-    let result = (|| -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
+    let result = (|| -> Result<Option<(BookRecord, bool)>, String> {
         if inspection.is_none() && epub_import_requires_inspection(storage, import_index, &source_path, &hash)? {
             let inspected_path = if source_storage == SourceStorage::Managed {
                 temp_path.as_path()
@@ -241,10 +197,7 @@ fn commit_prepared_epub_import_locked(
                 book.name = name.clone();
                 adopt_book_source_fields(&mut book, hash.clone(), size)?;
                 book.generated_cover = parsed.generated_cover;
-                book.content_mode = *content_mode;
-                if *content_mode == BookContentMode::ArchiveOnly {
-                    book.editable = false;
-                }
+                apply_content_access(&mut book, *content_mode);
                 book.source_storage = source_storage;
                 book.source_path = source_path.clone();
                 book.updated_at = Some(now_ms());
@@ -311,38 +264,41 @@ fn commit_prepared_epub_import_locked(
         if let Some(book) = &external_promotion {
             storage.read_book_state(&book.id)?;
         }
-        if external_promotion.is_some() {
-            if source_storage == SourceStorage::Managed {
-                let managed_source = storage.book_dir(&id).join(BOOK_FILE);
-                if managed_source.exists() {
-                    fs::remove_file(&managed_source).map_err(|error| error.to_string())?;
-                }
-                fs::rename(&temp_path, &managed_source).map_err(|error| error.to_string())?;
-                promoted_managed_source = Some(managed_source);
-            } else {
-                remove_epub_import_temp(&temp_path);
+        if external_promotion.is_some() || adopt_source_only {
+            if adopt_source_only {
+                storage.remove_derived_memory_cache_data(&id);
+                remove_book_derived_cache_files(storage, &id)?;
             }
-            if let Some((parsed, BookContentMode::Normal)) = inspection.as_mut()
+            let cover = if external_promotion.is_some()
+                && let Some((parsed, BookContentMode::Normal)) = inspection.as_mut()
                 && normalize_epub_cover_png(&mut parsed.cover).is_some()
             {
-                file_transaction = Some(ImportFileTransaction::begin_cover(storage, &id)?);
-                write_cover(storage, &id, parsed.cover.take().map(|cover| cover.input))?;
-            }
-        } else if adopt_source_only {
-            storage.remove_derived_memory_cache_data(&id);
-            remove_book_derived_cache_files(storage, &id)?;
+                parsed.cover.take().map(|cover| cover.input)
+            } else {
+                None
+            };
             if source_storage == SourceStorage::Managed {
-                let book_path = storage.book_dir(&id).join(BOOK_FILE);
-                managed_source_replacement = Some(ManagedSourceReplacement::replace(&temp_path, book_path)?);
+                file_transaction = Some(BookFileTransaction::begin_managed_source(
+                    storage,
+                    &id,
+                    cover.is_some(),
+                )?);
+                fs::rename(&temp_path, storage.book_dir(&id).join(BOOK_FILE)).map_err(|error| error.to_string())?;
             } else {
                 remove_epub_import_temp(&temp_path);
+                if cover.is_some() {
+                    file_transaction = Some(BookFileTransaction::begin_cover(storage, &id)?);
+                }
+            }
+            if cover.is_some() {
+                write_cover(storage, &id, cover)?;
             }
         } else if refresh_content {
             let (parsed, content_mode) = inspection
                 .take()
                 .ok_or_else(|| "EPUB inspection is unavailable for imported content".to_string())?;
             storage.remove_derived_memory_cache_data(&id);
-            file_transaction = Some(ImportFileTransaction::begin(storage, &id)?);
+            file_transaction = Some(BookFileTransaction::begin(storage, &id)?);
             let dir = storage.book_dir(&id);
             let book_path = dir.join(BOOK_FILE);
             let unpacked_dir = dir.join(UNPACKED_DIR);
@@ -370,59 +326,19 @@ fn commit_prepared_epub_import_locked(
             book.updated_at = Some(now);
         }
 
-        let stored_index = {
-            let mut state = storage.lock_state()?;
-            if external_promotion.is_some() {
-                let stored_index = state
-                    .library
-                    .books
-                    .iter()
-                    .position(|stored| stored.id == id && stored.scope == BookScope::External)
-                    .ok_or_else(|| "External book changed while it was being added to the library".to_string())?;
-                import_support::preserve_book_reading_state(&mut book, &state.library.books[stored_index]);
-                state.library.books[stored_index] = book.clone();
-                stored_index
-            } else {
-                import_support::commit_imported_book_record(&mut state.library.books, &mut book, is_new, import_index)?
-            }
+        let expected_scope = if external_promotion.is_some() {
+            Some(BookScope::External)
+        } else {
+            (!is_new).then_some(BookScope::Library)
         };
-        import_index.remember(stored_index, &book);
-        let record = storage.compose_book(&book)?;
-
-        storage.mark_library_dirty();
-        let source_backup = managed_source_replacement
-            .take()
-            .and_then(|replacement| replacement.backup);
-        let finalizer = ImportFinalizer::new(file_transaction.take(), is_new).with_cleanup_path(source_backup);
-        Ok(Some((record, finalizer)))
+        let record = import_index.publish_book(storage, book, expected_scope)?;
+        Ok(Some((record, is_new)))
     })();
 
-    if result.as_ref().is_ok_and(Option::is_none) {
+    if !matches!(&result, Ok(Some(_))) {
         remove_epub_import_temp(&temp_path);
     }
-    if let Err(original_error) = &result {
-        if let Some(replacement) = managed_source_replacement.take()
-            && let Err(error) = replacement.rollback()
-        {
-            eprintln!("Failed to roll back managed EPUB source adoption: {error}");
-        }
-        if let Some(managed_source) = promoted_managed_source.take()
-            && let Err(error) = fs::remove_file(&managed_source)
-            && managed_source.exists()
-        {
-            eprintln!("Failed to remove managed source after promotion failure: {error}");
-        }
-        remove_epub_import_temp(&temp_path);
-        if let Some(transaction) = file_transaction
-            && let Err(error) = transaction.rollback()
-        {
-            return Err(format!(
-                "{original_error}; failed to roll back EPUB import files: {error}"
-            ));
-        }
-    }
-
-    result
+    batch.finish_book(file_transaction, result)
 }
 
 #[cfg(test)]
@@ -430,18 +346,17 @@ pub(in crate::storage) fn open_external_epub_path_impl(
     storage: &AppStorage,
     path: &Path,
 ) -> Result<BookRecord, String> {
-    let result = open_external_epub_path_unflushed_impl(storage, path);
-    let flush_result = storage.flush_content_dirty();
-    match (result, flush_result) {
-        (Ok(book), Ok(())) => Ok(book),
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
-    }
+    let tasks = TaskService::default();
+    let mut batch = ImportBatch::for_external(storage)?;
+    let book = open_external_epub_path_unflushed_impl(storage, path, &mut batch)?;
+    batch.commit(storage, &tasks)?;
+    Ok(book)
 }
 
 pub(in crate::storage) fn open_external_epub_path_unflushed_impl(
     storage: &AppStorage,
     path: &Path,
+    batch: &mut ImportBatch,
 ) -> Result<BookRecord, String> {
     if let Some(book) = managed_library_book_for_epub_path(storage, path)? {
         return Ok(book);
@@ -460,90 +375,54 @@ pub(in crate::storage) fn open_external_epub_path_unflushed_impl(
 
     let existing = {
         let state = storage.lock_state()?;
-        if let Some(book) = state
-            .library
-            .books
-            .iter()
-            .find(|book| book.id == id && book.scope == BookScope::Library)
-        {
-            return storage.compose_book(book);
-        }
-        state
-            .library
-            .books
-            .iter()
-            .find(|book| book.id == id && book.scope == BookScope::External)
-            .cloned()
+        batch.index.by_id(&state.library.books, &id).cloned()
     };
-
-    let book_dir = storage.book_dir(&id);
-    fs::create_dir_all(&book_dir).map_err(|error| error.to_string())?;
-    let needs_assets = existing.is_none();
-    let mut inspection = needs_assets.then(|| inspect_epub_info(&source_path)).transpose()?;
-    if let Some((parsed, _)) = inspection.as_mut() {
-        write_cover(storage, &id, parsed.cover.take().map(|cover| cover.input))?;
-    }
-
     let now = now_ms();
-    let book = {
-        let mut state = storage.lock_state()?;
-        if let Some(book) = state
-            .library
-            .books
-            .iter()
-            .find(|book| book.id == id && book.scope == BookScope::Library)
-            .cloned()
-        {
+    if let Some(mut book) = existing {
+        if book.scope == BookScope::Library {
             return storage.compose_book(&book);
         }
-        if let Some(book) = state
-            .library
-            .books
-            .iter_mut()
-            .find(|book| book.id == id && book.scope == BookScope::External)
-        {
-            book.name = name;
-            book.size = size;
-            book.source_path = source_path;
-            book.last_read_at = Some(now);
-            book.clone()
-        } else {
-            let (parsed, content_mode) = inspection
-                .as_ref()
-                .ok_or_else(|| "EPUB inspection is unavailable for external content".to_string())?;
-            let book = StoredBook {
-                id,
-                scope: BookScope::External,
-                name,
-                size,
-                reading_status: None,
-                source_format: BookSourceFormat::Epub,
-                generated_cover: parsed.generated_cover,
-                content_edited_at: None,
-                word_count: None,
-                source_hash: hash,
-                source_revision: 1,
-                revision: 1,
-                latest_export_revision: None,
-                latest_export_hash: None,
-                content_mode: *content_mode,
-                editable: false,
-                source_storage: SourceStorage::Referenced,
-                source_path,
-                metadata: parsed.metadata.clone(),
-                created_at: now,
-                updated_at: None,
-                last_read_at: Some(now),
-                cfi: None,
-                percentage: None,
-                tag_ids: Vec::new(),
-            };
-            state.library.books.push(book.clone());
-            book
-        }
-    };
-    storage.mark_library_dirty();
-    storage.compose_book(&book)
+        book.name = name;
+        book.size = size;
+        book.source_path = source_path;
+        book.last_read_at = Some(now);
+        return batch.index.publish_book(storage, book, Some(BookScope::External));
+    }
+
+    let (parsed, content_mode) = inspect_epub_info(&source_path)?;
+    let files = BookFileTransaction::begin_cover(storage, &id)?;
+    let result = (|| {
+        write_cover(storage, &id, parsed.cover.map(|cover| cover.input))?;
+        let book = StoredBook {
+            id,
+            scope: BookScope::External,
+            name,
+            size,
+            reading_status: None,
+            source_format: BookSourceFormat::Epub,
+            generated_cover: parsed.generated_cover,
+            content_edited_at: None,
+            word_count: None,
+            source_hash: hash,
+            source_revision: 1,
+            revision: 1,
+            latest_export_revision: None,
+            latest_export_hash: None,
+            content_mode,
+            editable: false,
+            source_storage: SourceStorage::Referenced,
+            source_path,
+            metadata: parsed.metadata,
+            created_at: now,
+            updated_at: None,
+            last_read_at: Some(now),
+            cfi: None,
+            percentage: None,
+            tag_ids: Vec::new(),
+        };
+        batch.index.publish_book(storage, book, None)
+    })();
+    batch.finish_book(Some(files), result)
 }
 
 pub(super) fn managed_library_book_for_epub_path(

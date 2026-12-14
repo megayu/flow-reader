@@ -1843,21 +1843,20 @@ pub(super) fn import_text_path_impl(
     prepared: PreparedTextSelection,
     import: &TextImportSelection,
     rules: Option<&TextImportRulesInput>,
-    import_index: &mut BookImportLookupIndex,
-) -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
+    batch: &mut ImportBatch,
+) -> Result<Option<(BookRecord, bool)>, String> {
     let source = prepared.source();
-    let id = import_support::import_book_id(storage, import_index, &source.path, &source.hash)?;
+    let id = import_support::import_book_id(storage, &batch.index, &source.path, &source.hash)?;
     let size = source.size;
-    tasks.run_book_exclusive(&id, TaskPriority::Foreground, || {
-        let _cache_flush_guard = storage
-            .inner
-            .derived_cache_flush_lock
-            .lock()
-            .map_err(|_| "derived cache flush lock poisoned".to_string())?;
-        // A reader can hold the book lock while waiting for an I/O permit.
-        tasks.run_io_observed(storage.root(), size, TaskPriority::Foreground, || {
-            import_text_path_locked(storage, prepared, import, rules, import_index)
-        })
+    let _permit = tasks.acquire_book(&id, TaskPriority::Foreground)?;
+    let _cache_flush_guard = storage
+        .inner
+        .derived_cache_flush_lock
+        .lock()
+        .map_err(|_| "derived cache flush lock poisoned".to_string())?;
+    // A reader can hold the book lock while waiting for an I/O permit.
+    tasks.run_io_observed(storage.root(), size, TaskPriority::Foreground, || {
+        import_text_path_locked(storage, prepared, import, rules, batch)
     })
 }
 
@@ -1866,8 +1865,8 @@ fn import_text_path_locked(
     prepared: PreparedTextSelection,
     import: &TextImportSelection,
     rules: Option<&TextImportRulesInput>,
-    import_index: &mut BookImportLookupIndex,
-) -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
+    batch: &mut ImportBatch,
+) -> Result<Option<(BookRecord, bool)>, String> {
     fs::create_dir_all(books_root(storage.root())).map_err(|error| error.to_string())?;
 
     let source = prepared.source();
@@ -1901,7 +1900,8 @@ fn import_text_path_locked(
         "sourceEncodingId": source.encoding,
     });
 
-    let (mut book, id, should_copy, adopt_source_only, is_new) = {
+    let import_index = &mut batch.index;
+    let (book, id, should_copy, adopt_source_only, is_new) = {
         let state = storage.lock_state()?;
         let existing = existing_book_import(import_index, &state.library.books, &source_path, &hash);
 
@@ -1968,14 +1968,14 @@ fn import_text_path_locked(
     let effective_metadata = book.metadata.clone();
 
     let mut file_transaction = None;
-    let result = (|| -> Result<Option<(BookRecord, ImportFinalizer)>, String> {
+    let result = (|| -> Result<Option<(BookRecord, bool)>, String> {
         if adopt_source_only {
             storage.remove_derived_memory_cache_data(&id);
             remove_book_derived_cache_files(storage, &id)?;
         }
         if should_copy {
             storage.remove_derived_memory_cache_data(&id);
-            file_transaction = Some(ImportFileTransaction::begin(storage, &id)?);
+            file_transaction = Some(BookFileTransaction::begin(storage, &id)?);
             let cover = create_text_cover_input(&effective_metadata, path.file_stem().and_then(|name| name.to_str()));
             if let PreparedTextSelection::Document {
                 document, materialize, ..
@@ -1996,28 +1996,11 @@ fn import_text_path_locked(
             write_cover(storage, &id, cover)?;
         }
 
-        let record = {
-            let mut state = storage.lock_state()?;
-            let stored_index =
-                import_support::commit_imported_book_record(&mut state.library.books, &mut book, is_new, import_index)?;
-            let record = storage.compose_book(&book)?;
-            import_index.remember(stored_index, &book);
-            record
-        };
-
-        storage.mark_library_dirty();
-        Ok(Some((record, ImportFinalizer::new(file_transaction.take(), is_new))))
+        let record = import_index.publish_book(storage, book, (!is_new).then_some(BookScope::Library))?;
+        Ok(Some((record, is_new)))
     })();
 
-    if let Err(original_error) = &result
-        && let Some(transaction) = file_transaction
-        && let Err(error) = transaction.rollback()
-    {
-        return Err(format!(
-            "{original_error}; failed to roll back text import files: {error}"
-        ));
-    }
-    result
+    batch.finish_book(file_transaction, result)
 }
 
 pub(super) fn import_format_from_extension(path: &Path) -> Option<BookSourceFormat> {

@@ -892,25 +892,23 @@ pub(super) fn get_or_compute_book_word_count(
 
 impl AppStorage {
     fn store_word_count_if_missing(&self, id: &str, source_revision: u32, word_count: u64) -> Result<u64, String> {
-        let stored = {
-            let mut state = self.lock_state()?;
-            let book = state
-                .library
-                .books
-                .iter_mut()
-                .find(|book| book.id == id)
-                .ok_or_else(|| "Book not found".to_string())?;
-            if book.source_revision != source_revision {
-                return Err("Book word count is stale".to_string());
-            }
-            if let Some(existing) = book.word_count {
-                return Ok(existing);
-            }
-            book.word_count = Some(word_count);
-            word_count
-        };
-        self.mark_library_dirty();
-        Ok(stored)
+        let writer = self.writer()?;
+        let mut state = writer.state()?;
+        let book = state
+            .library
+            .books
+            .iter_mut()
+            .find(|book| book.id == id)
+            .ok_or_else(|| "Book not found".to_string())?;
+        if book.source_revision != source_revision {
+            return Err("Book word count is stale".to_string());
+        }
+        if let Some(existing) = book.word_count {
+            return Ok(existing);
+        }
+        book.word_count = Some(word_count);
+        state.library_dirty = true;
+        Ok(word_count)
     }
 }
 

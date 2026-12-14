@@ -122,6 +122,7 @@ export async function handleFilePaths(
 
     const result = {
       books: [...batch.epubResult.books, ...batch.textResult.books],
+      librarySaveFailed: batch.textResult.librarySaveFailed ?? batch.epubResult.librarySaveFailed,
       failures: [...batch.epubResult.failures, ...batch.textResult.failures],
       skipped: [...batch.epubResult.skipped, ...batch.textResult.skipped],
     }
@@ -262,6 +263,7 @@ export async function setupNativeOpenFiles({
 
         const importResult = {
           books: batch.textResult.books,
+          librarySaveFailed: batch.textResult.librarySaveFailed ?? batch.epubResult.librarySaveFailed,
           failures: [...batch.epubResult.failures, ...batch.textResult.failures],
           skipped: [...batch.epubResult.skipped, ...batch.textResult.skipped],
         }

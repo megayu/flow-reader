@@ -173,19 +173,15 @@ pub(super) fn apply_folder_import_tags_impl(
         .iter()
         .map(|assignment| assignment.book_id.clone())
         .collect::<HashSet<String>>();
-    let (books, tags) = {
-        let mut state = storage.lock_state()?;
-
-        let book_indices = state
-            .library
+    storage.writer()?.commit_if_changed(|library| {
+        let book_indices = library
             .books
             .iter()
             .enumerate()
             .filter(|(_, book)| book.scope == BookScope::Library)
             .map(|(index, book)| (book.id.clone(), index))
             .collect::<HashMap<_, _>>();
-        let mut tag_ids_by_name = state
-            .library
+        let mut tag_ids_by_name = library
             .tags
             .iter()
             .map(|tag| (tag.name.to_ascii_lowercase(), tag.id.clone()))
@@ -210,8 +206,8 @@ pub(super) fn apply_folder_import_tags_impl(
                     tag_id.clone()
                 } else {
                     let created_at = now_ms();
-                    let id = next_tag_id(&state.library.tags, created_at);
-                    state.library.tags.push(LibraryTagRecord {
+                    let id = next_tag_id(&library.tags, created_at);
+                    library.tags.push(LibraryTagRecord {
                         id: id.clone(),
                         name,
                         created_at,
@@ -226,7 +222,7 @@ pub(super) fn apply_folder_import_tags_impl(
                 }
             }
 
-            let book = &mut state.library.books[book_index];
+            let book = &mut library.books[book_index];
             let mut book_changed = false;
             for tag_id in resolved_tag_ids {
                 if !book.tag_ids.contains(&tag_id) {
@@ -240,21 +236,20 @@ pub(super) fn apply_folder_import_tags_impl(
             }
         }
 
-        let books = state
-            .library
+        let books = library
             .books
             .iter()
             .filter(|book| book.scope == BookScope::Library && assignment_book_ids.contains(book.id.as_str()))
             .map(|book| storage.compose_book_summary(book))
             .collect();
-        (books, state.library.tags.clone())
-    };
-
-    if changed {
-        storage.mark_library_dirty();
-        storage.flush_content_dirty()?;
-    }
-    Ok(FolderImportTagResult { books, tags })
+        Ok((
+            FolderImportTagResult {
+                books,
+                tags: library.tags.clone(),
+            },
+            changed,
+        ))
+    })
 }
 
 #[tauri::command]

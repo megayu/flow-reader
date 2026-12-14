@@ -96,8 +96,8 @@ use epub_import::{
 };
 
 use import_support::{
-    BookImportLookupIndex, ExistingBookImport, ImportFileTransaction, ImportFinalizer,
-    eager_import_materialization_enabled, existing_book_import, import_work_path, same_source_path,
+    BookFileTransaction, BookImportLookupIndex, ExistingBookImport, ImportBatch, eager_import_materialization_enabled,
+    existing_book_import, import_work_path, same_source_path,
 };
 use search::{
     DerivedCacheState, SearchTextCache, get_or_compute_book_word_count, load_or_build_image_index_cache,
@@ -108,7 +108,7 @@ use search::{
     SearchTextSection, read_image_index_cache, read_search_text_sections_from_unpacked, visible_search_text_from_xhtml,
     write_image_index_cache_if_current,
 };
-use state::{DirtyState, StorageState};
+use state::StorageState;
 use text_import::{
     PreparedTextSelection, create_skipped_text_import_preview, create_text_cover_input,
     create_text_import_error_preview, create_text_import_preview_from_prepared, decode_text_bytes, encode_text_bytes,
@@ -178,8 +178,7 @@ pub struct AppStorage {
 struct StorageInner {
     root: PathBuf,
     state: Mutex<StorageState>,
-    dirty: Mutex<DirtyState>,
-    flush_lock: Mutex<()>,
+    write_lock: Mutex<()>,
     import_lock: Mutex<()>,
     search_text_caches: Mutex<HashMap<String, Arc<SearchTextCache>>>,
     image_index_caches: Mutex<HashMap<String, Arc<ImageIndexCache>>>,
@@ -267,8 +266,7 @@ impl AppStorage {
             inner: Arc::new(StorageInner {
                 root,
                 state: Mutex::new(state),
-                dirty: Mutex::new(DirtyState::default()),
-                flush_lock: Mutex::new(()),
+                write_lock: Mutex::new(()),
                 import_lock: Mutex::new(()),
                 search_text_caches: Mutex::new(HashMap::new()),
                 image_index_caches: Mutex::new(HashMap::new()),
@@ -289,13 +287,6 @@ impl AppStorage {
                 text_import_prepared_handoff_max_active: std::sync::atomic::AtomicUsize::new(0),
             }),
         }
-    }
-
-    fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, StorageState>, String> {
-        self.inner
-            .state
-            .lock()
-            .map_err(|_| "storage state lock poisoned".to_string())
     }
 
     // Acquire before state or task resource locks. A batch keeps its lookup indices stable.
@@ -343,11 +334,9 @@ impl AppStorage {
         for name in [LIBRARY_FILE, SETTINGS_FILE, WINDOW_STATE_FILE] {
             crate::atomic_file::cleanup_interrupted_json_write(&root.join(name))?;
         }
-        let storage = Self::from_state(root, StorageState::new(library, settings));
-        if initialize_settings {
-            storage.mark_settings_dirty();
-        }
-        Ok(storage)
+        let mut state = StorageState::new(library, settings);
+        state.settings_dirty = initialize_settings;
+        Ok(Self::from_state(root, state))
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -651,16 +640,6 @@ impl AppStorage {
     fn text_import_rules(&self) -> Result<TextImportRulesInput, String> {
         let state = self.lock_state()?;
         Ok(state.text_import_rules.clone())
-    }
-}
-
-fn clone_library(library: &Library) -> Library {
-    Library {
-        version: library.version,
-        books: library.books.clone(),
-        tags: library.tags.clone(),
-        pins: library.pins.clone(),
-        recent_book_ids: library.recent_book_ids.clone(),
     }
 }
 

@@ -178,6 +178,7 @@
   "image_preview.zoom_out": "Pomniejsz",
 
   "import.result.summary": "Zaimportowano: {1}, nieudane: {2}, pominięte: {3}",
+  "import.result.unsaved": "Nie udało się zapisać biblioteki. Po ponownym uruchomieniu może być konieczny ponowny import książek.",
   "import.title.progress": "Importowanie książek",
 
   "language.title": "Język",

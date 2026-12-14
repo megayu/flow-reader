@@ -81,7 +81,9 @@ pub(super) fn ensure_book_package_path(
     book: &StoredBook,
 ) -> Result<PathBuf, String> {
     match book.source_format {
-        BookSourceFormat::Epub => ensure_book_package_path_with(storage, tasks, book, publish_unpacked_book_package),
+        BookSourceFormat::Epub => ensure_book_package_path_with(storage, tasks, book, |storage, book| {
+            publish_unpacked_book_package_with(storage, book, materialize_epub_package)
+        }),
         BookSourceFormat::Txt => {
             ensure_book_package_path_with(storage, tasks, book, materialize_library_text_publication)
         }
@@ -141,123 +143,55 @@ pub(super) fn check_book_content_mode_switch_impl(
     Ok(mode_switch_conflict(&book, source.as_ref()))
 }
 
-fn replace_library_book(storage: &AppStorage, book: StoredBook) -> Result<BookRecord, String> {
-    let previous = {
-        let mut state = storage.lock_state()?;
-        let stored = state
-            .library
-            .books
-            .iter_mut()
-            .find(|stored| stored.id == book.id && stored.scope == BookScope::Library)
-            .ok_or_else(|| "Book not found".to_string())?;
-        let previous = stored.clone();
-        *stored = book.clone();
-        previous
-    };
-    storage.mark_library_dirty();
-    if let Err(error) = storage.flush_content_dirty() {
-        if let Ok(mut state) = storage.inner.state.lock()
-            && let Some(stored) = state
-                .library
-                .books
-                .iter_mut()
-                .find(|stored| stored.id == previous.id && stored.scope == BookScope::Library)
-        {
-            *stored = previous;
-            storage.mark_library_dirty();
+// A mode switch also discards the editable working copy. Keep the previous
+// source by rename until both the new EPUB and its library entry are usable.
+fn overwrite_epub_source(
+    source: &Path,
+    unpacked: &Path,
+    finish: impl FnOnce(Option<(String, u64)>) -> Result<BookRecord, String>,
+) -> Result<BookRecord, String> {
+    let parent = source.parent().ok_or_else(|| "Missing source directory".to_string())?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let work = import_work_path(parent, "flow-reader", "switch");
+    fs::create_dir(&work).map_err(|error| error.to_string())?;
+    let next = work.join("next");
+    let previous = work.join("previous");
+    let result = (|| {
+        let exists = source.try_exists().map_err(|error| error.to_string())?;
+        if exists {
+            write_epub_from_original_and_unpacked(source, unpacked, &next)?;
+        } else {
+            write_epub_from_unpacked_dir(unpacked, &next, None)?;
         }
-        return Err(error);
-    }
-    storage.compose_book(&book)
-}
-
-fn mode_switch_work_path(source: &Path, suffix: &str) -> Result<PathBuf, String> {
-    let parent = source
-        .parent()
-        .ok_or_else(|| "Book source has no parent directory".to_string())?;
-    let name = source
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| "Book source filename is invalid".to_string())?;
-    Ok(parent.join(format!(
-        ".{name}.flow-reader-{}-{}-{suffix}",
-        std::process::id(),
-        now_ms()
-    )))
-}
-
-enum ModeSwitchSourceChange {
-    Unchanged,
-    Created,
-    Replaced(PathBuf),
-}
-
-fn write_defined_epub_from_unpacked(
-    storage: &AppStorage,
-    book: &StoredBook,
-    source_path: &Path,
-    unpacked_dir: &Path,
-) -> Result<(String, u64, ModeSwitchSourceChange), String> {
-    storage.release_archive_resource(&book.id);
-    let output = mode_switch_work_path(source_path, "new")?;
-    let backup = source_path
-        .exists()
-        .then(|| mode_switch_work_path(source_path, "backup"))
-        .transpose()?;
-    let write_result = if source_path.exists() {
-        write_epub_from_original_and_unpacked(source_path, unpacked_dir, &output)
-    } else {
-        write_epub_from_unpacked_dir(unpacked_dir, &output, None)
-    };
-    if let Err(error) = write_result {
-        let _ = fs::remove_file(&output);
-        return Err(error);
-    }
-    let validated = (|| {
-        inspect_epub_access(&output)?;
-        Ok((
-            hash_file(&output)?,
-            fs::metadata(&output).map_err(|error| error.to_string())?.len(),
-        ))
+        inspect_epub_access(&next)?;
+        let hash = hash_file(&next)?;
+        let size = fs::metadata(&next).map_err(|error| error.to_string())?.len();
+        if exists {
+            fs::rename(source, &previous).map_err(|error| error.to_string())?;
+        }
+        let result = match fs::rename(&next, source) {
+            Ok(()) => finish(Some((hash, size))),
+            Err(error) if !exists => return Err(error.to_string()),
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = &result {
+            if exists {
+                fs::rename(&previous, source)
+                    .map_err(|restore| format!("{error}; failed to restore {}: {restore}", previous.display()))?;
+            } else {
+                fs::remove_file(source)
+                    .map_err(|restore| format!("{error}; failed to remove new source: {restore}"))?;
+            }
+        } else if exists {
+            let _ = fs::remove_file(&previous);
+        }
+        result
     })();
-    let (hash, size) = match validated {
-        Ok(validated) => validated,
-        Err(error) => {
-            let _ = fs::remove_file(&output);
-            return Err(error);
-        }
-    };
-    if let Some(backup) = &backup
-        && let Err(error) = fs::rename(source_path, backup)
-    {
-        let _ = fs::remove_file(&output);
-        return Err(error.to_string());
+    let _ = fs::remove_file(next);
+    if let Err(error) = fs::remove_dir(&work) {
+        eprintln!("Could not clean up {}: {error}", work.display());
     }
-    if let Err(error) = fs::rename(&output, source_path) {
-        if let Some(backup) = &backup {
-            let _ = fs::rename(backup, source_path);
-        }
-        let _ = fs::remove_file(&output);
-        return Err(error.to_string());
-    }
-    let change = match backup {
-        Some(backup) => ModeSwitchSourceChange::Replaced(backup),
-        None => ModeSwitchSourceChange::Created,
-    };
-    Ok((hash, size, change))
-}
-
-fn rollback_defined_epub(source_path: &Path, change: &ModeSwitchSourceChange) {
-    match change {
-        ModeSwitchSourceChange::Unchanged => {}
-        ModeSwitchSourceChange::Created => {
-            let _ = fs::remove_file(source_path);
-        }
-        ModeSwitchSourceChange::Replaced(backup) => {
-            let _ = fs::remove_file(source_path);
-            let _ = fs::rename(backup, source_path);
-        }
-    }
+    result
 }
 
 pub(super) fn switch_book_content_mode_impl(
@@ -281,11 +215,29 @@ pub(super) fn switch_book_content_mode_impl(
                 conflict: None,
             });
         }
-        ensure_book_package_path(storage, tasks, &book)?;
-        let mut updated = storage.library_book(&id)?;
-        updated.editable = true;
-        updated.updated_at = Some(now_ms());
-        let record = replace_library_book(storage, updated)?;
+        let enable = |repaired| {
+            storage.writer()?.commit(|library| {
+                let current = library
+                    .books
+                    .iter_mut()
+                    .find(|current| current.id == id && current.scope == BookScope::Library)
+                    .ok_or_else(|| "Book not found".to_string())?;
+                let now = now_ms();
+                if repaired {
+                    mark_book_content_updated_fields(current, now)?;
+                }
+                current.editable = true;
+                current.updated_at = current.updated_at.max(Some(now));
+                storage.compose_book(current)
+            })
+        };
+        let record = if find_unpacked_opf_path(&storage.book_dir(&id).join(UNPACKED_DIR)).is_ok() {
+            enable(false)?
+        } else {
+            tasks.run_io_observed(storage.root(), book.size, TaskPriority::Foreground, || {
+                with_unpacked_epub(storage, &book, materialize_epub_package, |_, repaired| enable(repaired))
+            })?
+        };
         storage.release_archive_resource(&id);
         return Ok(BookModeSwitchResult {
             book: Some(record),
@@ -308,63 +260,48 @@ pub(super) fn switch_book_content_mode_impl(
     }
 
     let unpacked_dir = storage.book_dir(&id).join(UNPACKED_DIR);
-    let mut updated = book.clone();
-    let mut source_change = ModeSwitchSourceChange::Unchanged;
-    match resolution {
-        Some(BookModeSwitchResolution::Overwrite) => {
-            find_unpacked_opf_path(&unpacked_dir)?;
-            let exported_revision = current_book_revision(&book);
-            let (hash, size, change) = write_defined_epub_from_unpacked(storage, &book, &source_path, &unpacked_dir)?;
-            source_change = change;
-            mark_book_exported(&mut updated, exported_revision, Some(hash.clone()));
-            adopt_book_source_fields(&mut updated, hash, size)?;
+    let overwrite = matches!(resolution, Some(BookModeSwitchResolution::Overwrite));
+    let finish = |source: Option<(String, u64)>| {
+        if source.is_some() {
+            remove_book_derived_cache_files(storage, &id)?;
         }
-        Some(BookModeSwitchResolution::Adopt) => {
-            let (hash, size) = source.ok_or_else(|| "Book source is unavailable".to_string())?;
-            inspect_epub_access(&source_path)?;
-            adopt_book_source_fields(&mut updated, hash, size)?;
-        }
-        None if book.revision > book.source_revision => {
-            let (hash, size) = source.expect("matching source was checked");
-            adopt_book_source_fields(&mut updated, hash, size)?;
-        }
-        None => {}
-    }
-    if updated.source_revision != book.source_revision
-        && let Err(error) = remove_book_derived_cache_files(storage, &id)
-    {
-        rollback_defined_epub(&source_path, &source_change);
-        return Err(error);
-    }
-    updated.editable = false;
-    updated.updated_at = Some(now_ms());
-
-    let unpacked_backup = if unpacked_dir.exists() {
-        let backup = mode_switch_work_path(&unpacked_dir, "backup")?;
-        if let Err(error) = fs::rename(&unpacked_dir, &backup) {
-            rollback_defined_epub(&source_path, &source_change);
-            return Err(error.to_string());
-        }
-        Some(backup)
+        let files = BookFileTransaction::begin_working_copy(storage, &id, false)?;
+        let result = storage.writer().and_then(|mut writer| {
+            writer.commit(|library| {
+                let current = library
+                    .books
+                    .iter_mut()
+                    .find(|current| current.id == id && current.scope == BookScope::Library)
+                    .ok_or_else(|| "Book not found".to_string())?;
+                if let Some((hash, size)) = source {
+                    if overwrite {
+                        mark_book_exported(current, current_book_revision(current), Some(hash.clone()));
+                    }
+                    adopt_book_source_fields(current, hash, size)?;
+                }
+                current.editable = false;
+                current.updated_at = current.updated_at.max(Some(now_ms()));
+                storage.compose_book(current)
+            })
+        });
+        BookFileTransaction::finish(vec![files], result)
+    };
+    let record = if overwrite {
+        find_unpacked_opf_path(&unpacked_dir)?;
+        storage.release_archive_resource(&book.id);
+        overwrite_epub_source(&source_path, &unpacked_dir, finish)?
     } else {
-        None
+        let adopted = if matches!(resolution, Some(BookModeSwitchResolution::Adopt)) {
+            let source = source.ok_or_else(|| "Book source is unavailable".to_string())?;
+            inspect_epub_access(&source_path)?;
+            Some(source)
+        } else if book.revision > book.source_revision {
+            source
+        } else {
+            None
+        };
+        finish(adopted)?
     };
-    let record = match replace_library_book(storage, updated) {
-        Ok(record) => record,
-        Err(error) => {
-            if let Some(backup) = &unpacked_backup {
-                let _ = fs::rename(backup, &unpacked_dir);
-            }
-            rollback_defined_epub(&source_path, &source_change);
-            return Err(error);
-        }
-    };
-    if let Some(backup) = unpacked_backup {
-        let _ = fs::remove_dir_all(backup);
-    }
-    if let ModeSwitchSourceChange::Replaced(backup) = source_change {
-        let _ = fs::remove_file(backup);
-    }
     storage.remove_derived_memory_caches(&id);
     Ok(BookModeSwitchResult {
         book: Some(record),
@@ -372,38 +309,7 @@ pub(super) fn switch_book_content_mode_impl(
     })
 }
 
-pub(super) fn set_book_content_access(storage: &AppStorage, id: &str, mode: BookContentMode) -> Result<(), String> {
-    let changed = {
-        let mut state = storage.lock_state()?;
-
-        let book = state
-            .library
-            .books
-            .iter_mut()
-            .find(|book| book.id == id)
-            .ok_or_else(|| "Book not found".to_string())?;
-        let editable = book.editable && mode != BookContentMode::ArchiveOnly;
-        if book.content_mode == mode && book.editable == editable {
-            false
-        } else {
-            book.content_mode = mode;
-            book.editable = editable;
-            true
-        }
-    };
-
-    if changed {
-        storage.mark_library_dirty();
-        storage.flush_content_dirty()?;
-    }
-
-    Ok(())
-}
-
-pub(super) fn inspect_and_store_book_content_access(
-    storage: &AppStorage,
-    book: &StoredBook,
-) -> Result<BookContentMode, String> {
+pub(super) fn inspect_book_content_access(storage: &AppStorage, book: &StoredBook) -> Result<BookContentMode, String> {
     if book.content_mode == BookContentMode::ArchiveOnly {
         return Ok(BookContentMode::ArchiveOnly);
     }
@@ -416,8 +322,32 @@ pub(super) fn inspect_and_store_book_content_access(
         return Ok(BookContentMode::Normal);
     }
 
-    let content_mode = inspect_epub_access(&book_path)?;
-    set_book_content_access(storage, &book.id, content_mode)?;
+    inspect_epub_access(&book_path)
+}
+
+pub(super) fn apply_content_access(book: &mut StoredBook, mode: BookContentMode) {
+    book.content_mode = mode;
+    if mode == BookContentMode::ArchiveOnly {
+        book.editable = false;
+    }
+}
+
+pub(super) fn inspect_and_store_book_content_access(
+    storage: &AppStorage,
+    book: &StoredBook,
+) -> Result<BookContentMode, String> {
+    let content_mode = inspect_book_content_access(storage, book)?;
+    if content_mode != book.content_mode {
+        storage.writer()?.commit(|library| {
+            let current = library
+                .books
+                .iter_mut()
+                .find(|current| current.id == book.id)
+                .ok_or_else(|| "Book not found".to_string())?;
+            apply_content_access(current, content_mode);
+            Ok(())
+        })?;
+    }
     Ok(content_mode)
 }
 
@@ -575,60 +505,54 @@ pub(super) fn get_book_reader_source_impl(
     })
 }
 
-fn publish_unpacked_book_package(storage: &AppStorage, book: &StoredBook) -> Result<PathBuf, String> {
-    publish_unpacked_book_package_with(storage, book, materialize_epub_package)
-}
-
 fn publish_unpacked_book_package_with(
     storage: &AppStorage,
     book: &StoredBook,
     materialize: impl FnOnce(&Path, &Path) -> Result<bool, String>,
 ) -> Result<PathBuf, String> {
+    with_unpacked_epub(storage, book, materialize, |path, changed| {
+        if changed {
+            mark_library_book_content_updated(storage, &book.id)?;
+        }
+        Ok(path)
+    })
+}
+
+fn with_unpacked_epub<T>(
+    storage: &AppStorage,
+    book: &StoredBook,
+    materialize: impl FnOnce(&Path, &Path) -> Result<bool, String>,
+    publish: impl FnOnce(PathBuf, bool) -> Result<T, String>,
+) -> Result<T, String> {
     let book_dir = storage.book_dir(&book.id);
     let unpacked_dir = book_dir.join(UNPACKED_DIR);
     let book_path = available_book_source_path(storage, book)?;
 
     let temp_dir = unpack_temp_dir(&unpacked_dir);
-    let _ = fs::remove_dir_all(&temp_dir);
-    let publication_changed = materialize(&book_path, &temp_dir).inspect_err(|_| {
-        let _ = fs::remove_dir_all(&temp_dir);
-    })?;
-    let temp_opf_path = match find_unpacked_opf_path(&temp_dir) {
-        Ok(path) => path,
-        Err(error) => {
-            let _ = fs::remove_dir_all(&temp_dir);
-            return Err(error);
+    let result = (|| {
+        let changed = materialize(&book_path, &temp_dir)?;
+        let opf = find_unpacked_opf_path(&temp_dir)?;
+        let relative = opf.strip_prefix(&temp_dir).map_err(|error| error.to_string())?;
+        if !book_content_still_current(storage, book)? {
+            return Err("Unpacked package is stale".to_string());
         }
-    };
-    let opf_relative_path = temp_opf_path
-        .strip_prefix(&temp_dir)
-        .map_err(|error| error.to_string())?
-        .to_path_buf();
-
-    if !book_content_still_current(storage, book)? {
-        let _ = fs::remove_dir_all(&temp_dir);
-        return Err("Unpacked package is stale".to_string());
-    }
-
-    if unpacked_dir.exists() {
-        fs::remove_dir_all(&unpacked_dir).map_err(|error| error.to_string())?;
-    }
-    fs::rename(&temp_dir, &unpacked_dir).map_err(|error| error.to_string())?;
-
-    if !book_content_still_current(storage, book)? {
-        let _ = fs::remove_dir_all(&unpacked_dir);
-        return Err("Unpacked package is stale".to_string());
-    }
-
-    if publication_changed {
-        storage.remove_derived_memory_caches(&book.id);
-        remove_book_derived_cache_files(storage, &book.id)?;
-        if mark_library_book_content_updated(storage, &book.id)?.is_some() {
-            storage.flush_content_dirty()?;
+        if changed {
+            storage.remove_derived_memory_caches(&book.id);
+            remove_book_derived_cache_files(storage, &book.id)?;
         }
+        let files = BookFileTransaction::begin_working_copy(storage, &book.id, false)?;
+        let result = fs::rename(&temp_dir, &unpacked_dir)
+            .map_err(|error| error.to_string())
+            .and_then(|()| publish(unpacked_dir.join(relative), changed));
+        BookFileTransaction::finish(vec![files], result)
+    })();
+    if result.is_err()
+        && let Err(error) = fs::remove_dir_all(&temp_dir)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("Failed to remove {}: {error}", temp_dir.display());
     }
-
-    Ok(unpacked_dir.join(opf_relative_path))
+    result
 }
 
 fn book_materialize_task_key(book: &StoredBook) -> TaskKey {

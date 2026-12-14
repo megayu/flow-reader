@@ -60,13 +60,14 @@ pub fn update_settings(storage: StorageAccess<'_, AppStorage>, settings: Value, 
 
 pub(super) fn update_settings_impl(storage: &AppStorage, settings: Value, flush: bool) -> Result<(), String> {
     {
-        let mut state = storage.lock_state()?;
+        let writer = storage.writer()?;
+        let mut state = writer.state()?;
         let current_rules = state.text_import_rules.clone();
         state.text_import_rules = text_import_rules_with_fallback(&settings, current_rules);
         state.settings = settings;
+        state.settings_dirty = true;
     }
 
-    storage.mark_settings_dirty();
     if flush { storage.flush_settings_dirty() } else { Ok(()) }
 }
 

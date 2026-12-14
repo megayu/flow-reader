@@ -246,7 +246,7 @@ struct BookOperationLockState {
     depth: usize,
 }
 
-struct BookOperationPermit {
+pub(crate) struct BookOperationPermit {
     lock: Arc<BookOperationLock>,
 }
 
@@ -452,10 +452,13 @@ impl TaskService {
         priority: TaskPriority,
         task: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        self.ensure_accepting(priority)?;
-        let lock = self.book_lock(book_id.as_ref())?;
-        let _permit = lock.acquire()?;
+        let _permit = self.acquire_book(book_id.as_ref(), priority)?;
         task()
+    }
+
+    pub(crate) fn acquire_book(&self, book_id: &str, priority: TaskPriority) -> Result<BookOperationPermit, String> {
+        self.ensure_accepting(priority)?;
+        self.book_lock(book_id)?.acquire()
     }
 
     fn ensure_accepting(&self, priority: TaskPriority) -> Result<(), String> {

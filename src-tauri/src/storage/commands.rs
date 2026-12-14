@@ -98,52 +98,48 @@ pub fn update_library_pin(
     id: String,
     pinned: bool,
 ) -> Result<LibraryPins, String> {
-    let changed = {
-        let mut state = storage.lock_state()?;
-
-        let (items, value) = match kind {
-            LibraryPinKind::Author => {
-                let author = clean_tag_name(&id);
-                if pinned
-                    && !state
-                        .library
-                        .books
-                        .iter()
-                        .filter(|book| book.scope == BookScope::Library)
-                        .filter_map(library_book_author)
-                        .any(|candidate| candidate == author)
-                {
-                    return Ok(state.library.pins.clone());
-                }
-                (&mut state.library.pins.authors, author)
+    let mut writer = storage.writer()?;
+    let state = writer.state()?;
+    let library = &state.library;
+    let mut pins = library.pins.clone();
+    let (items, value) = match kind {
+        LibraryPinKind::Author => {
+            let author = clean_tag_name(&id);
+            if pinned
+                && !library
+                    .books
+                    .iter()
+                    .filter(|book| book.scope == BookScope::Library)
+                    .filter_map(library_book_author)
+                    .any(|candidate| candidate == author)
+            {
+                return Ok(pins);
             }
-            LibraryPinKind::Tag => {
-                let tag_id = id.trim().to_string();
-                if pinned && !state.library.tags.iter().any(|tag| tag.id == tag_id) {
-                    return Ok(state.library.pins.clone());
-                }
-                (&mut state.library.pins.tag_ids, tag_id)
+            (&mut pins.authors, author)
+        }
+        LibraryPinKind::Tag => {
+            let tag_id = id.trim().to_string();
+            if pinned && !library.tags.iter().any(|tag| tag.id == tag_id) {
+                return Ok(pins);
             }
-        };
-
-        if value.is_empty() {
-            return Ok(state.library.pins.clone());
+            (&mut pins.tag_ids, tag_id)
         }
-
-        let previous = items.clone();
-        items.retain(|item| item != &value);
-        if pinned {
-            items.insert(0, value);
-        }
-        previous != *items
     };
-
-    if changed {
-        storage.mark_library_dirty();
-        storage.flush_content_dirty()?;
+    if value.is_empty() {
+        return Ok(pins);
     }
-    let state = storage.lock_state()?;
-    Ok(state.library.pins.clone())
+    items.retain(|item| item != &value);
+    if pinned {
+        items.insert(0, value);
+    }
+    if pins == library.pins {
+        return Ok(pins);
+    }
+    drop(state);
+    writer.commit(|library| {
+        library.pins = pins.clone();
+        Ok(pins)
+    })
 }
 
 #[tauri::command]
@@ -153,21 +149,19 @@ pub fn create_tag(storage: StorageAccess<'_, AppStorage>, name: String) -> Resul
         return Ok(None);
     }
 
-    let tag = {
-        let mut state = storage.lock_state()?;
-
-        if let Some(tag) = state
-            .library
-            .tags
-            .iter()
-            .find(|tag| same_tag_name(&tag.name, &name))
-            .cloned()
-        {
-            return Ok(Some(tag));
-        }
-
+    let mut writer = storage.writer()?;
+    if let Some(tag) = writer
+        .state()?
+        .library
+        .tags
+        .iter()
+        .find(|tag| same_tag_name(&tag.name, &name))
+    {
+        return Ok(Some(tag.clone()));
+    }
+    writer.commit(|library| {
         let created_at = now_ms();
-        let id = next_tag_id(&state.library.tags, created_at);
+        let id = next_tag_id(&library.tags, created_at);
 
         let tag = LibraryTagRecord {
             id,
@@ -175,13 +169,9 @@ pub fn create_tag(storage: StorageAccess<'_, AppStorage>, name: String) -> Resul
             created_at,
             updated_at: None,
         };
-        state.library.tags.push(tag.clone());
-        tag
-    };
-
-    storage.mark_library_dirty();
-    storage.flush_content_dirty()?;
-    Ok(Some(tag))
+        library.tags.push(tag.clone());
+        Ok(Some(tag))
+    })
 }
 
 #[tauri::command]
@@ -195,30 +185,22 @@ pub fn update_tag(
         return Ok(None);
     }
 
-    let tag = {
-        let mut state = storage.lock_state()?;
-
-        if state
-            .library
-            .tags
-            .iter()
-            .any(|tag| tag.id != id && same_tag_name(&tag.name, &name))
-        {
-            return Ok(None);
-        }
-
-        let Some(tag) = state.library.tags.iter_mut().find(|tag| tag.id == id) else {
-            return Ok(None);
-        };
-
+    let mut writer = storage.writer()?;
+    let state = writer.state()?;
+    let tags = &state.library.tags;
+    if tags.iter().any(|tag| tag.id != id && same_tag_name(&tag.name, &name)) {
+        return Ok(None);
+    }
+    let Some(index) = tags.iter().position(|tag| tag.id == id) else {
+        return Ok(None);
+    };
+    drop(state);
+    writer.commit(|library| {
+        let tag = &mut library.tags[index];
         tag.name = name;
         tag.updated_at = Some(now_ms());
-        tag.clone()
-    };
-
-    storage.mark_library_dirty();
-    storage.flush_content_dirty()?;
-    Ok(Some(tag))
+        Ok(Some(tag.clone()))
+    })
 }
 
 pub(super) fn delete_tags_impl(storage: &AppStorage, ids: Vec<String>) -> Result<Vec<BookRecord>, String> {
@@ -228,11 +210,10 @@ pub(super) fn delete_tags_impl(storage: &AppStorage, ids: Vec<String>) -> Result
     }
 
     let mut books = Vec::new();
-    {
-        let mut state = storage.lock_state()?;
-        state.library.tags.retain(|tag| !ids.contains(&tag.id));
+    storage.writer()?.commit(|library| {
+        library.tags.retain(|tag| !ids.contains(&tag.id));
         let updated_at = now_ms();
-        for book in &mut state.library.books {
+        for book in &mut library.books {
             if book.scope != BookScope::Library {
                 continue;
             }
@@ -243,12 +224,9 @@ pub(super) fn delete_tags_impl(storage: &AppStorage, ids: Vec<String>) -> Result
                 books.push(storage.compose_book_summary(book));
             }
         }
-        state.library.pins.tag_ids.retain(|tag_id| !ids.contains(tag_id));
-    }
-
-    storage.mark_library_dirty();
-    storage.flush_content_dirty()?;
-    Ok(books)
+        library.pins.tag_ids.retain(|tag_id| !ids.contains(tag_id));
+        Ok(books)
+    })
 }
 
 #[tauri::command]
@@ -274,9 +252,8 @@ pub(super) fn merge_tags_impl(
     }
 
     let mut books = Vec::new();
-    let target = {
-        let mut state = storage.lock_state()?;
-        let existing_ids = state.library.tags.iter().map(|tag| &tag.id).collect::<HashSet<_>>();
+    storage.writer()?.commit(|library| {
+        let existing_ids = library.tags.iter().map(|tag| &tag.id).collect::<HashSet<_>>();
         if source_ids.iter().any(|id| !existing_ids.contains(id)) {
             return Err("selected tag does not exist".to_string());
         }
@@ -285,8 +262,7 @@ pub(super) fn merge_tags_impl(
             if !source_ids.contains(&target_id) {
                 return Err("merge target must be selected".to_string());
             }
-            state
-                .library
+            library
                 .tags
                 .iter()
                 .find(|tag| tag.id == target_id)
@@ -297,13 +273,7 @@ pub(super) fn merge_tags_impl(
             if name.is_empty() {
                 return Err("merge target name is required".to_string());
             }
-            if let Some(existing) = state
-                .library
-                .tags
-                .iter()
-                .find(|tag| same_tag_name(&tag.name, &name))
-                .cloned()
-            {
+            if let Some(existing) = library.tags.iter().find(|tag| same_tag_name(&tag.name, &name)).cloned() {
                 if !source_ids.contains(&existing.id) {
                     return Err("merge target name already exists".to_string());
                 }
@@ -311,18 +281,18 @@ pub(super) fn merge_tags_impl(
             } else {
                 let created_at = now_ms();
                 let tag = LibraryTagRecord {
-                    id: next_tag_id(&state.library.tags, created_at),
+                    id: next_tag_id(&library.tags, created_at),
                     name,
                     created_at,
                     updated_at: None,
                 };
-                state.library.tags.push(tag.clone());
+                library.tags.push(tag.clone());
                 tag
             }
         };
 
         let updated_at = now_ms();
-        for book in &mut state.library.books {
+        for book in &mut library.books {
             if book.scope != BookScope::Library {
                 continue;
             }
@@ -339,26 +309,16 @@ pub(super) fn merge_tags_impl(
             books.push(storage.compose_book_summary(book));
         }
 
-        let pinned = state
-            .library
-            .pins
-            .tag_ids
-            .iter()
-            .any(|tag_id| source_ids.contains(tag_id));
-        state.library.pins.tag_ids.retain(|tag_id| !source_ids.contains(tag_id));
+        let pinned = library.pins.tag_ids.iter().any(|tag_id| source_ids.contains(tag_id));
+        library.pins.tag_ids.retain(|tag_id| !source_ids.contains(tag_id));
         if pinned {
-            state.library.pins.tag_ids.insert(0, target.id.clone());
+            library.pins.tag_ids.insert(0, target.id.clone());
         }
-        state
-            .library
+        library
             .tags
             .retain(|tag| !source_ids.contains(&tag.id) || tag.id == target.id);
-        target
-    };
-
-    storage.mark_library_dirty();
-    storage.flush_content_dirty()?;
-    Ok(TagMergeResult { tag: target, books })
+        Ok(TagMergeResult { tag: target, books })
+    })
 }
 
 #[tauri::command]
@@ -389,17 +349,14 @@ pub fn update_book_tags(
         .collect::<std::collections::HashSet<_>>();
 
     let mut books = Vec::new();
-    {
-        let mut state = storage.lock_state()?;
-
-        let existing_tags = state
-            .library
+    storage.writer()?.commit_if_changed(|library| {
+        let existing_tags = library
             .tags
             .iter()
             .map(|tag| tag.id.clone())
             .collect::<std::collections::HashSet<_>>();
         let updated_at = now_ms();
-        for book in &mut state.library.books {
+        for book in &mut library.books {
             if book.scope != BookScope::Library || !id_set.contains(&book.id) {
                 continue;
             }
@@ -417,11 +374,9 @@ pub fn update_book_tags(
                 books.push(storage.compose_book_summary(book));
             }
         }
-    }
-
-    storage.mark_library_dirty();
-    storage.flush_content_dirty()?;
-    Ok(books)
+        let changed = !books.is_empty();
+        Ok((books, changed))
+    })
 }
 
 #[tauri::command]
@@ -432,20 +387,23 @@ pub fn update_book_reading_status(
 ) -> Result<(), String> {
     let id_set = ids.into_iter().collect::<std::collections::HashSet<_>>();
 
-    {
-        let mut state = storage.lock_state()?;
-
+    let mut writer = storage.writer()?;
+    let needs_update = |book: &StoredBook| {
+        book.scope == BookScope::Library && id_set.contains(&book.id) && book.reading_status != reading_status
+    };
+    if !writer.state()?.library.books.iter().any(needs_update) {
+        return Ok(());
+    }
+    writer.commit(|library| {
         let updated_at = now_ms();
-        for book in &mut state.library.books {
-            if book.scope == BookScope::Library && id_set.contains(&book.id) && book.reading_status != reading_status {
+        for book in &mut library.books {
+            if needs_update(book) {
                 book.reading_status = reading_status.clone();
                 book.updated_at = Some(updated_at);
             }
         }
-    }
-
-    storage.mark_library_dirty();
-    storage.flush_content_dirty()
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -455,7 +413,8 @@ pub fn get_book(storage: StorageAccess<'_, AppStorage>, id: String) -> Result<Op
 
 pub(super) fn get_book_impl(storage: &AppStorage, id: String) -> Result<Option<BookRecord>, String> {
     // Checkpoints use the same lock: do not publish a summary read before a newer write.
-    let mut state = storage.lock_state()?;
+    let writer = storage.writer()?;
+    let mut state = writer.state()?;
     let Some(book) = state.library.books.iter_mut().find(|book| book.id == id) else {
         return Ok(None);
     };
@@ -469,7 +428,7 @@ pub(super) fn get_book_impl(storage: &AppStorage, id: String) -> Result<Option<B
         book.percentage = record.percentage;
         book.updated_at = record.updated_at;
         book.last_read_at = record.last_read_at;
-        storage.mark_library_dirty();
+        state.library_dirty = true;
     }
     Ok(Some(record))
 }
@@ -533,7 +492,7 @@ pub fn reveal_exported_file(path: String) -> Result<(), String> {
     reveal_file_in_file_manager(&path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_covers(
     storage: StorageAccess<'_, AppStorage>,
     ids: Option<Vec<String>>,
@@ -590,8 +549,7 @@ pub(super) fn import_epub_paths_impl(
     let mut books = Vec::new();
     let mut failures = Vec::new();
     let mut skipped = Vec::new();
-    let mut finalizers = Vec::new();
-    let mut import_index = BookImportLookupIndex::load(storage)?;
+    let mut batch = ImportBatch::new(storage)?;
 
     let paths = paths
         .into_iter()
@@ -606,7 +564,7 @@ pub(super) fn import_epub_paths_impl(
 
     for chunk in paths.chunks(prepare_window) {
         let prepared = std::thread::scope(|scope| {
-            let prepare_index = &import_index;
+            let prepare_index = &batch.index;
             let handles = chunk
                 .iter()
                 .map(|path| {
@@ -630,13 +588,12 @@ pub(super) fn import_epub_paths_impl(
 
         for (path, prepared) in chunk.iter().zip(prepared) {
             let result =
-                prepared.and_then(|prepared| commit_prepared_epub_import(storage, tasks, prepared, &mut import_index));
+                prepared.and_then(|prepared| commit_prepared_epub_import(storage, tasks, prepared, &mut batch));
             match result {
-                Ok(Some((book, finalizer))) => {
-                    if let Some(book) = progress.emit_success(storage, book, finalizer.added_to_library) {
+                Ok(Some((book, added_to_library))) => {
+                    if let Some(book) = progress.emit_success(storage, book, added_to_library) {
                         books.push(book);
                     }
-                    finalizers.push(finalizer);
                 }
                 Ok(None) => {
                     progress.emit_skip();
@@ -651,7 +608,7 @@ pub(super) fn import_epub_paths_impl(
         }
     }
 
-    finalize_import_batch(storage, tasks, finalizers)?;
+    let library_save_failed = batch.commit(storage, tasks).is_err();
 
     let mut fields = vec![
         ("sources", source_count.to_string()),
@@ -665,6 +622,7 @@ pub(super) fn import_epub_paths_impl(
         books,
         failures,
         skipped,
+        library_save_failed,
     })
 }
 
@@ -705,27 +663,24 @@ pub(super) fn open_external_epub_paths_impl(
     let source_count = paths.len();
     let mut books = Vec::new();
     let mut failures = Vec::new();
-    let mut saw_epub = false;
+    let mut batch = ImportBatch::for_external(storage)?;
 
     for path in paths {
         let path = PathBuf::from(path);
         if !is_epub_file(&path) {
             continue;
         }
-        saw_epub = true;
 
         let bytes = std::fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0);
         match tasks.run_io_observed(storage.root(), bytes, TaskPriority::Foreground, || {
-            open_external_epub_path_unflushed_impl(storage, &path)
+            open_external_epub_path_unflushed_impl(storage, &path, &mut batch)
         }) {
             Ok(book) => books.push(book),
             Err(error) => failures.push(book_import_failure(&path, error)),
         }
     }
 
-    if saw_epub && !books.is_empty() {
-        storage.flush_content_dirty()?;
-    }
+    batch.commit(storage, tasks)?;
 
     let mut fields = vec![
         ("sources", source_count.to_string()),
@@ -738,6 +693,7 @@ pub(super) fn open_external_epub_paths_impl(
         books,
         failures,
         skipped: Vec::new(),
+        library_save_failed: false,
     })
 }
 
@@ -755,6 +711,7 @@ pub struct BookImportResult {
     pub books: Vec<BookRecord>,
     pub failures: Vec<BookImportFailure>,
     pub skipped: Vec<String>,
+    pub library_save_failed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1006,44 +963,40 @@ pub(super) fn import_text_paths_impl(
         check_import_library_writable(storage)?;
     }
     let mut progress = BookImportProgressReporter::new(on_progress, imports.len());
-    let mut import_index = BookImportLookupIndex::load(storage)?;
-    let batch = {
-        let mut state = TextImportBatchState {
-            import_index: &mut import_index,
-            progress: &mut progress,
-        };
-        if imports.len() <= 1 {
-            import_text_paths_direct(storage, tasks, imports, copy_source_file, rules, &mut state)
-        } else {
-            import_text_paths_with_pipeline(storage, tasks, imports, copy_source_file, rules, &mut state)?
-        }
+    let mut batch = ImportBatch::new(storage)?;
+    let mut state = TextImportBatchState {
+        batch: &mut batch,
+        progress: &mut progress,
     };
-    finalize_import_batch(storage, tasks, batch.finalizers)?;
+    let result = if imports.len() <= 1 {
+        Ok(import_text_paths_direct(
+            storage,
+            tasks,
+            imports,
+            copy_source_file,
+            rules,
+            &mut state,
+        ))
+    } else {
+        import_text_paths_with_pipeline(storage, tasks, imports, copy_source_file, rules, &mut state)
+    };
+    let library_save_failed = batch.commit(storage, tasks).is_err();
+    let mut result = result?;
+    result.library_save_failed = library_save_failed;
 
     let mut fields = vec![
         ("sources", source_count.to_string()),
         ("imported", progress.imported.to_string()),
-        ("failed", batch.failures.len().to_string()),
-        ("skipped", batch.skipped.len().to_string()),
+        ("failed", result.failures.len().to_string()),
+        ("skipped", result.skipped.len().to_string()),
     ];
     fields.extend(tasks.diagnostic_fields());
     diagnostics::record_timing("txt-import", started.elapsed(), &fields);
-    Ok(BookImportResult {
-        books: batch.books,
-        failures: batch.failures,
-        skipped: batch.skipped,
-    })
-}
-
-struct TextImportBatch {
-    books: Vec<BookRecord>,
-    failures: Vec<BookImportFailure>,
-    skipped: Vec<String>,
-    finalizers: Vec<ImportFinalizer>,
+    Ok(result)
 }
 
 struct TextImportBatchState<'a> {
-    import_index: &'a mut BookImportLookupIndex,
+    batch: &'a mut ImportBatch,
     progress: &'a mut BookImportProgressReporter,
 }
 
@@ -1054,8 +1007,8 @@ fn commit_prepared_text_selection(
     prepared: PreparedTextSelection,
     rules: Option<&TextImportRulesInput>,
     state: &mut TextImportBatchState<'_>,
-) -> Result<Option<(BookRecord, ImportFinalizer)>, BookImportFailure> {
-    import_text_path_impl(storage, tasks, prepared, import, rules, state.import_index)
+) -> Result<Option<(BookRecord, bool)>, BookImportFailure> {
+    import_text_path_impl(storage, tasks, prepared, import, rules, state.batch)
         .map_err(|error| book_import_failure(Path::new(&import.path), error))
 }
 
@@ -1066,11 +1019,10 @@ fn import_text_paths_direct(
     copy_source_file: bool,
     rules: Option<&TextImportRulesInput>,
     state: &mut TextImportBatchState<'_>,
-) -> TextImportBatch {
+) -> BookImportResult {
     let mut books = Vec::new();
     let mut failures = Vec::new();
     let mut skipped = Vec::new();
-    let mut finalizers = Vec::new();
     for import in imports {
         let path = PathBuf::from(&import.path);
         let prepared = match prepare_text_selection(
@@ -1097,21 +1049,20 @@ fn import_text_paths_direct(
                 continue;
             }
         };
-        let Some((book, finalizer)) = result else {
+        let Some((book, added_to_library)) = result else {
             state.progress.emit_skip();
             skipped.push(book_import_filename(&path));
             continue;
         };
-        if let Some(book) = state.progress.emit_success(storage, book, finalizer.added_to_library) {
+        if let Some(book) = state.progress.emit_success(storage, book, added_to_library) {
             books.push(book);
         }
-        finalizers.push(finalizer);
     }
-    TextImportBatch {
+    BookImportResult {
         books,
         failures,
         skipped,
-        finalizers,
+        library_save_failed: false,
     }
 }
 
@@ -1128,7 +1079,7 @@ fn import_text_paths_with_pipeline(
     copy_source_file: bool,
     rules: Option<&TextImportRulesInput>,
     state: &mut TextImportBatchState<'_>,
-) -> Result<TextImportBatch, String> {
+) -> Result<BookImportResult, String> {
     let queue = Arc::new(Mutex::new(imports.into_iter().enumerate().collect::<VecDeque<_>>()));
     let result_len = queue
         .lock()
@@ -1141,8 +1092,7 @@ fn import_text_paths_with_pipeline(
         .collect::<Vec<Option<BookRecord>>>();
     let mut failures = Vec::new();
     let mut skipped = Vec::new();
-    let mut finalizers = Vec::with_capacity(result_len);
-    let pipeline_result: Result<(), String> = std::thread::scope(|scope| {
+    std::thread::scope(|scope| -> Result<(), String> {
         for _ in 0..workers {
             let queue = Arc::clone(&queue);
             let sender = sender.clone();
@@ -1188,10 +1138,8 @@ fn import_text_paths_with_pipeline(
                         commit_prepared_text_selection(storage, tasks, &message.import, prepared, rules, state);
                     storage.end_text_import_prepared_handoff();
                     match result {
-                        Ok(Some((book, finalizer))) => {
-                            books[message.index] =
-                                state.progress.emit_success(storage, book, finalizer.added_to_library);
-                            finalizers.push(finalizer);
+                        Ok(Some((book, added_to_library))) => {
+                            books[message.index] = state.progress.emit_success(storage, book, added_to_library);
                         }
                         Ok(None) => {
                             state.progress.emit_skip();
@@ -1213,18 +1161,13 @@ fn import_text_paths_with_pipeline(
         }
 
         Ok(())
-    });
-    if let Err(error) = pipeline_result {
-        finalize_import_batch(storage, tasks, finalizers)?;
-        return Err(error);
-    }
-
+    })?;
     let books = books.into_iter().flatten().collect::<Vec<_>>();
-    Ok(TextImportBatch {
+    Ok(BookImportResult {
         books,
         failures,
         skipped,
-        finalizers,
+        library_save_failed: false,
     })
 }
 
@@ -1244,26 +1187,6 @@ fn check_import_library_writable(storage: &AppStorage) -> Result<(), String> {
         fs::remove_file(probe)
     };
     check().map_err(|error| format!("Cannot access library storage for import ({}): {error}", path.display()))
-}
-
-fn finalize_import_batch(
-    storage: &AppStorage,
-    tasks: &TaskService,
-    finalizers: Vec<ImportFinalizer>,
-) -> Result<(), String> {
-    if finalizers.is_empty() {
-        return Ok(());
-    }
-
-    storage.flush_content_dirty()?;
-    let mut pending_deletes = Vec::new();
-    for finalizer in finalizers {
-        if let Err(error) = finalizer.finalize(&mut pending_deletes) {
-            eprintln!("Failed to finalize committed import files: {error}");
-        }
-    }
-    deletion::enqueue_pending_delete_cleanup(tasks, pending_deletes);
-    Ok(())
 }
 
 #[tauri::command]
@@ -1296,9 +1219,12 @@ pub async fn check_book_content_mode_switch(
     editable: bool,
 ) -> Result<Option<BookModeSwitchConflict>, String> {
     let storage = (*storage).clone();
-    tauri::async_runtime::spawn_blocking(move || check_book_content_mode_switch_impl(&storage, id, editable))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _import_guard = storage.lock_import()?;
+        check_book_content_mode_switch_impl(&storage, id, editable)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1588,69 +1514,57 @@ pub async fn update_book(
     .map_err(|error| error.to_string())?
 }
 
-fn update_book_impl(storage: &AppStorage, id: String, changes: Value) -> Result<Option<CoverRecord>, String> {
+pub(super) fn update_book_impl(
+    storage: &AppStorage,
+    id: String,
+    changes: Value,
+) -> Result<Option<CoverRecord>, String> {
     let Some(object) = changes.as_object() else {
         return Ok(None);
     };
     let Some(metadata) = object.get("metadata") else {
         return Ok(None);
     };
-    let mut cover_changed = false;
-    {
-        let mut state = storage.lock_state()?;
-        let Some(book_index) = state
-            .library
+    let generated = storage.writer()?.commit_if_changed(|library| {
+        let Some(book) = library
             .books
-            .iter()
-            .position(|book| book.id == id && book.scope == BookScope::Library)
+            .iter_mut()
+            .find(|book| book.id == id && book.scope == BookScope::Library)
         else {
-            return Ok(None);
+            return Ok((None, false));
         };
-        let mut book = state.library.books[book_index].clone();
-        let previous_author = library_book_author(&book);
-
+        let previous_author = library_book_author(book);
         book.metadata = metadata.clone();
-        if book.generated_cover {
-            let cover = create_text_cover_input(
-                metadata,
-                Path::new(&book.name).file_stem().and_then(|name| name.to_str()),
-            );
-            if book.source_format == BookSourceFormat::Txt
-                && let Some(cover) = cover.as_ref()
-            {
-                write_text_cover_to_unpacked(storage, &id, cover)?;
-            }
-            write_cover(storage, &id, cover)?;
-            cover_changed = true;
-        }
-        if let Some(updated_at) = object.get("updatedAt").and_then(Value::as_u64)
-            && book.updated_at.is_none_or(|current| updated_at > current)
-        {
-            book.updated_at = Some(updated_at);
-        }
-        state.library.books[book_index] = book;
+        let generated = book.generated_cover.then(|| (book.source_format, book.name.clone()));
+        book.updated_at = book.updated_at.max(object.get("updatedAt").and_then(Value::as_u64));
         if let Some(previous_author) = previous_author
-            && library_book_author(&state.library.books[book_index]).as_ref() != Some(&previous_author)
-            && !state
-                .library
+            && library_book_author(book).as_ref() != Some(&previous_author)
+            && !library
                 .books
                 .iter()
                 .filter(|book| book.scope == BookScope::Library)
                 .filter_map(library_book_author)
                 .any(|candidate| candidate == previous_author)
         {
-            state.library.pins.authors.retain(|author| author != &previous_author);
+            library.pins.authors.retain(|author| author != &previous_author);
         }
+        Ok((generated, true))
+    })?;
+
+    let Some((format, name)) = generated else {
+        return Ok(None);
+    };
+    let cover = create_text_cover_input(metadata, Path::new(&name).file_stem().and_then(|name| name.to_str()));
+    if format == BookSourceFormat::Txt
+        && let Some(cover) = &cover
+        && let Err(error) = write_text_cover_to_unpacked(storage, &id, cover)
+    {
+        eprintln!("Failed to update the generated publication cover for {id}: {error}");
     }
-
-    storage.mark_library_dirty();
-    storage.flush_content_dirty()?;
-
-    if cover_changed {
-        return read_cover_record(storage, id).map(Some);
-    }
-
-    Ok(None)
+    let updated = write_cover(storage, &id, cover).and_then(|()| read_cover_record(storage, id.clone()));
+    Ok(updated
+        .inspect_err(|error| eprintln!("Failed to refresh the shelf cover for {id}: {error}"))
+        .ok())
 }
 
 #[tauri::command]

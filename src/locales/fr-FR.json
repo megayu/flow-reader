@@ -178,6 +178,7 @@
   "image_preview.zoom_out": "Réduire",
 
   "import.result.summary": "Importés : {1}, échecs : {2}, ignorés : {3}",
+  "import.result.unsaved": "Impossible d’enregistrer la bibliothèque. Il faudra peut-être réimporter les livres après le redémarrage.",
   "import.title.progress": "Importation des livres",
 
   "language.title": "Langue",

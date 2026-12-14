@@ -881,43 +881,27 @@ fn commit_book_text_edit(
     id: &str,
     word_counts: Option<(u64, u64)>,
 ) -> Result<(StoredBook, BookRecord), String> {
-    // Publish the new revision only after the library write succeeds. The flush/state locks
-    // prevent concurrent checkpoints from persisting a provisional revision or losing state.
-    let _flush_guard = storage
-        .inner
-        .flush_lock
-        .lock()
-        .map_err(|_| "storage flush lock poisoned".to_string())?;
-    let mut state = storage.lock_state()?;
-    let mut library = clone_library(&state.library);
-    let book = library
-        .books
-        .iter_mut()
-        .find(|book| book.id == id && book.scope == BookScope::Library)
-        .ok_or_else(|| "Book not found".to_string())?;
-    let now = now_ms();
-    let previous_word_count = book.word_count;
-    mark_book_content_updated_fields(book, now)?;
-    if let (Some(total), Some((before, after))) = (previous_word_count, word_counts) {
-        book.word_count = Some(if after >= before {
-            total.saturating_add(after - before)
-        } else {
-            total.saturating_sub(before - after)
-        });
-    }
-    book.updated_at = Some(now);
-    let book = book.clone();
-    // Resolve fallible response data before the commit point as well.
-    let record = storage.compose_book(&book)?;
-    let mut dirty = storage
-        .inner
-        .dirty
-        .lock()
-        .map_err(|_| "storage dirty lock poisoned".to_string())?;
-    write_json(&library_path(storage.root())?, &library)?;
-    state.library = library;
-    dirty.library = false;
-    Ok((book, record))
+    storage.writer()?.commit(|library| {
+        let book = library
+            .books
+            .iter_mut()
+            .find(|book| book.id == id && book.scope == BookScope::Library)
+            .ok_or_else(|| "Book not found".to_string())?;
+        let now = now_ms();
+        let previous_word_count = book.word_count;
+        mark_book_content_updated_fields(book, now)?;
+        if let (Some(total), Some((before, after))) = (previous_word_count, word_counts) {
+            book.word_count = Some(if after >= before {
+                total.saturating_add(after - before)
+            } else {
+                total.saturating_sub(before - after)
+            });
+        }
+        book.updated_at = Some(now);
+        let book = book.clone();
+        let record = storage.compose_book(&book)?;
+        Ok((book, record))
+    })
 }
 
 fn resolve_unpacked_resource_path(unpacked_dir: &Path, href: &str) -> Result<PathBuf, String> {
@@ -941,23 +925,19 @@ fn resolve_unpacked_resource_path(unpacked_dir: &Path, href: &str) -> Result<Pat
 }
 
 pub(super) fn mark_library_book_content_updated(storage: &AppStorage, id: &str) -> Result<Option<StoredBook>, String> {
-    let updated = {
-        let mut state = storage.lock_state()?;
-        let Some(book) = state
-            .library
+    storage.writer()?.commit_if_changed(|library| {
+        let Some(book) = library
             .books
             .iter_mut()
             .find(|book| book.id == id && book.scope == BookScope::Library)
         else {
-            return Ok(None);
+            return Ok((None, false));
         };
         let now = now_ms();
         mark_book_content_updated_fields(book, now)?;
-        book.updated_at = Some(now);
-        book.clone()
-    };
-    storage.mark_library_dirty();
-    Ok(Some(updated))
+        book.updated_at = book.updated_at.max(Some(now));
+        Ok((Some(book.clone()), true))
+    })
 }
 
 pub(super) fn replace_book_text_impl(

@@ -99,33 +99,26 @@ pub fn runtime_window_ui_state(app: &AppHandle) -> Result<WindowUiState, String>
 pub fn persist_app_close_state(window: &Window, storage: &AppStorage, input: AppCloseInput) -> Result<(), String> {
     checkpoint::apply_book_state_checkpoints(storage, input.book_checkpoints)?;
 
-    let recent_books_changed = match input.recent_book_ids {
-        Some(recent_book_ids) => {
-            let mut state = storage.lock_state()?;
-            let library_book_ids = state
-                .library
-                .books
-                .iter()
-                .filter(|book| book.scope == BookScope::Library)
-                .map(|book| book.id.clone())
-                .collect::<HashSet<_>>();
-            let mut seen = HashSet::new();
-            let recent_book_ids = recent_book_ids
-                .into_iter()
-                .filter(|id| library_book_ids.contains(id) && seen.insert(id.clone()))
-                .take(RECENT_BOOK_LIMIT)
-                .collect::<Vec<_>>();
-            if state.library.recent_book_ids == recent_book_ids {
-                false
-            } else {
-                state.library.recent_book_ids = recent_book_ids;
-                true
-            }
+    if let Some(recent_book_ids) = input.recent_book_ids {
+        let writer = storage.writer()?;
+        let mut state = writer.state()?;
+        let library_book_ids = state
+            .library
+            .books
+            .iter()
+            .filter(|book| book.scope == BookScope::Library)
+            .map(|book| book.id.clone())
+            .collect::<HashSet<_>>();
+        let mut seen = HashSet::new();
+        let recent_book_ids = recent_book_ids
+            .into_iter()
+            .filter(|id| library_book_ids.contains(id) && seen.insert(id.clone()))
+            .take(RECENT_BOOK_LIMIT)
+            .collect::<Vec<_>>();
+        if state.library.recent_book_ids != recent_book_ids {
+            state.library.recent_book_ids = recent_book_ids;
+            state.library_dirty = true;
         }
-        None => false,
-    };
-    if recent_books_changed {
-        storage.mark_library_dirty();
     }
 
     let runtime = window
