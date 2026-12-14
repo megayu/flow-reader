@@ -53,6 +53,23 @@ test('a failed tab save keeps the new highlight available for a close retry', as
   }
 })
 
+test('closing a tab preserves the last valid position when the display has no matching section', async () => {
+  const reader = new readerModel.Reader()
+  const tab = reader.addTab(createTestBook({ cfi: 'last-valid', percentage: 0.72 }))
+  tab.sections = [{ href: 'chapter.xhtml', index: 0 }]
+  const point = { href: 'missing.xhtml', index: 3, cfi: 'fallback', displayed: { page: 1, total: 1 } }
+  tab.currentLocation = { start: point, end: point }
+  const persist = vi.spyOn(db.books, 'persistState').mockResolvedValue(undefined)
+  try {
+    await tab.flushForClose()
+    const saved = persist.mock.calls[0]?.[0].state
+    assert.equal(saved?.cfi, 'last-valid')
+    assert.equal(saved?.percentage, 0.72)
+  } finally {
+    persist.mockRestore()
+  }
+})
+
 test('reader close reports resource release failures after disposing the rendering', async () => {
   const reader = new readerModel.Reader()
   const tab = reader.addTab(createTestBook({ id: 'close-failure' }))

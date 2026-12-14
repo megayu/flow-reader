@@ -9,8 +9,7 @@ export const ANNOTATION_CHECKPOINT_NET_LIMIT = 20
 export interface BookPersistenceHost {
   getBook: () => BookRecord
   applyBookUpdate: (book: BookRecord, changes: Partial<BookRecord>) => void
-  createCurrentPositionUpdate: () => Partial<BookRecord> | undefined
-  waitForNavigation: () => Promise<void> | undefined
+  waitForPosition: () => Promise<void>
 }
 
 interface CheckpointOptions {
@@ -182,29 +181,19 @@ export class BookPersistenceController {
     return this.checkpoint(host, { force: true })
   }
 
-  private captureCurrentPosition(host: BookPersistenceHost) {
-    const positionUpdate = host.createCurrentPositionUpdate()
-    if (positionUpdate) this.recordPosition(host, positionUpdate)
-  }
-
-  private async captureStableState(host: BookPersistenceHost) {
-    await host.waitForNavigation()
-    this.captureCurrentPosition(host)
-  }
-
   async flushForClose(host: BookPersistenceHost, onStateCaptured?: () => void) {
-    await this.captureStableState(host)
+    await host.waitForPosition()
     onStateCaptured?.()
     await this.checkpoint(host, { close: true })
   }
 
   async persistCurrentState(host: BookPersistenceHost) {
-    await this.captureStableState(host)
+    await host.waitForPosition()
     await this.checkpoint(host, { force: true })
   }
 
   async captureForAppClose(host: BookPersistenceHost) {
-    await this.captureStableState(host)
+    await host.waitForPosition()
     await this.checkpointTail
     if (this.revision === this.committedRevision) return
     return this.createCheckpoint(host.getBook())

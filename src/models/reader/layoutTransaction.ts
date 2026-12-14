@@ -67,9 +67,6 @@ export class BookLayoutTransactionController {
     if (!target) return
 
     tab.rememberCurrentLayoutSpread()
-    tab.allowLocationJump = false
-    tab.navigationDirection = undefined
-    tab.relayoutAnchorSectionIndexes = [...tab.visibleSectionIndexes]
     const rendition = tab.rendition
     const session = rendition?.session
     const layoutKey = tab.layoutAnchorKey(width, height)
@@ -110,9 +107,6 @@ export class BookLayoutTransactionController {
     if (!resolvedTarget) return
 
     tab.resetLayoutPageState()
-    tab.allowLocationJump = false
-    tab.navigationDirection = undefined
-    tab.relayoutAnchorSectionIndexes = [...tab.visibleSectionIndexes]
 
     try {
       await tab.commitReaderOperation(tab.rendition?.session.display(resolvedTarget), {

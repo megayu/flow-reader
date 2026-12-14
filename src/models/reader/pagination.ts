@@ -114,6 +114,7 @@ export interface HeaderPathItem {
 }
 
 export interface LocationRequestIntent {
+  preferredSectionIndex?: number
   anchorTarget?: string
   layoutKey?: string
   updateAnchor: boolean

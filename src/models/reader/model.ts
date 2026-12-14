@@ -297,9 +297,6 @@ export class BookTab {
   private sectionNavIndex?: SectionNavIndex
   private currentSpreadState?: ReadingSpreadRecord
   preferredSectionIndex?: number
-  allowLocationJump = false
-  navigationDirection?: -1 | 1
-  relayoutAnchorSectionIndexes?: number[]
   private runtimeAnchorCfi?: string
   runtimeSpreadAnchor?: ReadingSpreadRecord
   contentReloadTarget?: string
@@ -446,15 +443,12 @@ export class BookTab {
       const ownsTurning = !this.turning
       if (ownsTurning) this.turning = true
       try {
-        this.preferredSectionIndex = resolvedSection?.index
-        this.allowLocationJump = true
-        this.navigationDirection = undefined
-        this.relayoutAnchorSectionIndexes = undefined
         if (returnable) this.showPrevLocation()
 
         const spread = hydrateReflowableSpread(restoredSpread, this.sections, this.layoutStyleSignature)
         if (spread && session?.supportsSpreadNavigation()) {
           await this.commitReaderOperation(session.restoreSpread(spread), {
+            preferredSectionIndex: resolvedSection?.index,
             anchorTarget: resolvedTarget,
             updateAnchor: true,
             userNavigation: true,
@@ -466,6 +460,7 @@ export class BookTab {
           alignTargetAsSpreadStart,
         })
         await this.commitReaderOperation(display, {
+          preferredSectionIndex: resolvedSection?.index,
           anchorTarget: resolvedTarget,
           updateAnchor: true,
           userNavigation: true,
@@ -532,7 +527,7 @@ export class BookTab {
   private async waitForPendingPositionTransactions() {
     while (true) {
       const initialPosition = this.initialPositionPromise
-      if (initialPosition) await initialPosition
+      if (initialPosition) await initialPosition.catch(() => undefined)
       await this.navigation.waitForPending()
       await this.layoutTransactions.waitForPending()
       if (!this.initialPositionPromise && !this.navigation.pending) return
@@ -633,8 +628,7 @@ export class BookTab {
     return {
       getBook: () => this.book,
       applyBookUpdate: (book, changes) => this.applyBookUpdate(book, changes),
-      createCurrentPositionUpdate: () => this.createCurrentPositionUpdate(),
-      waitForNavigation: () => this.navigation.pending,
+      waitForPosition: () => this.waitForPendingPositionTransactions(),
     }
   }
 
@@ -844,25 +838,6 @@ export class BookTab {
     return true
   }
 
-  private createCurrentPositionUpdate(percentage?: number): Partial<BookRecord> | undefined {
-    if (!this.currentLocation || !this.sections) return
-
-    percentage ??= calculateReadingPercentage({
-      location: this.currentLocation,
-      readingMetrics: this.readingMetrics,
-      sectionCount: this.sections.length,
-      sectionAsPage: this.isScrolledDocument || this.rendition?.session?.layout?.name === 'pre-paginated',
-    })
-
-    const cfi = this.locationAnchorCfi(this.currentLocation)
-
-    return {
-      cfi,
-      percentage,
-      configuration: mergeConfigurationWithSpread(this.book.configuration, this.currentSpreadState),
-    }
-  }
-
   async flushForClose(onStateCaptured?: () => void) {
     return this.persistence.flushForClose(this.persistenceHost(), onStateCaptured)
   }
@@ -937,7 +912,11 @@ export class BookTab {
     const style = this.layoutStyleSignature
     try {
       const result = await operation.finished
-      if (!result || rendition !== this.rendition || result.requestId !== operation.requestId) return
+      if (!result) return
+      if (rendition !== this.rendition || result.requestId !== operation.requestId) {
+        this.rejectedLocationEventCount++
+        return
+      }
       this.commitReaderSnapshot(result, intent, style)
     } finally {
       reader.refreshImageResourceActivity()
@@ -961,11 +940,8 @@ export class BookTab {
       })
     }
 
-    if (!this.shouldAcceptRelocatedLocation(percentage, visibleSections)) {
-      this.rejectedLocationEventCount++
-      return
-    }
-
+    // The session already published this view. Its matching snapshot owns the header and progress.
+    if (locationIntent.userNavigation) this.preferredSectionIndex = locationIntent.preferredSectionIndex
     const currentSpreadState = snapshotReflowableSpread(result.spread, style)
     this.currentLocation = loc
     this.observeRecentReadingLocation(loc, locationIntent)
@@ -991,15 +967,15 @@ export class BookTab {
 
       // Unmatched end sections refresh navigation but must not persist fallback progress.
       if (hasKnownEndSection) {
-        const positionUpdate = this.createCurrentPositionUpdate(percentage)
-        if (positionUpdate) {
-          this.persistence.recordPosition(this.persistenceHost(), positionUpdate)
-        }
+        this.persistence.recordPosition(this.persistenceHost(), {
+          cfi: this.locationAnchorCfi(loc),
+          percentage,
+          configuration: mergeConfigurationWithSpread(this.book.configuration, currentSpreadState),
+        })
       }
     }
 
     this.commitPaginationSnapshot(result, percentage, activeSection)
-    this.clearLocationIntent()
     this.rendered = true
   }
 
@@ -1497,63 +1473,6 @@ export class BookTab {
     })
   }
 
-  private shouldAcceptRelocatedLocation(percentage: number | undefined, visibleSections: ISection[]) {
-    if (this.relayoutAnchorSectionIndexes?.length) {
-      const nextIndexes = new Set(visibleSections.map((section) => section.index))
-      const stillAnchored = this.relayoutAnchorSectionIndexes.some((index) => nextIndexes.has(index))
-      if (!stillAnchored) return false
-    }
-
-    if (this.isNavigationSectionProgressConsistent(visibleSections)) {
-      return true
-    }
-
-    const currentPercentage = this.paginationSnapshot?.percentage
-    if (
-      !this.allowLocationJump &&
-      typeof currentPercentage === 'number' &&
-      Number.isFinite(currentPercentage) &&
-      typeof percentage === 'number' &&
-      Number.isFinite(percentage)
-    ) {
-      const delta = percentage - currentPercentage
-
-      if (this.navigationDirection === 1 && delta < -0.01) return false
-      if (this.navigationDirection === -1 && delta > 0.01) return false
-      if (!this.navigationDirection && delta < -0.2) return false
-    }
-
-    return true
-  }
-
-  private isNavigationSectionProgressConsistent(visibleSections: ISection[]) {
-    if (!this.navigationDirection) return false
-
-    const nextIndexes = visibleSections.map((section) => section.index).filter((index) => typeof index === 'number')
-    const currentIndexes = this.paginationSnapshot?.visibleSectionIndexes.length
-      ? this.paginationSnapshot.visibleSectionIndexes
-      : this.visibleSectionIndexes
-
-    if (!nextIndexes.length || !currentIndexes.length) return false
-
-    const nextMin = Math.min(...nextIndexes)
-    const nextMax = Math.max(...nextIndexes)
-    const currentMin = Math.min(...currentIndexes)
-    const currentMax = Math.max(...currentIndexes)
-
-    if (this.navigationDirection === 1) {
-      return nextMax > currentMax && nextMin >= currentMin
-    }
-
-    return nextMin < currentMin && nextMax <= currentMax
-  }
-
-  private clearLocationIntent() {
-    this.allowLocationJump = false
-    this.navigationDirection = undefined
-    this.relayoutAnchorSectionIndexes = undefined
-  }
-
   get currentSection() {
     const index = this.location?.start.index
     return (
@@ -1715,6 +1634,8 @@ export class BookTab {
     this.epub = undefined
     this.replaceFrameWindows([])
     this.rendition = undefined
+    this.currentLocation = undefined
+    this.paginationSnapshot = undefined
     this.section = undefined
     this.sections = undefined
     this.readingMetrics = undefined

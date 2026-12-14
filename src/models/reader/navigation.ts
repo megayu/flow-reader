@@ -65,10 +65,6 @@ export class BookNavigationController {
     if (pendingLayout) await pendingLayout
 
     return this.run(tab, async () => {
-      tab.preferredSectionIndex = undefined
-      tab.navigationDirection = direction
-      tab.allowLocationJump = false
-      tab.relayoutAnchorSectionIndexes = undefined
       await tab.commitReaderOperation(
         direction === -1 ? tab.rendition?.session.prev() : tab.rendition?.session.next(),
         {
