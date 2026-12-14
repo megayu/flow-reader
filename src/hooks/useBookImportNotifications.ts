@@ -11,7 +11,7 @@ export function useBookImportNotifications() {
 
   return useCallback(
     (result: BookImportResult) => {
-      const imported = result.books.length
+      const { imported } = result
       const failed = result.failures.length
       const skipped = result.skipped.length
       if (imported === 0 && failed === 0 && skipped === 0 && !result.librarySaveFailed) return

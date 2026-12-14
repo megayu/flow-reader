@@ -1934,7 +1934,7 @@ fn import_text_path_locked(
             return Ok(None);
         } else {
             let created_at = now_ms();
-            let id = id_from_hash(&hash);
+            let id = import_index.new_book_id(&hash)?;
             let book = StoredBook {
                 id: id.clone(),
                 scope: BookScope::Library,

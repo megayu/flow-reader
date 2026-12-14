@@ -2368,6 +2368,28 @@ fn epub_import_command_returns_successes_when_later_source_fails() {
 }
 
 #[test]
+fn historical_content_gets_its_own_identity_after_source_replacement() {
+    let root = temp_root("historical-epub");
+    let source = root.join("current.epub");
+    let original = root.join("original.epub");
+    write_minimal_epub_file(&source, "First", "first body");
+    fs::copy(&source, &original).unwrap();
+    let storage = test_storage_with_books(&root, Vec::new());
+    let first = import_single_epub_for_test(&storage, &source).unwrap();
+    write_minimal_epub_file(&source, "Second", "second body");
+    import_single_epub_for_test(&storage, &source).unwrap();
+    let external = open_external_epub_path_impl(&storage, &original).unwrap();
+    assert_ne!(external.id, first.id);
+    assert_eq!(open_external_epub_path_impl(&storage, &source).unwrap().id, first.id);
+    assert_eq!(
+        import_single_epub_for_test(&storage, &original).unwrap().id,
+        external.id
+    );
+    assert_eq!(storage.stored_book(&first.id).unwrap().source_path, source);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn epub_import_resolves_content_and_path_identity_without_losing_local_changes() {
     let root = temp_root("flow-reader-epub-replace-cleanup-test");
     let source_dir = root.join("first");

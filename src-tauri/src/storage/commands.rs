@@ -619,6 +619,7 @@ pub(super) fn import_epub_paths_impl(
     fields.extend(tasks.diagnostic_fields());
     diagnostics::record_timing("epub-import", started.elapsed(), &fields);
     Ok(BookImportResult {
+        imported: progress.imported,
         books,
         failures,
         skipped,
@@ -690,6 +691,7 @@ pub(super) fn open_external_epub_paths_impl(
     fields.extend(tasks.diagnostic_fields());
     diagnostics::record_timing("epub-open-external", started.elapsed(), &fields);
     Ok(BookImportResult {
+        imported: books.len(),
         books,
         failures,
         skipped: Vec::new(),
@@ -708,6 +710,7 @@ pub struct BookImportFailure {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BookImportResult {
+    pub imported: usize,
     pub books: Vec<BookRecord>,
     pub failures: Vec<BookImportFailure>,
     pub skipped: Vec<String>,
@@ -1059,6 +1062,7 @@ fn import_text_paths_direct(
         }
     }
     BookImportResult {
+        imported: state.progress.imported,
         books,
         failures,
         skipped,
@@ -1164,6 +1168,7 @@ fn import_text_paths_with_pipeline(
     })?;
     let books = books.into_iter().flatten().collect::<Vec<_>>();
     Ok(BookImportResult {
+        imported: state.progress.imported,
         books,
         failures,
         skipped,

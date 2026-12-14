@@ -186,6 +186,7 @@ export interface BookImportFailure {
 }
 
 export interface BookImportResult {
+  imported: number
   librarySaveFailed?: boolean
   books: BookRecord[]
   failures: BookImportFailure[]

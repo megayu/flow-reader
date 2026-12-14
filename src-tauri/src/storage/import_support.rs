@@ -16,7 +16,7 @@ pub(super) struct BookImportLookupIndex {
     export_hashes: HashMap<String, usize>,
     ids: HashMap<String, usize>,
     book_keys: Vec<Option<LibraryBookLookupKeys>>,
-    external_books: HashMap<String, StoredBook>,
+    external_books: HashMap<String, String>,
 }
 
 struct LibraryBookLookupKeys {
@@ -51,7 +51,11 @@ impl BookImportLookupIndex {
     }
 
     pub(super) fn from_books(books: &[StoredBook]) -> Self {
-        let mut source_paths = HashMap::with_capacity(books.len());
+        Self::build(books, true)
+    }
+
+    fn build(books: &[StoredBook], include_paths: bool) -> Self {
+        let mut source_paths = HashMap::new();
         let mut hashes = HashMap::with_capacity(books.len());
         let mut export_hashes = HashMap::with_capacity(books.len());
         let mut ids = HashMap::with_capacity(books.len());
@@ -61,13 +65,18 @@ impl BookImportLookupIndex {
             ids.entry(book.id.clone()).or_insert(index);
             if book.scope == BookScope::External {
                 if !book.source_hash.is_empty() {
-                    external_books.insert(book.source_hash.clone(), book.clone());
+                    external_books.insert(book.source_hash.clone(), book.id.clone());
                 }
                 book_keys.push(None);
                 continue;
             }
-            let source_path = source_path_key(&book.source_path);
-            source_paths.entry(source_path.clone()).or_insert(index);
+            let source_path = if include_paths {
+                let path = source_path_key(&book.source_path);
+                source_paths.entry(path.clone()).or_insert(index);
+                path
+            } else {
+                String::new()
+            };
             if !book.source_hash.is_empty() {
                 hashes.entry(book.source_hash.clone()).or_insert(index);
             }
@@ -98,11 +107,19 @@ impl BookImportLookupIndex {
         self.hashes.get(hash).copied()
     }
 
-    pub(super) fn id_index(&self, books: &[StoredBook], hash: &str) -> Option<usize> {
-        self.ids
-            .get(&id_from_hash(hash))
-            .copied()
-            .filter(|index| books[*index].scope == BookScope::Library)
+    pub(super) fn new_book_id(&self, hash: &str) -> Result<String, String> {
+        if let Some(id) = self.external_books.get(hash) {
+            return Ok(id.clone());
+        }
+        // Replacing a source preserves its book ID. The old content can return later.
+        let id = id_from_hash(hash);
+        if !self.ids.contains_key(&id) {
+            return Ok(id);
+        }
+        hash.get(16..32)
+            .filter(|id| !self.ids.contains_key(*id))
+            .map(str::to_owned)
+            .ok_or_else(|| "Book ID already in use".to_string())
     }
 
     pub(super) fn export_hash_index(&self, books: &[StoredBook], hash: &str) -> Option<usize> {
@@ -117,11 +134,8 @@ impl BookImportLookupIndex {
         }
     }
 
-    pub(super) fn external_book(&self, hash: &str) -> Option<&StoredBook> {
-        self.external_books.get(hash)
-    }
-
-    pub(super) fn by_id<'a>(&'a self, books: &'a [StoredBook], id: &str) -> Option<&'a StoredBook> {
+    pub(super) fn external_book<'a>(&self, books: &'a [StoredBook], hash: &str) -> Option<&'a StoredBook> {
+        let id = self.external_books.get(hash)?;
         self.ids.get(id).map(|&index| &books[index])
     }
 
@@ -131,6 +145,7 @@ impl BookImportLookupIndex {
             self.book_keys.resize_with(index + 1, || None);
         }
         if book.scope != BookScope::Library {
+            self.external_books.insert(book.source_hash.clone(), book.id.clone());
             return;
         }
         self.external_books.remove(&book.source_hash);
@@ -209,7 +224,7 @@ pub(super) fn existing_book_import(
     hash: &str,
 ) -> Option<ExistingBookImport> {
     let source_path_index = lookup.source_path_index(source_path);
-    let identity_index = lookup.hash_index(hash).or_else(|| lookup.id_index(books, hash));
+    let identity_index = lookup.hash_index(hash);
     let export_identity_index = lookup.export_hash_index(books, hash);
     if let Some(index) = source_path_index {
         let book = &books[index];
@@ -248,7 +263,8 @@ pub(super) fn import_book_id(
                 | ExistingBookImport::AdoptSource(i)
                 | ExistingBookImport::ReplaceContent(i),
             ) => state.library.books[i].id.clone(),
-            _ => id_from_hash(hash),
+            Some(ExistingBookImport::Skip) => id_from_hash(hash),
+            None => index.new_book_id(hash)?,
         },
     )
 }
@@ -545,11 +561,7 @@ impl ImportBatch {
 
     pub(super) fn for_external(storage: &AppStorage) -> Result<Self, String> {
         let state = storage.lock_state()?;
-        let mut index = BookImportLookupIndex::default();
-        for (i, book) in state.library.books.iter().enumerate() {
-            index.ids.entry(book.id.clone()).or_insert(i);
-        }
-        index.book_keys.resize_with(state.library.books.len(), || None);
+        let index = BookImportLookupIndex::build(&state.library.books, false);
         Ok(Self {
             index,
             pending_deletes: Vec::new(),

@@ -173,7 +173,7 @@ pub(in crate::storage) fn commit_prepared_epub_import(
             let existing = existing_book_import(import_index, &state.library.books, &source_path, &hash);
             let external_promotion = existing
                 .is_none()
-                .then(|| import_index.external_book(&hash).cloned())
+                .then(|| import_index.external_book(&state.library.books, &hash).cloned())
                 .flatten();
 
             if let Some(ExistingBookImport::SameContent(index)) = existing {
@@ -206,7 +206,7 @@ pub(in crate::storage) fn commit_prepared_epub_import(
             } else if matches!(existing, Some(ExistingBookImport::Skip)) {
                 return Ok(None);
             } else {
-                let id = id_from_hash(&hash);
+                let id = import_index.new_book_id(&hash)?;
                 let now = now_ms();
                 let book = if let Some(mut book) = external_promotion.clone() {
                     let (_, content_mode) = inspection
@@ -371,11 +371,16 @@ pub(in crate::storage) fn open_external_epub_path_unflushed_impl(
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "book.epub".to_string());
     let hash = hash_file(&source_path)?;
-    let id = id_from_hash(&hash);
-
     let existing = {
         let state = storage.lock_state()?;
-        batch.index.by_id(&state.library.books, &id).cloned()
+        let books = &state.library.books;
+        batch
+            .index
+            .hash_index(&hash)
+            .or_else(|| batch.index.export_hash_index(books, &hash))
+            .map(|index| &books[index])
+            .or_else(|| batch.index.external_book(books, &hash))
+            .cloned()
     };
     let now = now_ms();
     if let Some(mut book) = existing {
@@ -389,6 +394,7 @@ pub(in crate::storage) fn open_external_epub_path_unflushed_impl(
         return batch.index.publish_book(storage, book, Some(BookScope::External));
     }
 
+    let id = batch.index.new_book_id(&hash)?;
     let (parsed, content_mode) = inspect_epub_info(&source_path)?;
     let files = BookFileTransaction::begin_cover(storage, &id)?;
     let result = (|| {

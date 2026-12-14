@@ -261,7 +261,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
             total: count,
           })),
         )
-        return { books: streamed ? [] : imported, failures: [], skipped: [] }
+        return { imported: imported.length, books: streamed ? [] : imported, failures: [], skipped: [] }
       }
 
       globalWindow.__FLOW_TEST_TAURI__ = {
@@ -800,7 +800,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
           const opened = externalOpenQueue.splice(0, Math.max(paths.length, 1))
           opened.forEach((book) => bookStore.set(book.id, book))
           globalWindow.__FLOW_TEST_TAURI__?.bookImportOperations.push('epub:finish')
-          return { books: opened, failures: [], skipped: [] }
+          return { imported: opened.length, books: opened, failures: [], skipped: [] }
         }
         if (command === 'get_text_import_encodings') {
           return fixtureTextImportEncodings

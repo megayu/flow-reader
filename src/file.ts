@@ -121,6 +121,7 @@ export async function handleFilePaths(
     if (!batch) return []
 
     const result = {
+      imported: batch.epubResult.imported + batch.textResult.imported,
       books: [...batch.epubResult.books, ...batch.textResult.books],
       librarySaveFailed: batch.textResult.librarySaveFailed ?? batch.epubResult.librarySaveFailed,
       failures: [...batch.epubResult.failures, ...batch.textResult.failures],
@@ -262,6 +263,7 @@ export async function setupNativeOpenFiles({
         if (!batch) return
 
         const importResult = {
+          imported: batch.textResult.imported,
           books: batch.textResult.books,
           librarySaveFailed: batch.textResult.librarySaveFailed ?? batch.epubResult.librarySaveFailed,
           failures: [...batch.epubResult.failures, ...batch.textResult.failures],
@@ -350,7 +352,7 @@ function initialBookImportProgress(total: number): BookImportProgress {
 }
 
 function emptyBookImportResult(): BookImportResult {
-  return { books: [], failures: [], skipped: [] }
+  return { imported: 0, books: [], failures: [], skipped: [] }
 }
 
 interface DirectTextImportBatchOptions {
@@ -386,7 +388,7 @@ async function runDirectTextImportBatch(
         (progress) =>
           aggregateBookImportProgress(progress, total, {
             completed: epubPaths.length,
-            imported: epubResult.books.length,
+            imported: epubResult.imported,
             failed: epubResult.failures.length,
             skipped: epubResult.skipped.length,
           }),
@@ -436,7 +438,7 @@ async function runBookImportPhase(
     presentProgress({
       total,
       completed: total,
-      imported: result.books.length,
+      imported: result.imported,
       failed: result.failures.length,
       skipped: result.skipped.length,
     }),
