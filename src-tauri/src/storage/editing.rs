@@ -384,6 +384,7 @@ fn generated_text_section_index(href: &str) -> Option<usize> {
 struct SourceTextLine {
     text: String,
     offset: u64,
+    lossy_utf8: Option<Vec<u8>>,
 }
 
 fn streaming_source_encoding(metadata: &Value) -> Result<String, String> {
@@ -447,7 +448,7 @@ fn decode_source_line(bytes: &[u8], encoding: &str, first_line: bool) -> Result<
     let bom_len = encoding_rs::Encoding::for_bom(line_end)
         .filter(|(bom, _)| first_line && *bom == codec)
         .map_or(0, |(_, len)| len);
-    let (decoded, _) = codec.decode_without_bom_handling(&line_end[bom_len..]);
+    let (decoded, had_errors) = codec.decode_without_bom_handling(&line_end[bom_len..]);
     let trimmed_start = decoded.len() - decoded.trim_start().len();
     let trimmed_end = decoded.trim_end().len();
     if trimmed_start >= trimmed_end {
@@ -458,6 +459,7 @@ fn decode_source_line(bytes: &[u8], encoding: &str, first_line: bool) -> Result<
     Ok(Some(SourceTextLine {
         text: decoded[trimmed_start..trimmed_end].to_string(),
         offset: (bom_len + prefix_len) as u64,
+        lossy_utf8: (had_errors && codec == encoding_rs::UTF_8).then(|| line_end[bom_len + prefix_len..].to_vec()),
     }))
 }
 
@@ -520,8 +522,31 @@ fn source_update_for_streamed_line(
             replacement.push(character);
         }
     }
-    let offset = line.offset + encode_text_bytes(&line.text[..range.start], encoding, false)?.len() as u64;
-    let old_len = encode_text_bytes(&line.text[range], encoding, false)?.len() as u64;
+    let (start, len) = if let Some(raw) = &line.lossy_utf8 {
+        // Each malformed sequence occupies one replacement character in the decoded text.
+        let mut original = range.clone();
+        let mut decoded = 0;
+        for chunk in raw.utf8_chunks() {
+            decoded += chunk.valid().len();
+            if decoded >= range.end {
+                break;
+            }
+            let extra = char::REPLACEMENT_CHARACTER.len_utf8() - chunk.invalid().len();
+            if decoded < range.start {
+                original.start -= extra;
+            }
+            original.end -= extra;
+            decoded += char::REPLACEMENT_CHARACTER.len_utf8();
+        }
+        (original.start, original.len())
+    } else {
+        (
+            encode_text_bytes(&line.text[..range.start], encoding, false)?.len(),
+            encode_text_bytes(&line.text[range], encoding, false)?.len(),
+        )
+    };
+    let offset = line.offset + start as u64;
+    let old_len = len as u64;
     let bytes = encode_text_bytes(&replacement, encoding, false)?;
     if bytes.len() as u64 == old_len {
         Ok(SourceTextUpdate::Patch { offset, bytes })

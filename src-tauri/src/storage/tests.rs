@@ -4063,6 +4063,39 @@ fn editing_trailing_body_text_preserves_identical_earlier_text() {
 }
 
 #[test]
+fn edits_on_malformed_utf8_preserve_unselected_bytes() {
+    let root = temp_root("txt-invalid-utf8");
+    fs::create_dir_all(&root).unwrap();
+    let source = root.join("source.txt");
+    let text = "A�BCDE";
+    let document = parse_text_import_document(text, "Book", None);
+    fs::write(root.join("part0001.xhtml"), text_section_xhtml(&document.sections[0])).unwrap();
+    for (start, old, new, expected) in [(1, "�", "", &b" ABCDE\n"[..]), (2, "B", "X", &b" A\xffXCDE\n"[..])] {
+        fs::write(&source, b" A\xffBCDE\n").unwrap();
+        let update = super::editing::generated_txt_source_update_streaming(
+            &source,
+            &json!({"sourceEncodingId":"utf-8"}),
+            &root,
+            &BookTextReplaceTarget {
+                section_href: "Text/part0001.xhtml".into(),
+                text_node_index: 0,
+                text_node_text: text.into(),
+                start_offset: start,
+                end_offset: start + 1,
+                paragraph_index: Some(0),
+            },
+            old,
+            new,
+            None,
+        )
+        .unwrap();
+        super::editing::write_source_text_update(&source, &update).unwrap();
+        assert_eq!(fs::read(&source).unwrap(), expected);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn editing_untitled_txt_does_not_treat_the_book_name_as_a_heading() {
     let root = temp_root("untitled-edit");
     let dir = root.join("Text");
