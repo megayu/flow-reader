@@ -1361,10 +1361,7 @@ class IframeView extends EventEmitter<ViewEvents> {
   private async loadSection(request?: SectionRequest) {
     const blockScripts = !this.settings.allowScriptedContent
     const scope = this.section.imageResources
-    // Serialized hooks may replace the canonical output; preserve that path.
-    if (!scope || this.section.hooks.serialize.list().length) {
-      return this.load(await this.section.render(request, { blockScripts, transient: true }))
-    }
+    if (!scope) return this.load(await this.section.render(request, { blockScripts }))
 
     const contents = await this.section.load(request)
     if (this.destroyed) throw new Error('Iframe view destroyed before section loaded')

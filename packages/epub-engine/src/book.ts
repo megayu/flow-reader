@@ -12,6 +12,7 @@ export interface BookOptions {
   requestHeaders?: Record<string, string>
   containerRootUrl?: string
   imageCandidates?: readonly string[]
+  onSectionEvicted?: (index: number) => void
   canonical?: (path: string) => string
 }
 
@@ -20,6 +21,7 @@ import Packaging from './packaging'
 import Rendition from './rendition'
 import Resources from './resources'
 import Spine from './spine'
+import SectionCache from './section-cache'
 import { decodeHrefPathSegments, encodeHrefPathSegments } from './utils/href'
 import Path from './utils/path'
 import request from './utils/request'
@@ -144,6 +146,7 @@ class Book {
   declare resources: Resources
   declare rendition: Rendition | undefined
   declare package: Packaging
+  private documents: SectionCache
   private closed = false
   isOpen = false
 
@@ -152,6 +155,21 @@ class Book {
     this.request = options.requestMethod ?? request
     this.url = new Url(url)
     this.path = new Path(this.url.Path.toString())
+    this.documents = new SectionCache(
+      () => {
+        const keep = new Set(this.rendition?.session.getViews().map((view) => view.section))
+        const location = this.rendition?.location
+        if (location) {
+          for (const { index } of [location.start, location.end]) {
+            const section = this.spine.get(index)
+            if (section) keep.add(section)
+          }
+        }
+        return keep
+      },
+      (foreground, now) => this.resources?.imageResources?.updateForeground(foreground, now),
+      options.onSectionEvicted,
+    )
     this.opened = this.open()
     // A broken TOC must not delay or reject a readable publication.
     this.ready = this.opened.then(() => this.loadNavigation())
@@ -173,7 +191,10 @@ class Book {
       containerRootUrl: this.settings.containerRootUrl,
       imageCandidates: this.settings.imageCandidates,
     })
+    const load = this.load.bind(this)
     for (const section of this.spine.spineItems) {
+      section.request = load
+      section.onDocumentAccess = this.documents.touch
       section.imageResources = this.resources.imageResources
     }
     this.spine.hooks.content.register(
@@ -297,9 +318,20 @@ class Book {
     return rendition
   }
 
+  updateResourceActivity(foreground: boolean, now: number) {
+    this.documents.updateActivity(foreground, now)
+  }
+
+  /** Stop background tasks and image acquisitions as soon as a tab begins closing. */
+  beginClose() {
+    this.documents.destroy()
+    this.resources?.imageResources?.destroy()
+  }
+
   destroy() {
     if (this.closed) return
     this.closed = true
+    this.documents.destroy()
     this.isOpen = false
     this.rendition?.destroy()
     this.rendition = undefined

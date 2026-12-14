@@ -1,6 +1,9 @@
 import { defer, isXml, parse } from './core'
 import Path from './path'
 
+// Retain only a weight for cache eviction, never the source string itself.
+export const documentSourceBytes = new WeakMap<Document, number>()
+
 export type RequestResponse = Document | Blob | ArrayBuffer | string | unknown
 export type Request = typeof request
 
@@ -169,6 +172,9 @@ function request(
           r = this.response
         }
 
+        if (r instanceof Document && typeof this.response === 'string') {
+          documentSourceBytes.set(r, this.response.length * 2)
+        }
         deferred.resolve(r)
       } else {
         deferred.reject({

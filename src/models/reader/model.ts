@@ -2,7 +2,7 @@ import { proxy, ref, type Snapshot, snapshot, useSnapshot } from 'valtio'
 import { shallow } from 'zustand/shallow'
 
 import type { Book, Contents, Location, Rendition } from '@flow/epub-engine'
-import ePub, { BACKGROUND_EXPIRY_MS } from '@flow/epub-engine'
+import ePub from '@flow/epub-engine'
 import type Navigation from '@flow/epub-engine/navigation'
 import type { NavItem } from '@flow/epub-engine/navigation'
 import type { ReaderOperation, ReaderView, RenditionSpread } from '@flow/epub-engine/rendition'
@@ -210,11 +210,6 @@ function createRevisionedEpubRequest(getBook: () => Pick<BookRecord, 'sourceRevi
   }
 }
 
-const SECTION_DOCUMENT_HIGH_WATERMARK = 48
-const SECTION_DOCUMENT_LOW_WATERMARK = 32
-const BACKGROUND_SECTION_DOCUMENT_LIMIT = 4
-const SECTION_DOCUMENT_TRIM_DELAY_MS = 5000
-
 function compareDefinition(d1: string, d2: string) {
   return d1.toLowerCase() === d2.toLowerCase()
 }
@@ -289,7 +284,6 @@ export class BookTab {
   paginationVersion = 0
   overlayVersion = 0
   active = false
-  private sectionInfoPromises = new Map<number, Promise<void>>()
   private readerOpening?: Promise<BookReaderPreparation>
   private readerResourceOpen = false
   private destroyPromise?: Promise<void>
@@ -313,12 +307,6 @@ export class BookTab {
   private navRefreshGeneration = 0
   private readonly layoutTransactions = ref(new BookLayoutTransactionController())
   private readonly persistence = ref(new BookPersistenceController())
-  private sectionDocumentAccessSeq = 0
-  private sectionDocumentAccess = new Map<number, number>()
-  private pendingSectionInfoIndexes = new Set<number>()
-  private sectionDocumentTrimTimer?: ReturnType<typeof setTimeout>
-  private backgroundExpiryTimer?: ReturnType<typeof setTimeout>
-  private backgroundSince?: number
   rejectedLocationEventCount = 0
 
   get container() {
@@ -776,8 +764,6 @@ export class BookTab {
     section.invalidateRender()
     if (index < 0) return
 
-    this.sectionInfoPromises.delete(index)
-    this.sectionDocumentAccess.delete(index)
     this.bodyTextCache.delete(String(index))
   }
 
@@ -1707,8 +1693,7 @@ export class BookTab {
   destroy(onSaveFailure: () => void) {
     if (this.destroyPromise) return this.destroyPromise
 
-    this.cancelBackgroundExpiry()
-    this.epub?.resources?.imageResources?.destroy()
+    this.epub?.beginClose?.()
     this.searchController.cancel()
     this.renderGeneration++
     this.destroyPromise = this.destroyAfterFlush(onSaveFailure)
@@ -1746,14 +1731,7 @@ export class BookTab {
   }
 
   private destroyRendering() {
-    this.cancelBackgroundExpiry()
     this.layoutTransactions.invalidate()
-
-    try {
-      this.rendition?.destroy?.()
-    } catch (error) {
-      console.error(error)
-    }
 
     try {
       this.epub?.destroy()
@@ -1784,13 +1762,6 @@ export class BookTab {
     this.rendered = false
     this._el = undefined
     this.renderingEl = undefined
-    if (this.sectionDocumentTrimTimer) {
-      clearTimeout(this.sectionDocumentTrimTimer)
-      this.sectionDocumentTrimTimer = undefined
-    }
-    this.sectionInfoPromises.clear()
-    this.sectionDocumentAccess.clear()
-    this.pendingSectionInfoIndexes.clear()
     this.bodyTextCache = ref(new Map())
   }
 
@@ -1881,148 +1852,23 @@ export class BookTab {
     return section.index ?? this.sections?.indexOf(section) ?? -1
   }
 
-  private markSectionDocumentAccess(section: ISection) {
-    if (!section.document?.documentElement) return
-
-    const index = this.sectionInfoIndex(section)
-    if (index < 0) return
-
-    this.sectionDocumentAccess.set(index, ++this.sectionDocumentAccessSeq)
-    this.scheduleSectionDocumentTrim()
-  }
-
-  private loadedSectionDocumentCount() {
-    return this.sections?.filter((section) => !!section.document?.documentElement).length ?? 0
-  }
-
-  private protectedSectionDocumentIndexes() {
-    const indexes = new Set<number>([...this.visibleSectionIndexes, ...this.pendingSectionInfoIndexes])
-
-    if (this.section?.index !== undefined) {
-      indexes.add(this.section.index)
-    }
-
-    const views = this.rendition?.session?.getViews() as Array<{ section?: ISection }> | undefined
-    views?.forEach((view) => {
-      if (view.section?.index !== undefined) {
-        indexes.add(view.section.index)
-      }
-    })
-
-    return indexes
-  }
-
-  private cancelBackgroundExpiry() {
-    clearTimeout(this.backgroundExpiryTimer)
-    this.backgroundExpiryTimer = undefined
-    this.backgroundSince = undefined
-  }
-
   updateResourceActivity(foreground: boolean, now: number) {
-    if (!this.epub || this.destroyPromise) return
-    this.epub.resources?.imageResources?.updateForeground(foreground, now)
-    if (foreground) {
-      if (this.backgroundSince !== undefined) this.cancelBackgroundExpiry()
-      return
-    }
-    if (this.backgroundSince !== undefined) return
-    this.backgroundSince = now
-    const expire = () => {
-      if (this.backgroundSince === undefined) return
-      const current = Date.now()
-      const remaining = this.backgroundSince + BACKGROUND_EXPIRY_MS + 1 - current
-      if (remaining > 0) {
-        this.backgroundExpiryTimer = setTimeout(expire, remaining)
-        return
-      }
-      this.backgroundExpiryTimer = undefined
-      this.epub?.resources?.imageResources?.updateForeground(false, current)
-      this.trimSectionDocuments(BACKGROUND_SECTION_DOCUMENT_LIMIT, BACKGROUND_SECTION_DOCUMENT_LIMIT)
-    }
-    this.backgroundExpiryTimer = setTimeout(expire, BACKGROUND_EXPIRY_MS + 1)
-  }
-
-  private scheduleSectionDocumentTrim() {
-    if (this.sectionDocumentTrimTimer) return
-    if (this.loadedSectionDocumentCount() <= SECTION_DOCUMENT_HIGH_WATERMARK) {
-      return
-    }
-
-    this.sectionDocumentTrimTimer = setTimeout(() => {
-      this.sectionDocumentTrimTimer = undefined
-      this.trimSectionDocuments()
-    }, SECTION_DOCUMENT_TRIM_DELAY_MS)
-  }
-
-  private trimSectionDocuments(threshold = SECTION_DOCUMENT_HIGH_WATERMARK, limit = SECTION_DOCUMENT_LOW_WATERMARK) {
-    const sections = this.sections
-    if (!sections) return
-
-    const loaded = sections.filter((section) => !!section.document?.documentElement)
-    if (loaded.length <= threshold) return
-
-    const protectedIndexes = this.protectedSectionDocumentIndexes()
-    const candidates = loaded
-      .filter((section) => !protectedIndexes.has(section.index))
-      .sort((a, b) => (this.sectionDocumentAccess.get(a.index) ?? 0) - (this.sectionDocumentAccess.get(b.index) ?? 0))
-
-    let loadedCount = loaded.length
-    for (const section of candidates) {
-      if (loadedCount <= limit) break
-
-      try {
-        section.unload()
-      } catch (error) {
-        console.error(error)
-        continue
-      }
-
-      this.sectionInfoPromises.delete(section.index)
-      this.sectionDocumentAccess.delete(section.index)
-      this.bodyTextCache.delete(String(section.index))
-      loadedCount -= 1
-    }
+    if (!this.destroyPromise) this.epub?.updateResourceActivity(foreground, now)
   }
 
   async ensureSectionInfo(section: ISection) {
-    if (!this.epub) return
-
+    const book = this.epub
+    if (!book) return
     if (section.resourceAvailable === false || !section.url) {
       section.images = []
       return
     }
-
-    if (section.document?.documentElement) {
-      this.assignSectionNavItem(section)
-      this.markSectionDocumentAccess(section)
-      return
+    try {
+      await section.ensureDocument()
+      if (this.epub === book) this.assignSectionNavItem(section)
+    } catch (error) {
+      if (this.epub === book) console.error('Failed to load section info', error)
     }
-
-    const index = this.sectionInfoIndex(section)
-    const cached = this.sectionInfoPromises.get(index)
-    if (cached) return cached
-
-    if (index >= 0) this.pendingSectionInfoIndexes.add(index)
-    let loaded = false
-    const promise = Promise.resolve()
-      .then(() => section.load(this.epub!.load.bind(this.epub)))
-      .then(() => {
-        loaded = true
-        this.assignSectionNavItem(section)
-        this.markSectionDocumentAccess(section)
-      })
-      .catch((error) => {
-        console.error('Failed to load section info', error)
-      })
-      .finally(() => {
-        if (index >= 0) {
-          this.pendingSectionInfoIndexes.delete(index)
-          if (!loaded) this.sectionInfoPromises.delete(index)
-        }
-      })
-
-    if (index >= 0) this.sectionInfoPromises.set(index, promise)
-    return promise
   }
 
   private _el?: HTMLDivElement
@@ -2188,6 +2034,7 @@ export class BookTab {
         requestMethod: createRevisionedEpubRequest(() => this.book),
         containerRootUrl: source.rootUrl,
         imageCandidates: source.imageCandidates,
+        onSectionEvicted: (index) => this.bodyTextCache.delete(String(index)),
       })
       await openingBook.opened
       epub = ref(openingBook)
@@ -2258,7 +2105,6 @@ export class BookTab {
 
     if (generation !== this.renderGeneration) {
       try {
-        rendition.destroy()
         epub.destroy()
       } catch (error) {
         console.error(error)

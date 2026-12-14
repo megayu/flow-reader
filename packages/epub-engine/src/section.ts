@@ -17,13 +17,11 @@ export interface SpineItem extends PackagingSpineItem {
   cfiBase?: string
 }
 export interface SectionHooks {
-  serialize: Hook<[string, Section]>
   content: Hook<[Document, Section]>
 }
 
 import EpubCFI from './epubcfi'
 import Hook from './utils/hook'
-import { replaceBase } from './utils/replacements'
 import Request from './utils/request'
 import { findChapterMatches } from './utils/chapter-search'
 import { findChapterRanges } from './utils/search-text'
@@ -170,7 +168,7 @@ function preserveSvgXmlStylesheets(doc: Document, contents: Element) {
  *
  * In most books this is equivalent to a Chapter
  * @param {object} item  The spine item representing the section
- * @param {object} hooks hooks for serialize and content
+ * @param {object} hooks shared document processing hooks
  */
 class Section {
   imageResources?: import('./image-resources').ImageResourceScope
@@ -190,7 +188,7 @@ class Section {
   declare hooks: SectionHooks
   declare document: Document | undefined
   declare contents: Element | undefined
-  declare output: string | undefined
+  onDocumentAccess?: (section: Section) => void
   declare request: SectionRequest | undefined
 
   constructor(item: SpineItem, hooks?: SectionHooks) {
@@ -209,23 +207,27 @@ class Section {
 
     this.cfiBase = item.cfiBase!
 
-    if (hooks) {
-      this.hooks = hooks
-    } else {
-      this.hooks = {} as SectionHooks
-      this.hooks.serialize = new Hook(this)
-      this.hooks.content = new Hook(this)
-    }
-
-    this.document = undefined!
-    this.contents = undefined!
-    this.output = undefined!
+    this.hooks = hooks ?? { content: new Hook(this) }
   }
 
   private pending?: Promise<Element>
 
+  get loading() {
+    return !!this.pending
+  }
+
+  // In-place edits keep the patched document available until the next full render.
+  async ensureDocument() {
+    if (this.document && !this.pending) this.onDocumentAccess?.(this)
+    else await this.load()
+    return this.document
+  }
+
   load(request: SectionRequest = this.request || Request): Promise<Element> {
-    if (this.contents) return Promise.resolve(this.contents)
+    if (this.contents) {
+      this.onDocumentAccess?.(this)
+      return Promise.resolve(this.contents)
+    }
     if (this.pending) return this.pending
 
     // Only a fully prepared document may be used for rendering or search.
@@ -233,6 +235,7 @@ class Section {
       if (this.pending !== pending) throw new Error('Section load invalidated')
       this.document = doc
       this.contents = doc.documentElement
+      this.onDocumentAccess?.(this)
       return this.contents
     }).finally(() => {
       if (this.pending === pending) this.pending = undefined
@@ -241,22 +244,20 @@ class Section {
     return pending
   }
 
-  private async prepareDocument(request: SectionRequest) {
+  /** Keep note-specific mutations and external stylesheets out of the reading document. */
+  loadNoteDocument() {
+    return this.prepareDocument(this.request ?? Request, true)
+  }
+
+  private async prepareDocument(request: SectionRequest, note = false) {
     const doc = isBitmapMediaType(this.type)
       ? createBitmapDocument(this.url)
       : await request(this.url, requestType(this.type)) as Document
     if (!this.hooks) throw new Error('Section closed')
     if (this.type === 'image/svg+xml') preserveSvgXmlStylesheets(doc, doc.documentElement)
+    if (note) doc.querySelectorAll('link[rel~="stylesheet"], style').forEach((node) => node.remove())
     await this.hooks.content.trigger(doc, this)
     return doc
-  }
-
-  /**
-   * Adds a base tag for resolving urls in the section
-   * @private
-   */
-  base() {
-    return replaceBase(this.document!, this as Section & { idref: string })
   }
 
   serialize(contents: Element, blockScripts?: boolean) {
@@ -265,21 +266,8 @@ class Section {
       : new XMLSerializer().serializeToString(contents)
   }
 
-  /**
-   * Render the contents of a section
-   * @param  {method} [_request] a request method to use for loading
-   * @param  {object} [options] serialization options
-   * @return {string} output a serialized XML Document
-   */
-  async render(_request?: SectionRequest, options: { blockScripts?: boolean; transient?: boolean } = {}) {
-    const contents = await this.load(_request)
-    const output = this.serialize(contents, options.blockScripts)
-    // A view consumes the string once. Only serialization hooks need shared output.
-    if (options.transient && !this.hooks.serialize.list().length) return output
-
-    this.output = output
-    await this.hooks.serialize.trigger(output, this)
-    return this.output!
+  async render(request?: SectionRequest, options: { blockScripts?: boolean } = {}) {
+    return this.serialize(await this.load(request), options.blockScripts)
   }
 
   /** Search one loaded chapter, yielding between batches and discarding cancelled results. */
@@ -352,13 +340,13 @@ class Section {
   invalidateRender() {
     this.pending = undefined
     this.contents = undefined!
-    this.output = undefined!
   }
 
   destroy() {
     this.unload()
-    this.hooks.serialize.clear()
-    this.hooks.content.clear()
+    this.request = undefined
+    this.onDocumentAccess = undefined
+    this.imageResources = undefined
 
     this.hooks = undefined!
     this.idref = undefined!

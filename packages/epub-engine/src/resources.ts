@@ -22,6 +22,7 @@ class Resources {
   readonly imageResources?: ImageResourceScope
   readonly settings: ResourceOptions
   private ownedBlobUrls?: Set<string> = new Set()
+  private pendingCss = new Map<string, Promise<string>>()
   private resolvedCssUrls: Record<string, string> = Object.create(null)
   private directImageFallbacks?: Record<string, string>
   private fallbackUrlIndexes: Record<string, Record<string, string>> = Object.create(null)
@@ -230,37 +231,25 @@ class Resources {
       return Promise.resolve(this.resolvedCssUrls[absolute])
     }
 
-    const register = (css: string) => {
-      const url = this.createOwnedBlobUrl(css, 'text/css')
-      if (url) this.resolvedCssUrls[absolute] = url
-      return url
-    }
-    return this.createResolvedCssText(absolute, rootUrl, seen)
-      .then(register)
-      .catch(() => register(''))
+    // Nested imports must never wait on a root that may in turn import them.
+    if (seen?.[absolute]) return Promise.resolve('data:text/css,')
+    const pending = this.pendingCss.get(absolute)
+    if (!seen && pending) return pending
+    const task = this.resolveStylesheet(absolute, rootUrl, seen ?? Object.create(null))
+      .catch(() => 'data:text/css,')
+    if (seen) return task
+    this.pendingCss.set(absolute, task)
+    return task.finally(() => this.pendingCss.delete(absolute))
   }
 
-  createResolvedCssText(
-    absolute: string,
-    rootUrl?: Url,
-    seen?: SeenUrls,
-  ): Promise<string> {
-    seen = seen || Object.create(null)
-
-    if (seen![absolute]) {
-      return Promise.resolve('')
-    }
-
-    seen![absolute] = true
-
-    return (this.settings.request!(absolute, 'text') as Promise<string>).then(
-      (text) => {
-        var cssUrl = new Url(absolute)
-        return resolveCssImports
-          .call(this, text, cssUrl, rootUrl, seen)
-          .then((withImports) => resolveCssUrls(withImports, cssUrl, rootUrl))
-      },
-    )
+  private async resolveStylesheet(absolute: string, rootUrl: Url | undefined, seen: SeenUrls) {
+    seen[absolute] = true
+    const text = await this.settings.request!(absolute, 'text') as string
+    const cssUrl = new Url(absolute)
+    const imported = await resolveCssImports.call(this, text, cssUrl, rootUrl, seen)
+    if (!this.ownedBlobUrls) return ''
+    return this.resolvedCssUrls[absolute] ??=
+      this.createOwnedBlobUrl(resolveCssUrls(imported, cssUrl, rootUrl), 'text/css')
   }
 
   destroy() {
@@ -276,6 +265,7 @@ class Resources {
       this.ownedBlobUrls.clear()
     }
 
+    this.pendingCss.clear()
     this.ownedBlobUrls = undefined
     this.resolvedCssUrls = Object.create(null)
     this.directImageFallbacks = undefined

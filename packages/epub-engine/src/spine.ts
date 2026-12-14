@@ -78,7 +78,6 @@ class Spine {
     this.spineByIndex = {}
 
     this.hooks = {} as SectionHooks
-    this.hooks.serialize = new Hook()
     this.hooks.content = new Hook()
 
     // Register replacements
@@ -361,7 +360,6 @@ class Spine {
     this.spineById = undefined!
     this.spineByIndex = undefined!
 
-    this.hooks.serialize.clear()
     this.hooks.content.clear()
     this.hooks = undefined!
 

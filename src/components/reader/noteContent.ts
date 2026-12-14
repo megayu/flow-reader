@@ -38,10 +38,7 @@ export async function getLinkedNote(tab: BookTab, anchor: HTMLAnchorElement, hid
   // Unknown paths may resolve local notes, but known remote paths must use their own document.
   if (section && !sameHref(sourceHref, section.href)) {
     if (!tab.epub || !section.url) return
-    doc = (await tab.epub.load(section.url)) as Document
-    doc.querySelectorAll('link[rel~="stylesheet"], style').forEach((node) => node.remove())
-    // Resolve resources without mounting another frame or importing its chapter stylesheet.
-    await section.hooks?.content?.trigger(doc, section)
+    doc = await section.loadNoteDocument()
   }
   const target = getElementByIdOrName(doc, safeDecodeHref(hash))
   if (!target) return

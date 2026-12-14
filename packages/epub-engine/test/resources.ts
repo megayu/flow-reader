@@ -6,6 +6,25 @@ import { assert } from 'vitest'
 import Resources from '../src/resources'
 
 describe('Resources', function () {
+  it('allows another chapter to recover a temporarily unavailable stylesheet', async () => {
+    let available = false
+    const resources = new Resources({}, {
+      request: async () => {
+        if (!available) throw new Error('Unavailable')
+        return 'p { color: red }'
+      },
+    })
+    const url = 'https://epub.localhost/book/style.css'
+    try {
+      await resources.createResolvedCssUrlFromAbsolute(url)
+      available = true
+      const recovered = await resources.createResolvedCssUrlFromAbsolute(url)
+      assert.equal(await (await fetch(recovered)).text(), 'p { color: red }')
+    } finally {
+      resources.destroy()
+    }
+  })
+
   it('keeps local section resources inside the EPUB container root', async function () {
     const resources = new Resources(
       {},

@@ -1,10 +1,35 @@
 import { packageSource } from './support/package-source'
-import { assert } from 'vitest'
+import { assert, vi } from 'vitest'
 
 import Book from '../src/book'
 import ePub from '../src/epub'
 
 describe('Book', function () {
+  it('releases cold chapters in the background without unloading the displayed page', async () => {
+    const book = new Book('/fixtures/alice/OPS/package.opf')
+    const host = document.body.appendChild(document.createElement('div'))
+    try {
+      await book.opened
+      const { session } = await book.renderTo(host, { width: 720, height: 960, spread: 'none' })
+      await session.display().finished
+      const current = book.section()!
+      const original = current.document
+      assert.ok(original)
+      const later = Array.from({ length: 5 }, (_, i) => book.section(`chapter_00${i + 1}.xhtml`)!)
+      for (const section of later) await section.ensureDocument()
+      vi.useFakeTimers()
+      book.updateResourceActivity(false, Date.now())
+      vi.advanceTimersByTime(61_000)
+      assert.equal(current.document, original)
+      assert.isUndefined(later[0]!.document)
+      assert.ok(later[4]!.document)
+    } finally {
+      vi.useRealTimers()
+      book.destroy()
+      host.remove()
+    }
+  })
+
   describe('Unpacked EPUB', function () {
     var book = ePub('/fixtures/alice/OPS/package.opf')
     it('opens through the ePub factory', async function () {
