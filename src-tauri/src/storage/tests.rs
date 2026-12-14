@@ -4055,14 +4055,11 @@ fn editing_untitled_txt_does_not_treat_the_book_name_as_a_heading() {
 }
 
 #[test]
-fn txt_edit_after_clearing_a_paragraph_preserves_dom_indexes() {
+fn txt_edit_after_clearing_or_padding_a_paragraph_preserves_dom_indexes() {
     let root = temp_root("txt-empty-paragraph");
     fs::create_dir_all(&root).unwrap();
     let source = root.join("source.txt");
-    fs::write(&source, "\nrepeat\nrepeat\n").unwrap();
     let mut document = parse_text_import_document("old\nrepeat\nrepeat\n", "Notes", None);
-    document.sections[0].paragraphs[0] = "";
-    fs::write(root.join("part0001.xhtml"), text_section_xhtml(&document.sections[0])).unwrap();
     let target = BookTextReplaceTarget {
         section_href: "Text/part0001.xhtml".into(),
         text_node_index: 0,
@@ -4071,18 +4068,79 @@ fn txt_edit_after_clearing_a_paragraph_preserves_dom_indexes() {
         end_offset: 6,
         paragraph_index: Some(2),
     };
-    let update = super::editing::generated_txt_source_update_streaming(
-        &source,
-        &json!({"sourceEncodingId":"utf-8"}),
-        &root,
-        &target,
-        "repeat",
-        "last",
-        None,
-    )
-    .unwrap();
+    for (first, second) in [
+        ("", "repeat"),
+        (" old", "repeat"),
+        ("old", "repeat "),
+        (" &#32;old ", "repeat"),
+    ] {
+        fs::write(&source, format!("{first}\n{second}\nrepeat\n")).unwrap();
+        document.sections[0].paragraphs[0] = first;
+        document.sections[0].paragraphs[1] = second;
+        fs::write(root.join("part0001.xhtml"), text_section_xhtml(&document.sections[0])).unwrap();
+        let update = super::editing::generated_txt_source_update_streaming(
+            &source,
+            &json!({"sourceEncodingId":"utf-8"}),
+            &root,
+            &target,
+            "repeat",
+            "last",
+            None,
+        )
+        .unwrap();
+        super::editing::write_source_text_update(&source, &update).unwrap();
+        assert_eq!(
+            fs::read_to_string(&source).unwrap(),
+            format!("{first}\n{second}\nlast\n")
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn txt_edit_after_empty_split_chapter_targets_the_next_first_line() {
+    let root = temp_root("txt-empty-split");
+    fs::create_dir_all(&root).unwrap();
+    let source = root.join("source.txt");
+    let original = format!("{}\nrepeat\nrepeat\n", "x".repeat(40_001));
+    let mut document = parse_text_import_document(&original, "Notes", None);
+    document.sections[0].paragraphs[0] = "";
+    for (index, section) in document.sections.iter().enumerate() {
+        fs::write(
+            root.join(format!("part{:04}.xhtml", index + 1)),
+            text_section_xhtml(section),
+        )
+        .unwrap();
+    }
+    fs::write(&source, "\nrepeat\nrepeat\n").unwrap();
+    let target = BookTextReplaceTarget {
+        section_href: "Text/part0002.xhtml".into(),
+        text_node_index: 0,
+        text_node_text: "repeat".into(),
+        start_offset: 0,
+        end_offset: 6,
+        paragraph_index: Some(0),
+    };
+    let edit = || {
+        super::editing::generated_txt_source_update_streaming(
+            &source,
+            &json!({"sourceEncodingId":"utf-8"}),
+            &root,
+            &target,
+            "repeat",
+            "changed",
+            None,
+        )
+    };
+    let update = edit().unwrap();
     super::editing::write_source_text_update(&source, &update).unwrap();
-    assert_eq!(fs::read_to_string(source).unwrap(), "\nrepeat\nlast\n");
+    assert_eq!(fs::read_to_string(&source).unwrap(), "\nchanged\nrepeat\n");
+
+    // A generated title identical to both following lines cannot establish which line is first.
+    fs::write(&source, "\nrepeat\nrepeat\n").unwrap();
+    document.sections[0].title = "repeat".into();
+    fs::write(root.join("part0001.xhtml"), text_section_xhtml(&document.sections[0])).unwrap();
+    assert!(edit().is_err());
     fs::remove_dir_all(root).unwrap();
 }
 

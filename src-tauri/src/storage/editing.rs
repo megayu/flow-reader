@@ -580,6 +580,13 @@ pub(super) fn generated_txt_source_update_streaming(
     };
 
     // Walk both representations in order. A generated title consumes no source line.
+    let candidate = |line: SourceTextLine| {
+        let value: String = super::text_import::text_characters(&line.text, false)
+            .map(|(_, c)| c)
+            .collect();
+        (line, value)
+    };
+    let mut lookahead = None;
     for index in 0..=target_section_index {
         let path = text_dir.join(format!("part{:04}.xhtml", index + 1));
         let xhtml = fs::read_to_string(path).map_err(|_| stale())?;
@@ -589,34 +596,52 @@ pub(super) fn generated_txt_source_update_streaming(
             .find(|n| n.has_tag_name("title"))
             .and_then(|n| n.text())
             .ok_or_else(stale)?;
-        // Clearing a paragraph leaves its DOM slot, but the source reader skips blank lines.
+        // Keep DOM indexes. Trim before decoding so numeric whitespace entities remain content.
         let mut paragraphs = document
             .descendants()
             .filter(|n| n.has_tag_name("p"))
             .enumerate()
             .filter_map(|(index, paragraph)| {
                 let node = paragraph.first_child()?;
-                let text = node.text()?;
-                (!xhtml[node.range()].trim().is_empty()).then_some((index, text))
+                let raw = xhtml[node.range()].trim();
+                (node.is_text() && !raw.is_empty()).then_some((index, raw))
             })
             .peekable();
-        let line = next_line()?;
-        let value: String = super::text_import::text_characters(&line.text, false)
-            .map(|(_, c)| c)
-            .collect();
-        let first = paragraphs.peek().map(|&(_, text)| text);
-        let mut pending = if first == Some(value.as_str()) {
+        let (line, value) = match lookahead.take() {
+            Some(pair) => pair,
+            None => candidate(next_line()?),
+        };
+        // Legacy publications combined the volume and chapter in the title.
+        let legacy_chapter = title.strip_prefix(&value).and_then(|s| s.strip_prefix(' '));
+        if legacy_chapter.is_none()
+            && paragraphs.peek().is_none()
+            && index < target_section_index
+            && document.descendants().any(|n| n.has_tag_name("p"))
+        {
+            // A cleared chapter may have only a generated title. Do not consume the next chapter's body.
+            lookahead = Some(if title == value {
+                let next = candidate(next_line()?);
+                if next.1 == value {
+                    return Err(stale());
+                }
+                next
+            } else {
+                (line, value)
+            });
+            continue;
+        }
+        let paragraph_chars = |raw| super::text_import::text_characters(raw, true).map(|(_, c)| c);
+        let first_matches = paragraphs
+            .peek()
+            .is_some_and(|&(_, raw)| paragraph_chars(raw).eq(value.chars()));
+        let mut pending = if first_matches {
             if title == value {
                 return Err(stale());
             }
             Some(line)
         } else {
             if title != value {
-                // Legacy publications combined the volume and chapter in the title.
-                let chapter = title
-                    .strip_prefix(&value)
-                    .and_then(|s| s.strip_prefix(' '))
-                    .ok_or_else(stale)?;
+                let chapter = legacy_chapter.ok_or_else(stale)?;
                 let chapter_line = next_line()?;
                 if chapter != chapter_line.text {
                     return Err(stale());
@@ -642,7 +667,7 @@ pub(super) fn generated_txt_source_update_streaming(
             }
             if !super::text_import::text_characters(&line.text, false)
                 .map(|(_, c)| c)
-                .eq(paragraph.chars())
+                .eq(paragraph_chars(paragraph))
             {
                 return Err(stale());
             }
