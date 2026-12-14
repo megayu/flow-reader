@@ -1,8 +1,10 @@
+import { invoke } from '@tauri-apps/api/core'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { check, type DownloadEvent, type Update } from '@tauri-apps/plugin-updater'
 import { ArrowLeftIcon, LanguagesIcon, LoaderCircleIcon } from 'lucide-react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
+import { collectAppCloseState } from '@/app/closeState'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DEFAULT_NOTIFICATION_AUTO_CLOSE_MS, useNotify } from '@/components/ui/notificationContext'
@@ -116,7 +118,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     downloadingRef.current = true
     setStatus({ kind: 'downloading', downloaded, notes, version })
     try {
-      await update.downloadAndInstall((event: DownloadEvent) => {
+      await update.download((event: DownloadEvent) => {
         if (event.event === 'Started') {
           total = event.data.contentLength
         } else if (event.event === 'Progress') {
@@ -124,6 +126,9 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         }
         setStatus({ kind: 'downloading', downloaded, notes, total, version })
       })
+      // The Windows installer exits the process without requesting a window close.
+      await invoke('save_app_state', { closeState: await collectAppCloseState() })
+      await update.install()
       updateRef.current = null
       await relaunch()
     } catch {

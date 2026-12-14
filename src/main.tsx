@@ -4,12 +4,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { createRoot } from 'react-dom/client'
 
+import { collectAppCloseState } from './app/closeState'
 import { FlowReader } from './app/FlowReader'
 import { installReloadShortcut, installSettingsShortcut } from './keyboard'
 import { reader } from './models/reader'
 import { reloadCurrentView, restoreBookAfterReload } from './reader/reload'
-import { flushNativeSettings } from './settings/sync'
-import { initializeWindowUiState, snapshotWindowUiState, useAppStore, type WindowUiState } from './state'
+import { initializeWindowUiState, useAppStore, type WindowUiState } from './state'
 import { db } from './storage/client'
 
 const root = document.getElementById('root')
@@ -50,15 +50,8 @@ async function handleAppCloseRequested() {
   const previousInert = document.body.inert
   document.body.inert = true
   try {
-    await Promise.all([windowUiStateReady, recentBooksReady, flushNativeSettings()])
-    const bookCheckpoints = await reader.collectAppCloseBookCheckpoints()
-    await invoke('persist_app_close_state', {
-      closeState: {
-        bookCheckpoints,
-        recentBookIds: db.recentBooks.peek(),
-        window: snapshotWindowUiState(),
-      },
-    })
+    await Promise.all([windowUiStateReady, recentBooksReady])
+    await invoke('persist_app_close_state', { closeState: await collectAppCloseState() })
   } catch (error) {
     document.body.inert = previousInert
     console.error(error)

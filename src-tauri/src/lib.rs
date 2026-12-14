@@ -112,6 +112,15 @@ fn get_window_ui_state(app: tauri::AppHandle) -> Result<storage::WindowUiState, 
 }
 
 #[tauri::command]
+fn save_app_state(
+    window: tauri::Window,
+    storage: storage_activity::StorageAccess<'_, storage::AppStorage>,
+    close_state: storage::AppCloseInput,
+) -> Result<(), String> {
+    storage::persist_app_close_state(&window, &storage, close_state)
+}
+
+#[tauri::command]
 fn persist_app_close_state(
     window: tauri::Window,
     storage: storage_activity::StorageAccess<'_, storage::AppStorage>,
@@ -475,6 +484,7 @@ pub fn run() {
             write_annotation_export,
             toggle_devtools,
             get_window_ui_state,
+            save_app_state,
             persist_app_close_state,
             cancel_app_close,
             dictionary::fetch_zdic,

@@ -1,6 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { type ReactNode, useEffect, useState } from 'react'
 
+import { collectAppCloseState } from '@/app/closeState'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
@@ -8,12 +9,9 @@ import { formatLocalPathForDisplay } from '@/dictionary/path'
 import { formatErrorMessage } from '@/errorMessage'
 import { selectImportFolder } from '@/file'
 import { useTranslation } from '@/hooks/useTranslation'
-import { reader } from '@/models/reader'
-import { snapshotWindowUiState, useAppStore } from '@/state'
-import { db } from '@/storage/client'
+import { useAppStore } from '@/state'
 
 import { SettingsItem } from './SettingsItem'
-import { flushNativeSettings } from './sync'
 
 interface StorageLocation {
   directory: string
@@ -74,14 +72,12 @@ function StorageMigrationDialog({ location, onClose }: { location: StorageLocati
     setError('')
     useAppStore.setState({ storageMigrating: true })
     try {
-      await flushNativeSettings()
-      const bookCheckpoints = await reader.collectAppCloseBookCheckpoints()
       const onProgress = new Channel<MigrationProgress>()
       onProgress.onmessage = setProgress
       await invoke('migrate_storage', {
         directory: target.directory,
         createDirectory: target.createDirectory,
-        closeState: { bookCheckpoints, recentBookIds: db.recentBooks.peek(), window: snapshotWindowUiState() },
+        closeState: await collectAppCloseState(),
         onProgress,
       })
     } catch (error) {
