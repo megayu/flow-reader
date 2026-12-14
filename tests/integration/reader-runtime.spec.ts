@@ -2013,7 +2013,7 @@ test('waits for every queued display before capturing stable reader state', asyn
     })
 
     while (!firstStarted) await Promise.resolve()
-    const stableWait = host.waitForNavigation().then(() => {
+    const stableWait = host.waitForPosition().then(() => {
       stableWaitSettled = true
     })
     releaseFirst()
