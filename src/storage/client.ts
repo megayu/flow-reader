@@ -13,6 +13,7 @@ import type {
   BookReaderPreparation,
   BookRecord,
   BookStateCheckpointInput,
+  BookTextReplaceResult,
   BookTextReplaceTarget,
   CoverRecord,
   FolderImportTagAssignment,
@@ -749,32 +750,23 @@ export function loadBookImageIndex(id: string) {
   return invoke('load_book_image_index', { id })
 }
 
-export async function replaceBookText({
-  id,
-  expectedRevision,
-  target,
-  oldText,
-  newText,
-}: {
-  id: string
-  expectedRevision: number
-  target: BookTextReplaceTarget
-  oldText: string
-  newText: string
-}) {
+export function replaceBookText(
+  input: { id: string; expectedRevision: number; target: BookTextReplaceTarget; oldText: string; newText: string },
+  afterSave: (result: BookTextReplaceResult) => Promise<void>,
+) {
   beginBooksMutation()
-  const result = await trackNativeWrite(
-    invoke('replace_book_text', {
-      id,
-      expectedRevision,
-      target,
-      oldText,
-      newText,
+  // Close must wait for the displayed position and checkpoint produced by the edit.
+  return trackNativeWrite(
+    invoke('replace_book_text', input).then(async (result) => {
+      upsertCachedBook(result.book)
+      notify('books')
+      try {
+        await afterSave(result)
+      } catch (error) {
+        console.error(error)
+      }
     }),
   )
-  upsertCachedBook(result.book)
-  notify('books')
-  return result
 }
 
 export async function exportBook(id: string, format: BookExportFormat, outputPath: string) {

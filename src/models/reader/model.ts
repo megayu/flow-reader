@@ -2438,8 +2438,8 @@ export class Reader {
 
   async collectAppCloseBookCheckpoints() {
     await Promise.all(this.closingBooks.values())
-    const checkpoints = await Promise.all(this.tabs.map((tab) => tab.prepareForAppClose()))
     await db.waitForPendingWrites()
+    const checkpoints = await Promise.all(this.tabs.map((tab) => tab.prepareForAppClose()))
     return checkpoints.filter((checkpoint) => checkpoint !== undefined)
   }
 

@@ -84,6 +84,22 @@ test('a committed edit reloads the saved revision when the selected view is gone
   assert.equal(tab.contentReloadTarget, 'chapter.xhtml')
 })
 
+test('app close captures changes completed by pending writes', async () => {
+  const reader = proxy(new readerModel.Reader())
+  reader.addTab(createTestBook())
+  const tab = reader.focusedBookTab
+  const cfi = 'epubcfi(/6/2!/4/2)'
+  const pending = vi.spyOn(db, 'waitForPendingWrites').mockImplementationOnce(async () => {
+    await tab.putAnnotation(cfi, 'yellow', 'highlight', undefined, { href: 'one.xhtml', index: 0 })
+  })
+  try {
+    const checkpoints = await reader.collectAppCloseBookCheckpoints()
+    assert.equal(checkpoints[0]?.state.annotations[0]?.cfi, cfi)
+  } finally {
+    pending.mockRestore()
+  }
+})
+
 test('reader close reports resource release failures after disposing the rendering', async () => {
   const reader = new readerModel.Reader()
   const tab = reader.addTab(createTestBook({ id: 'close-failure' }))

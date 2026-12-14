@@ -436,31 +436,19 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     savingReplacementRef.current = true
     setSavingReplacement(true)
     setReplacementError(undefined)
-    void replaceBookText({
-      id: tab.book.id,
-      expectedRevision,
-      target,
-      oldText: selectedText,
-      newText,
-    })
+    void replaceBookText({ id: tab.book.id, expectedRevision, target, oldText: selectedText, newText }, (result) =>
+      reader.applyBookContentEdit(result.book, result.sectionHref, tab, {
+        target,
+        oldText: selectedText,
+        newText,
+        document: range.startContainer.ownerDocument ?? undefined,
+        textNode,
+      }),
+    )
       .then(
-        async (result) => {
-          await reader
-            .applyBookContentEdit(result.book, result.sectionHref, tab, {
-              target,
-              oldText: selectedText,
-              newText,
-              document: range.startContainer.ownerDocument ?? undefined,
-              textNode,
-            })
-            .catch(console.error)
-          hide()
-        },
-        (error) => {
-          setReplacementError(textReplacementErrorMessage(error, t))
-        },
+        () => hide(),
+        (error) => setReplacementError(textReplacementErrorMessage(error, t)),
       )
-      .catch(console.error)
       .finally(() => {
         savingReplacementRef.current = false
         setSavingReplacement(false)
