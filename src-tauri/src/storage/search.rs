@@ -1118,11 +1118,7 @@ fn normalize_nav_href(base_href: &str, href: &str) -> String {
 fn section_hrefs_match(left: &str, right: &str) -> bool {
     let left = href_without_fragment(left).trim_start_matches('/');
     let right = href_without_fragment(right).trim_start_matches('/');
-    !left.is_empty()
-        && !right.is_empty()
-        && (left == right
-            || left.strip_suffix(right).is_some_and(|prefix| prefix.ends_with('/'))
-            || right.strip_suffix(left).is_some_and(|prefix| prefix.ends_with('/')))
+    !left.is_empty() && left == right
 }
 
 fn node_search_text(node: roxmltree::Node) -> String {
@@ -1994,6 +1990,28 @@ mod tests {
                 text: text.to_string(),
             }],
         }
+    }
+
+    #[test]
+    fn editing_a_section_does_not_replace_a_nested_namesake() {
+        let root = temp_root("search-namesakes");
+        let book = test_book("book", 1);
+        let storage = test_storage(&root, vec![book.clone()]);
+        let mut cache = test_cache(&book, "nested");
+        let mut second = cache.sections[0].clone();
+        second.href = "chapter.xhtml".into();
+        second.section_index = 1;
+        second.text = "old".into();
+        cache.sections.push(second);
+        store_search_text_memory_cache(&storage, book.id.clone(), Arc::new(cache), false, true).unwrap();
+        let mut edited = book.clone();
+        edited.revision += 1;
+        storage
+            .update_derived_caches_after_edit(&book, &edited, "chapter.xhtml", "<body><p>new</p></body>")
+            .unwrap();
+        let updated = load_search_text_memory_cache(&storage, &edited).unwrap().unwrap();
+        assert_eq!(updated.sections[0].text, "nested");
+        assert_eq!(updated.sections[1].text.trim(), "new");
     }
 
     #[test]
