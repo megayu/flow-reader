@@ -128,7 +128,7 @@ const SearchPane: React.FC = () => {
       )}
       {keyword && results && (
         <ResultList
-          key={`${focusedBookTab?.book.id}:${focusedBookTab?.keyword}`}
+          key={`${focusedBookTab?.book.id}:${focusedBookTab?.book.sourceRevision}:${focusedBookTab?.book.revision}:${focusedBookTab?.keyword}`}
           ref={resultListRef}
           results={results}
           keyword={focusedBookTab?.keyword ?? ''}

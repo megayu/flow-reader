@@ -87,6 +87,7 @@ interface StorageCommands {
   persist_book_state(args: { checkpoint: BookStateCheckpointInput; flush: boolean }): void
   replace_book_text(args: {
     id: string
+    expectedRevision: number
     target: BookTextReplaceTarget
     oldText: string
     newText: string

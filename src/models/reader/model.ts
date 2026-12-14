@@ -591,6 +591,11 @@ export class BookTab {
   }
 
   private replaceBookContent(book: BookRecord) {
+    if (book.sourceRevision !== this.book.sourceRevision || book.revision !== this.book.revision) {
+      this.searchController.reset(this)
+      this.navRefreshGeneration++
+      this.sectionNavIndex = undefined
+    }
     // Keep live tab state, including changes since a background import was queued.
     this.book = {
       ...book,
@@ -642,6 +647,7 @@ export class BookTab {
   }
 
   reloadContentAfterEdit(book: BookRecord, target?: string) {
+    this.renderGeneration++
     this.replaceBookContent(book)
     this.destroyRendering()
     this.contentReloadTarget = target
@@ -665,6 +671,7 @@ export class BookTab {
     }
 
     if (!this.active) {
+      this.searchController.reset(this)
       pendingImportedBooksByRuntime.set(runtime, book)
       return
     }
@@ -723,8 +730,13 @@ export class BookTab {
     if (!patchedFrame) return false
 
     const sectionDocument = view.section.document
-    if (sectionDocument && !frameDocuments.includes(sectionDocument)) {
-      patchDocumentTextNode(sectionDocument, target, oldText, newText)
+    if (
+      sectionDocument &&
+      !frameDocuments.includes(sectionDocument) &&
+      !patchDocumentTextNode(sectionDocument, target, oldText, newText)
+    ) {
+      // The visible frame was patched. Discard only the stale off-screen document.
+      view.section.unload()
     }
 
     if (book.sourceFormat === 'txt' && target.paragraphIndex === undefined) {
@@ -740,13 +752,8 @@ export class BookTab {
     this.runtimeAnchorCfi = undefined
     this.runtimeSpreadAnchor = undefined
     this.spreadAnchorsByLayout.clear()
-    try {
-      await this.commitReaderOperation(session?.refreshSection(view.section), {
-        updateAnchor: true,
-      })
-    } catch (error) {
-      console.error(error)
-    }
+    await this.commitReaderOperation(session?.refreshSection(view.section), { updateAnchor: true })
+    if (this.rendition?.session !== session) return true
     this.invalidateEditedSection(view.section as ISection)
     this.bumpViewVersion()
     return true
@@ -1317,13 +1324,14 @@ export class BookTab {
     const pending = index.anchorPromisesBySectionIndex.get(section.index)
     if (pending) return pending
 
-    const promise = this.createNavAnchorsForSection(section, entries)
+    const promise = this.createNavAnchorsForSection(section, entries, index)
     index.anchorPromisesBySectionIndex.set(section.index, promise)
     return promise
   }
 
-  private async createNavAnchorsForSection(section: ISection, entries: SectionNavEntry[]) {
+  private async createNavAnchorsForSection(section: ISection, entries: SectionNavEntry[], index: SectionNavIndex) {
     await this.ensureSectionInfo(section)
+    if (this.sectionNavIndex !== index) return []
 
     const anchors = entries.flatMap((entry) => {
       const element = this.findNavAnchorElement(section, entry.hash)
@@ -1342,7 +1350,7 @@ export class BookTab {
     })
 
     anchors.sort((a, b) => this.compareCfi(a.cfi, b.cfi) || a.order - b.order)
-    this.getSectionNavIndex()?.anchorEntriesBySectionIndex.set(section.index, anchors)
+    index.anchorEntriesBySectionIndex.set(section.index, anchors)
     return anchors
   }
 
@@ -1639,6 +1647,8 @@ export class BookTab {
     this.section = undefined
     this.sections = undefined
     this.readingMetrics = undefined
+    this.navRefreshGeneration++
+    this.nav = undefined
     this.sectionNavIndex = undefined
     this.annotationRange = undefined
     this.annotationCfi = undefined
@@ -1884,7 +1894,7 @@ export class BookTab {
     this.renderingEl = ref(el)
     const generation = ++this.renderGeneration
     const clearRendering = () => {
-      if (el === this.renderingEl) this.renderingEl = undefined
+      if (generation === this.renderGeneration && el === this.renderingEl) this.renderingEl = undefined
     }
 
     let preparation: BookReaderPreparation
@@ -1915,96 +1925,43 @@ export class BookTab {
     if (this.recordOpened()) this.beginRecentReadingSession()
     this.readingMetrics = source.readingMetrics ? markRuntimeObject(source.readingMetrics) : undefined
 
-    let epub: RuntimeRef<Book>
     let openingBook: Book | undefined
+    let stage: ReaderOpenErrorStage = 'open'
     try {
       openingBook = ePub(source.url, {
         requestMethod: createRevisionedEpubRequest(() => this.book),
         containerRootUrl: source.rootUrl,
         imageCandidates: source.imageCandidates,
-        onSectionEvicted: (index) => this.bodyTextCache.delete(String(index)),
+        onSectionEvicted: (index) => {
+          if (generation === this.renderGeneration) this.bodyTextCache.delete(String(index))
+        },
       })
       await openingBook.opened
-      epub = ref(openingBook)
+      if (generation !== this.renderGeneration) return
+      stage = 'render'
+      const rect = el.getBoundingClientRect()
+      const width = Math.round(rect.width)
+      const height = Math.round(rect.height)
+      if (width <= 0 || height <= 0) return
+
+      const rendition = await openingBook.renderTo(el, { width, height })
+      if (generation !== this.renderGeneration) return
+      this.epub = ref(openingBook)
+      this.rendition = ref(rendition)
+      this._el = ref(el)
       openingBook = undefined
     } catch (error) {
+      if (generation === this.renderGeneration) this.reportOpenError(stage, error)
+      return
+    } finally {
+      clearRendering()
       try {
         openingBook?.destroy()
-      } catch (destroyError) {
-        console.error(destroyError)
-      }
-      if (generation === this.renderGeneration) this.reportOpenError('open', error)
-      clearRendering()
-      return
-    }
-
-    if (generation !== this.renderGeneration) {
-      try {
-        epub.destroy()
       } catch (error) {
         console.error(error)
       }
-      clearRendering()
-      return
     }
-
-    if (el.getBoundingClientRect().width === 0) {
-      try {
-        epub.destroy()
-      } catch (error) {
-        console.error(error)
-      }
-      clearRendering()
-      return
-    }
-
-    const initialRect = el.getBoundingClientRect()
-    const initialWidth = Math.round(initialRect.width)
-    const initialHeight = Math.round(initialRect.height)
-    if (initialWidth <= 0 || initialHeight <= 0) {
-      try {
-        epub.destroy()
-      } catch (error) {
-        console.error(error)
-      }
-      clearRendering()
-      return
-    }
-
-    let rendition: RuntimeRef<Rendition>
-    try {
-      rendition = ref(
-        await epub.renderTo(el, {
-          width: initialWidth,
-          height: initialHeight,
-        }),
-      )
-    } catch (error) {
-      if (generation === this.renderGeneration) this.reportOpenError('render', error)
-      try {
-        epub.destroy()
-      } catch (destroyError) {
-        console.error(destroyError)
-      }
-      clearRendering()
-      return
-    }
-
-    if (generation !== this.renderGeneration) {
-      try {
-        epub.destroy()
-      } catch (error) {
-        console.error(error)
-      }
-      clearRendering()
-      return
-    }
-
-    this.epub = epub
     reader.refreshImageResourceActivity([this])
-    this.rendition = rendition
-    this._el = ref(el)
-    clearRendering()
     void this.epub.ready
       .then((nav) => {
         if (generation !== this.renderGeneration) return
@@ -2415,13 +2372,24 @@ export class Reader {
   ) {
     const tab = this.findBookTab(book.id)?.tab
     if (!tab) return
+    const isNewer = () =>
+      Math.max(tab.book.sourceRevision, tab.book.revision) > Math.max(book.sourceRevision, book.revision)
+    if (isNewer()) return
     if (tab === editedTab && patch) {
-      const patched = await tab.applyRenderedTextEdit(book, patch)
-      if (!patched) throw new Error('TEXT_REPLACE_RENDER_PATCH_FAILED')
-      await tab.checkpointContentEdit()
-      return
+      let patched = false
+      try {
+        patched = await tab.applyRenderedTextEdit(book, patch)
+      } catch (error) {
+        console.error(error)
+      }
+      if (patched) {
+        // The content is already saved. A failed checkpoint remains dirty for the next save.
+        await tab.checkpointContentEdit().catch(console.error)
+        return
+      }
+      if (isNewer() || this.findBookTab(book.id)?.tab !== tab) return
     }
-    tab.reloadContentAfterEdit(book, reloadTarget)
+    tab.reloadContentAfterEdit(book, tab.getCurrentDisplayTarget() ?? reloadTarget)
   }
 
   refreshImportedBooks(books: BookRecord[]) {

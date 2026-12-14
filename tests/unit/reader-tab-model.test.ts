@@ -70,6 +70,20 @@ test('closing a tab preserves the last valid position when the display has no ma
   }
 })
 
+test('a committed edit reloads the saved revision when the selected view is gone', async () => {
+  const reader = new readerModel.Reader()
+  const book = createTestBook({ sourceRevision: 1, revision: 1 })
+  const tab = reader.addTab(book)
+  const updated = { ...book, revision: 2 }
+  await reader.applyBookContentEdit(updated, 'chapter.xhtml', tab, {
+    target: { sectionHref: 'chapter.xhtml' },
+    oldText: 'old',
+    newText: 'new',
+  })
+  assert.equal(tab.book.revision, 2)
+  assert.equal(tab.contentReloadTarget, 'chapter.xhtml')
+})
+
 test('reader close reports resource release failures after disposing the rendering', async () => {
   const reader = new readerModel.Reader()
   const tab = reader.addTab(createTestBook({ id: 'close-failure' }))

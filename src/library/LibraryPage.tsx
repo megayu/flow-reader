@@ -344,8 +344,8 @@ export function LibraryPage() {
       } catch (error) {
         console.error(error)
       }
+      const refreshedBookIds = reader.refreshImportedBooks(result.books)
       if (viewModeRef.current === 'reader') {
-        const refreshedBookIds = reader.refreshImportedBooks(result.books)
         openedBookIds ??= new Set()
         refreshedBookIds.forEach((id) => openedBookIds?.add(id))
       }
@@ -372,7 +372,7 @@ export function LibraryPage() {
         )
         .then((result) => applyFolderImportTagsToResult(result, folderImportSelection))
         .then((result: BookImportResult) => {
-          const openBookIds = openAfterImport ? reader.refreshImportedBooks(result.books) : new Set<string>()
+          const openBookIds = reader.refreshImportedBooks(result.books)
           notifyBookImportResult(result)
           openImportedTextBooks(
             result.books.filter((book) => !openBookIds.has(book.id)),

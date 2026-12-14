@@ -751,11 +751,13 @@ export function loadBookImageIndex(id: string) {
 
 export async function replaceBookText({
   id,
+  expectedRevision,
   target,
   oldText,
   newText,
 }: {
   id: string
+  expectedRevision: number
   target: BookTextReplaceTarget
   oldText: string
   newText: string
@@ -764,6 +766,7 @@ export async function replaceBookText({
   const result = await trackNativeWrite(
     invoke('replace_book_text', {
       id,
+      expectedRevision,
       target,
       oldText,
       newText,

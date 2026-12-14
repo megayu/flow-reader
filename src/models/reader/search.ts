@@ -13,6 +13,14 @@ export class BookSearchController {
     this.nextRequestVersion()
   }
 
+  reset(tab: BookTab) {
+    this.cancel()
+    tab.keyword = ''
+    tab.searchFailed = false
+    tab.results = undefined
+    tab.activeResultID = undefined
+  }
+
   setKeyword(tab: BookTab, keyword: string) {
     tab.searchFailed = false
     tab.results = undefined
@@ -89,6 +97,7 @@ export async function displaySearchResult(
   occurrence: number,
   keyword: string,
 ) {
+  const results = tab.results
   const section =
     tab.sections?.find((item) => item.index === sectionIndex) ?? tab.sections?.find((item) => item.href === href)
 
@@ -99,6 +108,7 @@ export async function displaySearchResult(
 
   try {
     await tab.ensureSectionInfo(section)
+    if (results !== tab.results || tab.keyword !== keyword) return
     const cfi = section.findOccurrence(keyword, occurrence)
     if (cfi) {
       await tab.displayTarget(section, cfi, { returnable: true })
@@ -108,5 +118,5 @@ export async function displaySearchResult(
     console.error(error)
   }
 
-  await tab.displaySectionStart(section, true)
+  if (results === tab.results && tab.keyword === keyword) await tab.displaySectionStart(section, true)
 }

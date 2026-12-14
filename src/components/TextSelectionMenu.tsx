@@ -194,7 +194,6 @@ const textReplacementErrorKeys = [
       'TEXT_REPLACE_NODE_STALE',
       'TEXT_REPLACE_TEXT_STALE',
       'TEXT_REPLACE_NODE_NOT_FOUND',
-      'TEXT_REPLACE_RENDER_PATCH_FAILED',
       'no longer matches',
       'no longer exists',
       'node was not found',
@@ -392,7 +391,7 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     () => (bookEditRestriction ? undefined : createTextReplaceTarget(range, section)),
     [bookEditRestriction, range, section],
   )
-  const replacementSnapshotRef = useRef<TextReplaceTarget | undefined>(undefined)
+  const replacementSnapshotRef = useRef<(TextReplaceTarget & { expectedRevision: number }) | undefined>(undefined)
   const [editing, setEditing] = useState(false)
   const [editorChanged, setEditorChanged] = useState(false)
   const [savingReplacement, setSavingReplacement] = useState(false)
@@ -427,9 +426,10 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     popupElementRef.current?.focus({ preventScroll: true })
   }
   const saveReplacement = () => {
-    if (!replaceTarget || savingReplacementRef.current) return
+    const snapshot = replacementSnapshotRef.current
+    if (!snapshot || savingReplacementRef.current) return
 
-    const { selectedText, textNode, ...target } = replaceTarget
+    const { selectedText, textNode, expectedRevision, ...target } = snapshot
     const newText = replacementRef.current?.value ?? selectedText
     if (newText === selectedText) return
 
@@ -438,23 +438,29 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     setReplacementError(undefined)
     void replaceBookText({
       id: tab.book.id,
+      expectedRevision,
       target,
       oldText: selectedText,
       newText,
     })
-      .then(async (result) => {
-        await reader.applyBookContentEdit(result.book, result.sectionHref, tab, {
-          target,
-          oldText: selectedText,
-          newText,
-          document: range.startContainer.ownerDocument ?? undefined,
-          textNode,
-        })
-        hide()
-      })
-      .catch((error) => {
-        setReplacementError(textReplacementErrorMessage(error, t))
-      })
+      .then(
+        async (result) => {
+          await reader
+            .applyBookContentEdit(result.book, result.sectionHref, tab, {
+              target,
+              oldText: selectedText,
+              newText,
+              document: range.startContainer.ownerDocument ?? undefined,
+              textNode,
+            })
+            .catch(console.error)
+          hide()
+        },
+        (error) => {
+          setReplacementError(textReplacementErrorMessage(error, t))
+        },
+      )
+      .catch(console.error)
       .finally(() => {
         savingReplacementRef.current = false
         setSavingReplacement(false)
@@ -470,8 +476,11 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     setView(nextView)
   }
   const startEditing = () => {
-    if (editTextDisabledReason) return
-    replacementSnapshotRef.current = currentReplaceTarget
+    if (!currentReplaceTarget) return
+    replacementSnapshotRef.current = {
+      ...currentReplaceTarget,
+      expectedRevision: Math.max(tab.book.sourceRevision, tab.book.revision),
+    }
     setEditorChanged(false)
     setReplacementError(undefined)
     setEditing(true)

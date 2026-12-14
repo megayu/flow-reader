@@ -1440,6 +1440,7 @@ pub async fn replace_book_text(
     storage: StorageAccess<'_, AppStorage>,
     tasks: State<'_, TaskService>,
     id: String,
+    expected_revision: u32,
     target: BookTextReplaceTarget,
     old_text: String,
     new_text: String,
@@ -1450,6 +1451,9 @@ pub async fn replace_book_text(
         let _import_guard = storage.lock_import()?;
         let lock_id = id.clone();
         tasks.run_book_exclusive(&lock_id, TaskPriority::Foreground, || {
+            if current_book_revision(&storage.library_book(&id)?) != expected_revision {
+                return Err("TEXT_REPLACE_NODE_STALE".to_string());
+            }
             replace_book_text_impl(&storage, id, target, old_text, new_text)
         })
     })
