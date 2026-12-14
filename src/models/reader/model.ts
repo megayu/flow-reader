@@ -1036,7 +1036,6 @@ export class BookTab {
   setActive(active: boolean) {
     this.active = active
 
-    this.rendition?.session.setAutomaticResize(false)
     if (active) this.refreshPendingImportedBook()
   }
 
@@ -2059,7 +2058,6 @@ export class BookTab {
           height: initialHeight,
         }),
       )
-      rendition.session.setAutomaticResize(false)
     } catch (error) {
       if (generation === this.renderGeneration) this.reportOpenError('render', error)
       try {
@@ -2113,8 +2111,8 @@ export class BookTab {
       return
     }
     this.setBeforeLayout()
-    this.rendition.themes.setDefaultRules(defaultStyle)
     this.rendition.hooks.content.register((contents) => {
+      contents.addStylesheetRules(defaultStyle, 'default')
       this.updateReaderTextColors([contents])
       this.updateReaderBackgroundImages([contents])
     })
@@ -2133,6 +2131,9 @@ export class BookTab {
     })
     this.rendition.on('removed', () => {
       if (!this.syncFrames()) this.bumpViewVersion()
+    })
+    this.rendition.on('internalLinkClicked', (href) => {
+      void this.displayBookLink(href).catch((error) => this.reportNavigationError(error))
     })
     this.rendition.on('externalLinkClicked', (href: string) => {
       void openSupportedExternalUrl(href).catch((error) => {

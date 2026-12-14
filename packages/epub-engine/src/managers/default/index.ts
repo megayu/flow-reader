@@ -31,30 +31,21 @@ export interface ManagerLocation {
   endSlot?: SpreadSlot
 }
 export interface ManagerSettings {
-  hidden?: boolean
   width?: number | string | null
   height?: number | string | null
   axis?: string
   writingMode?: string
   flow?: string | null
   ignoreClass?: string
-  fullsize?: boolean
-  allowScriptedContent?: boolean
-  allowPopups?: boolean
   direction?: string
-  method?: string
   overflow?: string
-  size?: { width?: number | string | null; height?: number | string | null }
   rtlScrollType?: string
   gap?: number
   offset?: number
   globalLayoutProperties?: { flow?: string }
-  resizeOnOrientationChange?: boolean
 }
 type ManagerEvents = {
   resize: [Section]
-  resized: [Size, string | undefined]
-  orientationchange: [number]
   removed: [IframeView]
   scroll: [{ top: number; left: number }]
   scrolled: [{ top: number; left: number }]
@@ -72,13 +63,11 @@ import SectionMeasurements, { markUnavailable } from '../helpers/section-measure
 class DefaultViewManager extends EventEmitter<ManagerEvents> {
   prepareView?: (view: IframeView) => Promise<void>
   private layoutPending = false
-  declare name: string
   declare optsSettings: ManagerSettings
   declare View: typeof IframeView
   declare request: SectionRequest
   declare settings: ManagerSettings
   declare viewSettings: ViewSettings
-  declare rendered: boolean
   declare sectionMeasurements: SectionMeasurements
   declare currentReflowableSpread: ReaderSpread | undefined
   declare prePaginatedSlotCache: WeakMap<Section, SpreadSlot>
@@ -87,19 +76,13 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
   declare stage: Stage
   declare container: HTMLDivElement
   declare views: Views
-  declare _bounds: Bounds | DOMRect | undefined
   declare _stageSize: Size | undefined
   declare _onScroll: (() => void) | undefined
   declare destroyed: boolean | undefined
-  declare orientationTimeout: ReturnType<typeof setTimeout> | undefined
-  declare resizeTimeout: ReturnType<typeof setTimeout> | undefined
-  declare suspendResize: boolean | undefined
-  declare winBounds: Bounds | undefined
   declare scrollLeft: number
   declare scrollTop: number
   declare location: ManagerLocation[] | undefined
   declare ignore: boolean | undefined
-  declare scrolled: boolean | undefined
   declare afterScrolled: ReturnType<typeof setTimeout> | undefined
   declare layout: Layout
   declare mapping: Mapping
@@ -114,22 +97,17 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
   }) {
     super()
 
-    this.name = 'default'
     this.optsSettings = options.settings
     this.View = options.view
     this.request = options.request
 
     this.settings = extend(this.settings || {}, {
-      hidden: false,
       width: undefined,
       height: undefined,
       axis: undefined,
       writingMode: undefined,
       flow: 'scrolled',
       ignoreClass: '',
-      fullsize: undefined,
-      allowScriptedContent: false,
-      allowPopups: false,
     })
 
     extend(this.settings, options.settings || {})
@@ -138,15 +116,12 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       ignoreClass: this.settings.ignoreClass,
       axis: this.settings.axis,
       flow: this.settings.flow!,
+      direction: this.settings.direction,
       layout: this.layout,
-      method: this.settings.method, // srcdoc, blobUrl, write
       width: 0,
       height: 0,
-      allowScriptedContent: this.settings.allowScriptedContent,
-      allowPopups: this.settings.allowPopups,
     }
 
-    this.rendered = false
     this.sectionMeasurements = new SectionMeasurements(this)
     this.currentReflowableSpread = undefined
     this.prePaginatedSlotCache = new WeakMap()
@@ -174,201 +149,39 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     element: HTMLElement,
     size: { width?: number | string | null; height?: number | string | null },
   ) {
-    let tag = element.tagName
-
-    if (
-      typeof this.settings.fullsize === 'undefined' &&
-      tag &&
-      (tag.toLowerCase() == 'body' || tag.toLowerCase() == 'html')
-    ) {
-      this.settings.fullsize = true
-    }
-
-    if (this.settings.fullsize) {
-      this.settings.overflow = 'visible'
-      this.overflow = this.settings.overflow
-    }
-
-    this.settings.size = size
-
     this.settings.rtlScrollType = scrollType()
-
-    // Save the stage
-    this.stage = new Stage({
-      width: size.width,
-      height: size.height,
-      overflow: this.overflow,
-      hidden: this.settings.hidden,
-      axis: this.settings.axis,
-      fullsize: this.settings.fullsize,
-      direction: this.settings.direction,
+    this.stage = new Stage(element, {
+      ...size, overflow: this.overflow, axis: this.settings.axis, direction: this.settings.direction,
     })
-
-    this.stage.attachTo(element)
-
-    // Get this stage container div
-    this.container = this.stage.getContainer()
-
-    // Views array methods
+    this.container = this.stage.container
     this.views = new Views(this.container)
-
-    // Calculate Stage Size
-    this._bounds = this.bounds()
-    this._stageSize = this.stage.size()
-
-    // Set the dimensions for views
-    this.viewSettings.width = this._stageSize.width
-    this.viewSettings.height = this._stageSize.height
-
-    // Function to handle a resize event.
-    // Will only attach if width and height are both fixed.
-    this.stage.onResize(this.onResized.bind(this))
-
-    this.stage.onOrientationChange(this.onOrientationChange.bind(this))
-
-    // Add Event Listeners
-    this.addEventListeners()
-
-    // Add Layout method
-    // this.applyLayoutMethod();
-    if (this.layout) {
-      this.updateLayout()
-    }
-
-    this.rendered = true
-  }
-
-  addEventListeners() {
-    var scroller
-
-    if (!this.settings.fullsize) {
-      scroller = this.container
-    } else {
-      scroller = window
-    }
-
     this._onScroll = this.onScroll.bind(this)
-    scroller.addEventListener('scroll', this._onScroll!)
-  }
-
-  removeEventListeners() {
-    var scroller
-
-    if (!this.settings.fullsize) {
-      scroller = this.container
-    } else {
-      scroller = window
-    }
-
-    scroller?.removeEventListener('scroll', this._onScroll!)
-    this._onScroll = undefined
+    this.container.addEventListener('scroll', this._onScroll)
+    this.updateLayout()
   }
 
   destroy() {
     if (this.destroyed) return
     this.destroyed = true
-    clearTimeout(this.orientationTimeout)
-    clearTimeout(this.resizeTimeout)
     clearTimeout(this.afterScrolled)
 
     this.clear()
 
-    this.removeEventListeners()
+    if (this._onScroll) this.container.removeEventListener('scroll', this._onScroll)
 
     this.stage?.destroy()
     this.removeAllListeners()
     this.viewSettings.beforeLayout = undefined
     this.resetReflowablePageState(true)
     this.sectionMeasurements.destroy()
-
-    this.rendered = false
   }
 
-  onOrientationChange(e?: Event) {
-    let { orientation } = window
-
-    if (this.optsSettings.resizeOnOrientationChange) {
-      this.resize()
-    }
-
-    // Per ampproject:
-    // In IOS 10.3, the measured size of an element is incorrect if the
-    // element size depends on window size directly and the measurement
-    // happens in window.resize event. Adding a timeout for correct
-    // measurement. See https://github.com/ampproject/amphtml/issues/8479
-    clearTimeout(this.orientationTimeout)
-    this.orientationTimeout = setTimeout(
-      function (this: DefaultViewManager) {
-        this.orientationTimeout = undefined
-
-        if (this.optsSettings.resizeOnOrientationChange) {
-          this.resize()
-        }
-
-        this.emit(EVENTS.MANAGERS.ORIENTATION_CHANGE, orientation)
-      }.bind(this),
-      500,
-    )
-  }
-
-  onResized(e?: Event) {
-    if (this.suspendResize) {
-      return
-    }
-
-    this.resize()
-  }
-
-  resize(
-    width?: number | string | null,
-    height?: number | string | null,
-    epubcfi?: string,
-  ) {
-    let stageSize = this.stage.size(width, height)
-
-    // For Safari, wait for orientation to catch up
-    // if the window is a square
-    this.winBounds = windowBounds()
-    if (
-      this.orientationTimeout &&
-      this.winBounds.width === this.winBounds.height
-    ) {
-      // reset the stage size for next resize
-      this._stageSize = undefined
-      return
-    }
-
-    if (
-      this._stageSize &&
-      this._stageSize.width === stageSize.width &&
-      this._stageSize.height === stageSize.height
-    ) {
-      // Size is the same, no need to resize
-      return
-    }
-
-    this._stageSize = stageSize
-
-    this._bounds = this.bounds()
-
-    // Clear current views
+  resize(width: number, height: number) {
+    const stageSize = this.stage.size(width, height)
+    if (this._stageSize?.width === stageSize.width && this._stageSize.height === stageSize.height) return
     this.clear()
     this.resetReflowablePageState(true)
-
-    // Update for new views
-    this.viewSettings.width = this._stageSize.width
-    this.viewSettings.height = this._stageSize.height
-
-    this.updateLayout()
-
-    this.emit(
-      EVENTS.MANAGERS.RESIZED,
-      {
-        width: this._stageSize.width,
-        height: this._stageSize.height,
-      },
-      epubcfi,
-    )
+    this.updateLayout(stageSize)
   }
 
   createView(
@@ -379,7 +192,7 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
   ) {
     return new this.View(
       section,
-      extend(this.viewSettings, { forceRight, forceLeft, spreadSlot }),
+      { ...this.viewSettings, forceRight, forceLeft, spreadSlot },
     )
   }
 
@@ -569,7 +382,6 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
   canUseLogicalReflowableSpread() {
     return (
       this.isReflowablePagination() &&
-      !this.settings.fullsize &&
       (this.isRightFirstPagination() || this.layout.divisor > 1)
     )
   }
@@ -2009,12 +1821,7 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       container.width < window.innerWidth ? container.width : window.innerWidth
     let vertical = this.settings.axis === 'vertical'
 
-    let offset = 0
     let used = 0
-
-    if (this.settings.fullsize) {
-      offset = vertical ? window.scrollY : window.scrollX
-    }
 
     let sections = visible.map((view) => {
       let { index, href } = view!.section
@@ -2028,12 +1835,12 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       let totalPages
 
       if (vertical) {
-        startPos = offset + container.top - position.top + used
+        startPos = container.top - position.top + used
         endPos = startPos + pageHeight - used
         totalPages = this.layout.count(height, pageHeight).pages
         stopPos = pageHeight
       } else {
-        startPos = offset + container.left - position.left + used
+        startPos = container.left - position.left + used
         endPos = startPos + pageWidth - used
         totalPages = this.layout.count(width, pageWidth).pages
         stopPos = pageWidth
@@ -2079,12 +1886,7 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     let visible = this.visible()
     let container = this.container.getBoundingClientRect()
 
-    let left = 0
     let used = 0
-
-    if (this.settings.fullsize) {
-      left = window.scrollX
-    }
 
     let sections: ManagerLocation[] = []
 
@@ -2099,7 +1901,7 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       let end
       let pageWidth
 
-      if (!this.settings.fullsize && this.settings.direction !== 'rtl') {
+      if (this.settings.direction !== 'rtl') {
         let viewStart = view!.offset().left
         let viewEnd = viewStart + width
         let viewportStart = this.container.scrollLeft
@@ -2119,17 +1921,12 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
         start = this.snapReflowablePageOffset(start)
         end = this.snapReflowablePageOffset(end)
         pageWidth = end - start
-      } else if (this.settings.direction === 'rtl') {
-        offset = container.right - left
+      } else {
+        offset = container.right
         pageWidth =
           Math.min(Math.abs(offset - position.left), this.layout.width) - used
         end = position.width! - (position.right - offset) - used
         start = end - pageWidth
-      } else {
-        offset = container.left + left
-        pageWidth = Math.min(position.right - offset, this.layout.width) - used
-        start = offset - position.left + used
-        end = start + pageWidth
       }
 
       if (pageWidth <= this.visibleLengthThreshold() || end <= start) {
@@ -2146,8 +1943,7 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       )
 
       let totalPages = this.viewPageCount(view)
-      let pageFudge =
-        !this.settings.fullsize && this.settings.direction !== 'rtl' ? 1 : 0
+      const pageFudge = this.settings.direction !== 'rtl' ? 1 : 0
       let startPage = Math.floor((start + pageFudge) / this.layout.pageWidth)
       let pages: number[] = []
       let endPage = Math.floor((end + pageFudge) / this.layout.pageWidth)
@@ -2335,13 +2131,8 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       this.ignore = true
     }
 
-    if (!this.settings.fullsize) {
-      if (x) this.container.scrollLeft += x * dir
-      if (y) this.container.scrollTop += y
-    } else {
-      window.scrollBy(x * dir, y * dir)
-    }
-    this.scrolled = true
+    if (x) this.container.scrollLeft += x * dir
+    if (y) this.container.scrollTop += y
   }
 
   scrollTo(x: number, y: number, silent?: boolean) {
@@ -2349,27 +2140,12 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       this.ignore = true
     }
 
-    if (!this.settings.fullsize) {
-      this.container.scrollLeft = x
-      this.container.scrollTop = y
-    } else {
-      window.scrollTo(x, y)
-    }
-    this.scrolled = true
+    this.container.scrollLeft = x
+    this.container.scrollTop = y
   }
 
   onScroll() {
-    let scrollTop
-    let scrollLeft
-
-    if (!this.settings.fullsize) {
-      scrollTop = this.container.scrollTop
-      scrollLeft = this.container.scrollLeft
-    } else {
-      scrollTop = window.scrollY
-      scrollLeft = window.scrollX
-    }
-
+    const {scrollLeft, scrollTop} = this.container
     this.scrollTop = scrollTop
     this.scrollLeft = scrollLeft
 
@@ -2395,32 +2171,15 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
   }
 
   bounds() {
-    var bounds
-
-    bounds = this.stage.bounds()
-
-    return bounds
+    return this.stage.bounds()
   }
 
-  applyLayout(layout: Layout) {
-    this.layout = layout
-    this.updateLayout()
-    if (
-      this.views &&
-      this.views.length > 0 &&
-      this.layout.name === 'pre-paginated'
-    ) {
-      this.display(this.views.first()!.section)
-    }
-    // this.manager.layout(this.layout.format);
-  }
-
-  updateLayout() {
+  updateLayout(size?: Size) {
     if (!this.stage) {
       return
     }
 
-    this._stageSize = this.stage.size()
+    this._stageSize = size ?? this.stage.size()
 
     if (!this.isPaginated) {
       this.layout.calculate(this._stageSize.width, this._stageSize.height)
@@ -2433,8 +2192,6 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
 
       // Set the look ahead offset for what is visible
       this.settings.offset = this.layout.delta / this.layout.divisor
-
-      // this.stage.addStyleRules("iframe", [{"margin-right" : this.layout.gap + "px"}]);
     }
 
     // Set the dimensions for views
@@ -2537,32 +2294,8 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     this.updateLayout()
   }
 
-  getContents() {
-    var contents: Contents[] = []
-    if (!this.views) {
-      return contents
-    }
-    this.views.forEach(function (this: DefaultViewManager, view: IframeView) {
-      const viewContents = view && view.contents
-      if (viewContents) {
-        contents.push(viewContents)
-      }
-    })
-    return contents
-  }
-
-  direction(dir = 'ltr') {
-    this.settings.direction = dir
-
-    this.stage && this.stage.direction(dir)
-
-    this.viewSettings.direction = dir
-
-    this.updateLayout()
-  }
-
-  isRendered() {
-    return this.rendered
+  getContents(): Contents[] {
+    return this.views?.all().flatMap((view) => view.contents ? [view.contents] : []) ?? []
   }
 }
 

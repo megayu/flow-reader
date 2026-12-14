@@ -2,7 +2,7 @@ import type Section from '../../section'
 import type { ImageResourceLease } from '../../image-resources'
 import type { SectionRequest } from '../../section'
 import type Layout from '../../layout'
-import type { Deferred, LegacyWindow } from '../../utils/core'
+import type { LegacyWindow } from '../../utils/core'
 import type {
   AnnotationData,
   AnnotationCallback,
@@ -19,12 +19,9 @@ export interface ViewSettings {
   height?: number
   layout?: Layout
   globalLayoutProperties?: object
-  method?: string
   flow?: string
   forceRight?: boolean
   forceLeft?: boolean
-  allowScriptedContent?: boolean
-  allowPopups?: boolean
   spreadSlot?: 'left' | 'right'
   layoutStyleSignature?: string
   beforeLayout?: (contents?: Contents, view?: IframeView) => void
@@ -76,9 +73,7 @@ import {
   uuid,
   isNumber,
   bounds,
-  defer,
-  createBlobUrl,
-  revokeBlobUrl,
+  Deferred,
 } from '../../utils/core'
 
 const LEADING_TITLE_IMAGE_MAX_SCAN = 10
@@ -196,7 +191,6 @@ class IframeView extends EventEmitter<ViewEvents> {
   declare _width: number
   declare _height: number
   declare elementBounds: { width: number; height: number } | undefined
-  declare supportsSrcdoc: boolean | undefined
   declare _textWidth: number | undefined
   declare _contentWidth: number | undefined
   declare _contentPageCount: number | undefined
@@ -216,7 +210,6 @@ class IframeView extends EventEmitter<ViewEvents> {
   }
   declare _expanding: boolean | undefined
   declare prevBounds: ViewResize | undefined
-  declare blobUrl: string | undefined
   declare document: Document | null | undefined
   declare window: LegacyWindow | null | undefined
   declare contents: Contents | undefined
@@ -239,10 +232,7 @@ class IframeView extends EventEmitter<ViewEvents> {
         height: 0,
         layout: undefined,
         globalLayoutProperties: {},
-        method: undefined,
         forceRight: false,
-        allowScriptedContent: false,
-        allowPopups: false,
       },
       options || {},
     )
@@ -317,28 +307,16 @@ class IframeView extends EventEmitter<ViewEvents> {
 
     this.iframe = document.createElement('iframe')
     this.iframe.id = this.id
-    this.iframe.scrolling = 'no' // Might need to be removed: breaks ios width calculations
-    this.iframe!.style.overflow = 'hidden'
-    ;(this.iframe as HTMLIFrameElement & { seamless: string }).seamless =
-      'seamless'
-    // Back up if seamless isn't supported
-    this.iframe!.style.border = 'none'
-
-    // WebKit blocks parent-installed event listeners in a same-origin sandbox
-    // without allow-scripts (WebKit 218086). CSP still blocks book scripts by
-    // default; allowScriptedContent explicitly opts out in load().
-    ;(this.iframe as unknown as { sandbox: string }).sandbox =
-      'allow-same-origin allow-scripts'
-    if (this.settings.allowPopups) {
-      ;(this.iframe as unknown as { sandbox: string }).sandbox +=
-        ' allow-popups'
-    }
-
+    this.iframe.scrolling = 'no'
+    this.iframe.style.overflow = 'hidden'
+    this.iframe.style.border = 'none'
+    // WebKit needs allow-scripts for parent-installed listeners. The serialized
+    // chapter's CSP blocks book scripts and nested documents.
+    this.iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts')
     this.iframe.setAttribute('enable-annotation', 'true')
 
     this.resizing = true
 
-    // this.iframe!.style.display = "none";
     this.element.style.visibility = 'hidden'
     this.iframe!.style.visibility = 'hidden'
 
@@ -353,98 +331,38 @@ class IframeView extends EventEmitter<ViewEvents> {
 
     this.elementBounds = bounds(this.element)
 
-    // if(width || height){
-    //   this.resize(width, height);
-    // } else if(this.width && this.height){
-    //   this.resize(this.width, this.height);
-    // } else {
-    //   this.iframeBounds = bounds(this.iframe);
-    // }
-
-    if ('srcdoc' in this.iframe) {
-      this.supportsSrcdoc = true
-    } else {
-      this.supportsSrcdoc = false
-    }
-
-    if (!this.settings.method) {
-      this.settings.method = this.supportsSrcdoc ? 'srcdoc' : 'write'
-    }
-
     return this.iframe
   }
 
-  render(request?: SectionRequest) {
-    // view.onLayout = this.layout.format.bind(this.layout);
+  async render(request?: SectionRequest) {
     this.create()
-
-    // Fit to size of the container, apply padding
     this.size()
+    try {
+      await this.loadSection(request)
+    } catch (error) {
+      this.emit(EVENTS.VIEWS.LOAD_ERROR, error)
+      throw error
+    }
 
-    // Render Chain
-    return this.loadSection(request)
-      .then(
-        function (this: IframeView) {
-          // find and report the writingMode axis
-          let writingMode = this.contents!.writingMode(
-            undefined,
-            this.layout && this.layout.name,
-          )
+    const contents = this.contents!
+    const mode = contents.writingMode(undefined, this.layout.name)
+    // Paginated frames advance horizontally, including vertical writing.
+    const axis = this.settings.flow === 'scrolled' && !mode.startsWith('vertical')
+      ? 'vertical' : 'horizontal'
+    this.setAxis(axis)
+    this.emit(EVENTS.VIEWS.AXIS, axis)
+    this.setWritingMode(mode)
+    this.emit(EVENTS.VIEWS.WRITING_MODE, mode)
+    this.settings.beforeLayout?.(contents, this)
+    this.layout.format(contents, this.section, this.axis, this.settings.spreadSlot)
+    this.fitLeadingBlockBackgroundsBeforeMeasure()
+    this.fitLeadingTitleImagesBeforeMeasure()
+    this.fitMediaBeforeMeasure()
+    this.expand()
 
-          // A paginated page frame always advances horizontally. Vertical
-          // writing only changes flow inside that unchanged physical frame.
-          let axis =
-            this.settings.flow === 'scrolled'
-              ? writingMode.indexOf('vertical') === 0
-                ? 'horizontal'
-                : 'vertical'
-              : 'horizontal'
-
-          this.setAxis(axis)
-          this.emit(EVENTS.VIEWS.AXIS, axis)
-
-          this.setWritingMode(writingMode)
-          this.emit(EVENTS.VIEWS.WRITING_MODE, writingMode)
-
-          if (typeof this.settings.beforeLayout === 'function') {
-            this.settings.beforeLayout(this.contents, this)
-          }
-
-          // apply the layout function to the contents
-          this.layout.format(
-            this.contents!,
-            this.section,
-            this.axis,
-            this.settings.spreadSlot,
-          )
-          this.fitLeadingBlockBackgroundsBeforeMeasure()
-          this.fitLeadingTitleImagesBeforeMeasure()
-          this.fitMediaBeforeMeasure()
-
-          return new Promise<void>((resolve, reject) => {
-            // Expand the iframe to the full size of the content
-            this.expand()
-
-            if (this.settings.forceRight) {
-              this.element.style.marginLeft = this.width() + 'px'
-            } else if (this.settings.forceLeft) {
-              this.element.style.marginRight = this.width() + 'px'
-            }
-            resolve()
-          })
-        }.bind(this),
-        function (this: IframeView, e: unknown) {
-          this.emit(EVENTS.VIEWS.LOAD_ERROR, e)
-          return new Promise((resolve, reject) => {
-            reject(e)
-          })
-        }.bind(this),
-      )
-      .then(
-        function (this: IframeView) {
-          this.emit(EVENTS.VIEWS.RENDERED, this.section)
-        }.bind(this),
-      )
+    if (this.settings.forceRight) this.element.style.marginLeft = this.width() + 'px'
+    else if (this.settings.forceLeft) this.element.style.marginRight = this.width() + 'px'
+    this.emit(EVENTS.VIEWS.RENDERED, this.section)
   }
 
   reset() {
@@ -1359,9 +1277,8 @@ class IframeView extends EventEmitter<ViewEvents> {
   }
 
   private async loadSection(request?: SectionRequest) {
-    const blockScripts = !this.settings.allowScriptedContent
     const scope = this.section.imageResources
-    if (!scope) return this.load(await this.section.render(request, { blockScripts }))
+    if (!scope) return this.load(await this.section.render(request, { blockScripts: true }))
 
     const contents = await this.section.load(request)
     if (this.destroyed) throw new Error('Iframe view destroyed before section loaded')
@@ -1369,66 +1286,41 @@ class IframeView extends EventEmitter<ViewEvents> {
     this.imageResourceLease = lease
     await lease?.ready
     if (this.destroyed) throw new Error('Iframe view destroyed before image resources loaded')
-    const serialize = () => this.section.serialize(contents, blockScripts)
+    const serialize = () => this.section.serialize(contents, true)
     const loaded = await this.load(lease ? lease.serialize(serialize) : serialize())
     lease?.loaded()
     return loaded
   }
 
   async load(contents: string) {
-    if (this.destroyed) {
-      throw new Error('Iframe view destroyed before image resources loaded')
-    }
-    var loading = new defer<Contents>()
-    var loaded = loading.promise
-
-    if (!this.iframe) {
-      loading.reject(new Error('No Iframe Available'))
-      return loaded
-    }
-
+    if (this.destroyed || !this.iframe) throw new Error('Iframe unavailable')
+    const loading = new Deferred<Contents>()
     this._loading = loading
-    loaded.then(
-      () => {
-        if (this._loading === loading) this._loading = undefined
-      },
-      () => {
-        if (this._loading === loading) this._loading = undefined
-      },
-    )
-
-    this.iframe.onload = function (this: IframeView, event: Event) {
-      this.onLoad(event, loading)
-    }.bind(this)
-
-    if (this.settings.method === 'blobUrl') {
-      this.blobUrl = createBlobUrl(contents, 'application/xhtml+xml')
-      this.iframe.src = this.blobUrl
-      this.element.appendChild(this.iframe)
-    } else if (this.settings.method === 'srcdoc') {
-      this.iframe.srcdoc = contents
-      this.element.appendChild(this.iframe)
-    } else {
-      this.element.appendChild(this.iframe)
-
-      this.document = this.iframe!.contentDocument
-
-      if (!this.document) {
-        loading.reject(new Error('No Document Available'))
-        return loaded
+    const iframe = this.iframe
+    iframe.onload = () => {
+      if (this.destroyed || this._loading !== loading) return
+      try {
+        loading.resolve(this.onLoad(iframe))
+      } catch (error) {
+        loading.reject(error)
       }
-
-      this.iframe!.contentDocument!.open()
-      this.iframe!.contentDocument!.write(contents)
-      this.iframe!.contentDocument!.close()
     }
-
-    return loaded
+    try {
+      iframe.srcdoc = contents
+      this.element.appendChild(iframe)
+      return await loading.promise
+    } finally {
+      if (this._loading === loading) {
+        this._loading = undefined
+        iframe.onload = null
+      }
+    }
   }
 
-  onLoad(event: Event, promise: Deferred<Contents>) {
-    this.window = this.iframe!.contentWindow as LegacyWindow
-    this.document = this.iframe!.contentDocument
+  private onLoad(iframe: HTMLIFrameElement) {
+    this.window = iframe.contentWindow as LegacyWindow
+    this.document = iframe.contentDocument
+    if (!this.document?.body) throw new Error('Missing iframe document')
 
     this.contents = new Contents(
       this.document!,
@@ -1443,45 +1335,14 @@ class IframeView extends EventEmitter<ViewEvents> {
 
     this.rendering = false
 
-    var link = this.document!.querySelector("link[rel='canonical']")
-    if (link) {
-      link.setAttribute('href', this.section.canonical)
-    } else {
-      link = this.document!.createElement('link')
-      link.setAttribute('rel', 'canonical')
-      link.setAttribute('href', this.section.canonical)
-      this.document!.querySelector('head')!.appendChild(link)
+    const reflow = () => {
+      if (!this.displayed || !this.iframe || !this.contents) return
+      this.layout.format(this.contents, this.section, this.axis, this.settings.spreadSlot)
+      this.expand()
     }
-
-    this.contents!.on(EVENTS.CONTENTS.EXPAND, () => {
-      if (this.displayed && this.iframe) {
-        if (this.contents) {
-          this.layout.format(
-            this.contents,
-            this.section,
-            this.axis,
-            this.settings.spreadSlot,
-          )
-        }
-        this.expand()
-      }
-    })
-
-    this.contents!.on(EVENTS.CONTENTS.RESIZE, (e) => {
-      if (this.displayed && this.iframe) {
-        if (this.contents) {
-          this.layout.format(
-            this.contents,
-            this.section,
-            this.axis,
-            this.settings.spreadSlot,
-          )
-        }
-        this.expand()
-      }
-    })
-
-    promise.resolve(this.contents)
+    this.contents.on(EVENTS.CONTENTS.EXPAND, reflow)
+    this.contents.on(EVENTS.CONTENTS.RESIZE, reflow)
+    return this.contents
   }
 
   setLayout(layout: Layout) {
@@ -1898,11 +1759,6 @@ class IframeView extends EventEmitter<ViewEvents> {
     if (this.pane) {
       this.pane.destroy()
       this.pane = undefined
-    }
-
-    if (this.blobUrl) {
-      revokeBlobUrl(this.blobUrl)
-      this.blobUrl = undefined
     }
 
     this.displayed = false

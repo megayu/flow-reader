@@ -276,62 +276,6 @@ class Spine {
   }
 
   /**
-   * Prepend a Section to the Spine
-   * @private
-   * @param  {Section} section
-   */
-  prepend(section: Section) {
-    // var index = this.spineItems.unshift(section);
-    this.spineByHref[section.href] = 0
-    this.spineById[section.idref as string] = 0
-
-    // Re-index
-    this.spineItems.forEach(function (item, index) {
-      item.index = index
-    })
-
-    return 0
-  }
-
-  // insert(section, index) {
-  //
-  // };
-
-  /**
-   * Remove a Section from the Spine
-   * @private
-   * @param  {Section} section
-   */
-  remove(section: Section) {
-    var index = this.spineItems.indexOf(section)
-
-    if (index > -1) {
-      delete this.spineByHref[section.href]
-      delete this.spineById[section.idref as string]
-
-      return this.spineItems.splice(index, 1)
-    }
-  }
-
-  /**
-   * Loop over the Sections in the Spine
-   * @return {method} forEach
-   */
-  each(
-    callback: (section: Section, index: number, items: Section[]) => void,
-    context?: unknown,
-  ): void
-  each() {
-    return this.spineItems.forEach.apply(
-      this.spineItems,
-      arguments as unknown as [
-        (section: Section, index: number, items: Section[]) => void,
-        unknown?,
-      ],
-    )
-  }
-
-  /**
    * Find the first Section in the Spine
    * @return {Section} first section
    */
@@ -353,7 +297,7 @@ class Spine {
   }
 
   destroy() {
-    this.each((section) => section.destroy())
+    this.spineItems.forEach((section) => section.destroy())
 
     this.spineItems = undefined!
     this.spineByHref = undefined!

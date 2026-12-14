@@ -70,7 +70,6 @@ export type Rendition = Readonly<
   Pick<
     InternalRendition,
     | 'settings'
-    | 'themes'
     | 'annotations'
     | 'epubcfi'
     | 'location'

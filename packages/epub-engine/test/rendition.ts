@@ -5,6 +5,21 @@ import Rendition from '../src/rendition'
 import request from '../src/utils/request'
 
 describe('Rendition layout compatibility', function () {
+  it('keeps the resized viewport when a jump supersedes the resize target', async () => {
+    const book = new Book('/fixtures/search/OPS/package.opf')
+    const host = document.body.appendChild(document.createElement('div'))
+    try {
+      const { session } = await book.renderTo(host, { width: 600, height: 480, spread: 'none' })
+      const resize = session.resize(720, 480)
+      const jump = session.display()
+      assert.isUndefined(await resize.finished)
+      assert.equal((await jump.finished)?.layout.width, 720)
+    } finally {
+      book.destroy()
+      host.remove()
+    }
+  })
+
   it('does not publish a position when asynchronous content preparation fails', async () => {
     const book = new Book('/fixtures/search/OPS/package.opf')
     const host = document.body.appendChild(document.createElement('div'))

@@ -1,4 +1,4 @@
-import { defer, isXml, parse } from './core'
+import { Deferred, isXml, parse } from './core'
 import Path from './path'
 
 // Retain only a weight for cache eviction, never the source string itself.
@@ -48,7 +48,7 @@ function request(
     ? 'blob'
     : 'arraybuffer'
 
-  var deferred = new defer<unknown>()
+  var deferred = new Deferred<unknown>()
 
   var xhr = new XMLHttpRequest()
 

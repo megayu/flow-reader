@@ -12,7 +12,6 @@ type SeenUrls = Record<string, boolean>
 type UrlResolver = (src: string) => string
 
 import path from './utils/posix-path'
-import { createBlobUrl, revokeBlobUrl } from './utils/core'
 import { resolveDirectFallback } from './utils/fallback'
 import { decodeHrefPathSegments, encodeHrefPathSegments, stripHrefSuffix } from './utils/href'
 import Url from './utils/url'
@@ -44,10 +43,8 @@ class Resources {
 
   createOwnedBlobUrl(content: BlobPart, mime: string) {
     if (!this.ownedBlobUrls) return ''
-    var url = createBlobUrl(content, mime)
-    if (url) {
-      this.ownedBlobUrls.add(url)
-    }
+    const url = URL.createObjectURL(new Blob([content], { type: mime }))
+    this.ownedBlobUrls.add(url)
     return url
   }
 
@@ -257,7 +254,7 @@ class Resources {
     if (this.ownedBlobUrls) {
       this.ownedBlobUrls.forEach((url) => {
         try {
-          revokeBlobUrl(url)
+          URL.revokeObjectURL(url)
         } catch (error) {
           // Ignore URLs already released by the browser.
         }

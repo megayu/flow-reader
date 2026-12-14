@@ -5,49 +5,20 @@ import {
   repairXmlEntities,
 } from './xhtml-repair'
 
-export type LegacyWindow = Window &
-  typeof globalThis & {
-    mozRequestAnimationFrame?: typeof window.requestAnimationFrame
-    webkitRequestAnimationFrame?: typeof window.requestAnimationFrame
-    msRequestAnimationFrame?: typeof window.requestAnimationFrame
-    webkitURL?: typeof URL
-    mozURL?: typeof URL
-  }
+export type LegacyWindow = Window & typeof globalThis
 
-export interface Deferred<T> {
-  resolve: (value: T | PromiseLike<T>) => void
-  reject: (reason?: unknown) => void
-  id: string
-  promise: Promise<T>
+export class Deferred<T> {
+  declare resolve: (value: T | PromiseLike<T>) => void
+  declare reject: (reason?: unknown) => void
+  readonly promise = new Promise<T>((resolve, reject) => {
+    this.resolve = resolve
+    this.reject = reject
+  })
 }
+
 type QueryRoot = Document | Element
 
-/**
- * Core Utilities and Helpers
- * @module Core
- */
-
-/**
- * Vendor prefixed requestAnimationFrame
- * @returns {function} requestAnimationFrame
- * @memberof Core
- */
-export const requestAnimationFrame =
-  typeof window != 'undefined'
-    ? window.requestAnimationFrame ||
-      (window as LegacyWindow).mozRequestAnimationFrame ||
-      (window as LegacyWindow).webkitRequestAnimationFrame ||
-      (window as LegacyWindow).msRequestAnimationFrame
-    : false
 const ELEMENT_NODE = 1
-const _URL =
-  typeof URL != 'undefined'
-    ? URL
-    : typeof window != 'undefined'
-      ? window.URL ||
-        (window as LegacyWindow).webkitURL ||
-        (window as LegacyWindow).mozURL
-      : undefined
 
 function looksLikeNcxMarkup(markup: string, mime: DOMParserSupportedType) {
   return (
@@ -99,16 +70,6 @@ export function uuid() {
     },
   )
   return uuid
-}
-
-/**
- * Checks if a node is an element
- * @param {object} obj
- * @returns {boolean}
- * @memberof Core
- */
-export function isElement(obj: unknown): obj is Element {
-  return !!(obj && (obj as Node).nodeType == 1)
 }
 
 /**
@@ -341,42 +302,6 @@ export function isXml(ext: string) {
 }
 
 /**
- * Create a new blob
- * @param {any} content
- * @param {string} mime
- * @returns {Blob}
- * @memberof Core
- */
-export function createBlob(content: BlobPart, mime: string) {
-  return new Blob([content], { type: mime })
-}
-
-/**
- * Create a new blob url
- * @param {any} content
- * @param {string} mime
- * @returns {string} url
- * @memberof Core
- */
-export function createBlobUrl(content: BlobPart, mime: string) {
-  var tempUrl
-  var blob = createBlob(content, mime)
-
-  tempUrl = _URL!.createObjectURL(blob)
-
-  return tempUrl
-}
-
-/**
- * Remove a blob url
- * @param {string} url
- * @memberof Core
- */
-export function revokeBlobUrl(url: string) {
-  return _URL!.revokeObjectURL(url)
-}
-
-/**
  * Get type of an object
  * @param {object} obj
  * @returns {string} type
@@ -502,127 +427,6 @@ export function qsp(el: QueryRoot, sel: string, props: Record<string, string>) {
     }
   }
 }
-
-/**
- * Sprint through all text nodes in a document
- * @memberof Core
- * @param  {element} root element to start with
- * @param  {function} func function to run on each element
- */
-export function sprint(root: Node, func: (node: Text) => unknown) {
-  var doc = root.ownerDocument || (root as Document)
-  if (typeof doc.createTreeWalker !== 'undefined') {
-    treeWalker(root, func as (node: Node) => unknown, NodeFilter.SHOW_TEXT)
-  } else {
-    walk(
-      root,
-      function (node) {
-        if (node && node.nodeType === 3) {
-          // Node.TEXT_NODE
-          func(node as Text)
-        }
-      },
-      true,
-    )
-  }
-}
-
-/**
- * Create a treeWalker
- * @memberof Core
- * @param  {element} root element to start with
- * @param  {function} func function to run on each element
- * @param  {function | object} filter function or object to filter with
- */
-export function treeWalker(
-  root: Node,
-  func: (node: Node) => unknown,
-  filter: number,
-) {
-  var treeWalker = (
-    document.createTreeWalker as (
-      root: Node,
-      filter: number,
-      accept: NodeFilter | null,
-      expand: boolean,
-    ) => TreeWalker
-  )(root, filter, null, false)
-  let node
-  while ((node = treeWalker.nextNode())) {
-    func(node)
-  }
-}
-
-/**
- * @memberof Core
- * @param {node} node
- * @param {callback} return false for continue,true for break inside callback
- */
-export function walk(
-  node: Node | null,
-  callback: (node: Node | null) => unknown,
-  legacy?: boolean,
-): true | undefined
-export function walk(
-  node: Node | null,
-  callback: (node: Node | null) => unknown,
-): true | undefined {
-  if (callback(node)) {
-    return true
-  }
-  node = node!.firstChild
-  if (node) {
-    do {
-      let walked = walk(node, callback)
-      if (walked) {
-        return true
-      }
-      node = node.nextSibling
-    } while (node)
-  }
-}
-
-/**
- * Creates a new pending promise and provides methods to resolve or reject it.
- * From: https://developer.mozilla.org/en-US/docs/Mozilla/JavaScript_code_modules/Promise.jsm/Deferred#backwards_forwards_compatible
- * @memberof Core
- */
-// The Promise executor installs both callbacks synchronously before the constructor returns.
-export const defer = function defer<T>(
-  this: Partial<Omit<Deferred<T>, 'resolve' | 'reject'>> & {
-    resolve: Deferred<T>['resolve'] | null
-    reject: Deferred<T>['reject'] | null
-  },
-) {
-  /* A method to resolve the associated Promise with the value passed.
-   * If the promise is already settled it does nothing.
-   *
-   * @param {anything} value : This value is used to resolve the promise
-   * If the value is a Promise then the associated promise assumes the state
-   * of Promise passed as value.
-   */
-  this.resolve = null
-
-  /* A method to reject the associated Promise with the value passed.
-   * If the promise is already settled it does nothing.
-   *
-   * @param {anything} reason: The reason for the rejection of the Promise.
-   * Generally its an Error object. If however a Promise is passed, then the Promise
-   * itself will be the reason for rejection no matter the state of the Promise.
-   */
-  this.reject = null
-
-  this.id = uuid()
-
-  /* A newly created Pomise object.
-   * Initially in pending state.
-   */
-  this.promise = new Promise<T>((resolve, reject) => {
-    this.resolve = resolve
-    this.reject = reject
-  })
-  Object.freeze(this)
-} as unknown as { new <T = void>(): Deferred<T> }
 
 /**
  * querySelector with filter by epub type

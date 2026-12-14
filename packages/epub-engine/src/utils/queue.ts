@@ -1,4 +1,4 @@
-import { defer, requestAnimationFrame, type Deferred } from './core'
+import { Deferred } from './core'
 
 interface QueueItem {
   task: unknown
@@ -34,7 +34,7 @@ export default class Queue<Context = unknown> {
   ): Promise<Awaited<Result> | void>
   enqueue(task: unknown, ...args: unknown[]): Promise<unknown> {
     if (this.stopped) return Promise.resolve()
-    const deferred = new defer<unknown>()
+    const deferred = new Deferred<unknown>()
     // Observe promise inputs immediately, even while an earlier task is running.
     const input = typeof task === 'function' ? undefined : Promise.resolve(task)
     input?.catch(() => undefined)
@@ -46,7 +46,7 @@ export default class Queue<Context = unknown> {
   run() {
     if (this.running || this.stopped || this.head >= this.items.length) return
     this.running = true
-    this.frame = (requestAnimationFrame as typeof window.requestAnimationFrame)(
+    this.frame = requestAnimationFrame(
       () => {
         this.frame = undefined
         if (this.stopped) return

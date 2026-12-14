@@ -21,12 +21,8 @@ export interface RenditionOptions {
   layout?: 'reflowable' | 'pre-paginated'
   spread?: (typeof RenditionSpread)[keyof typeof RenditionSpread]
   minSpreadWidth?: number
-  stylesheet?: string
-  resizeOnOrientationChange?: boolean
-  script?: string
   overflow?: string
   defaultDirection?: 'ltr'
-  allowScriptedContent?: boolean
   globalLayoutProperties?: {
     flow?: string
   }
@@ -59,8 +55,6 @@ type Settings = Omit<
   | 'flow'
   | 'layout'
   | 'spread'
-  | 'stylesheet'
-  | 'script'
   | 'globalLayoutProperties'
 > & {
   width?: number | string | null
@@ -68,12 +62,9 @@ type Settings = Omit<
   flow?: string | null
   layout?: string | null
   spread?: string | boolean | null
-  stylesheet?: string | null
-  script?: string | null
   globalLayoutProperties?: LayoutSettings
   orientation?: string
   direction?: string
-  allowPopups?: boolean
 }
 export type RenditionEvents = {
   started: []
@@ -82,8 +73,7 @@ export type RenditionEvents = {
   displayerror: [unknown]
   rendered: [Section, IframeView]
   removed: [Section, IframeView]
-  resized: [{ width: number; height: number }, string | undefined]
-  orientationchange: [number]
+  internalLinkClicked: [string]
   relocated: [Location, { requestId?: number }]
   externalLinkClicked: [string]
   markClicked: [string, AnnotationData, Contents | undefined]
@@ -104,14 +94,11 @@ import EpubCFI from './epubcfi'
 import Layout from './layout'
 import DefaultViewManager from './managers/default/index'
 import IframeView from './managers/views/iframe'
-import Themes from './themes'
 import { EVENTS, DOM_EVENTS } from './utils/constants'
-import { extend } from './utils/core'
 import Hook from './utils/hook'
 import Queue from './utils/queue'
 import ReaderSession from './reader-session'
 import { mediaMaxWidthRule, updateMediaMaxWidth } from './content-zoom'
-import { ensureHtmlHead } from './utils/replacements'
 
 export const RenditionSpread = Object.freeze({
   Auto: 'auto',
@@ -119,26 +106,6 @@ export const RenditionSpread = Object.freeze({
   Always: 'always',
 })
 
-/**
- * Displays an Epub as a series of Views for each Section.
- * Requires Manager and View class to handle specifics of rendering
- * the section content.
- * @class
- * @param {Book} book
- * @param {object} [options]
- * @param {number} [options.width]
- * @param {number} [options.height]
- * @param {string} [options.ignoreClass] class for the cfi parser to ignore
- * @param {string} [options.layout] layout to force
- * @param {string} [options.spread] force spread value
- * @param {number} [options.minSpreadWidth] overridden by spread: none (never) / both (always)
- * @param {string} [options.stylesheet] url of stylesheet to be injected
- * @param {boolean} [options.resizeOnOrientationChange] false to disable orientation events
- * @param {string} [options.script] url of script to be injected
- * @param {string} [options.defaultDirection='ltr'] default text direction
- * @param {boolean} [options.allowScriptedContent=false] enable running scripts in content
- * @param {boolean} [options.allowPopups=false] enable opening popup in content
- */
 class Rendition extends EventEmitter<RenditionEvents> {
   declare settings: Settings
   declare book: Book
@@ -148,8 +115,6 @@ class Rendition extends EventEmitter<RenditionEvents> {
     unloaded: Hook<[IframeView, Rendition]>
     render: Hook<[IframeView, Rendition]>
   }
-  declare spineContentHooks: ((doc: Document, section: Section) => void)[]
-  declare themes: Themes
   declare annotations: Annotations
   declare epubcfi: EpubCFI
   declare q: Queue<Rendition>
@@ -158,70 +123,26 @@ class Rendition extends EventEmitter<RenditionEvents> {
   declare manager: DefaultViewManager
   declare _layout: Layout
   declare destroyed: boolean | undefined
-  declare _flowSuppressResizeRedisplay: boolean | undefined
 
   constructor(book: Book, options?: RenditionOptions) {
     super()
 
-    this.settings = extend(this.settings || {}, {
-      width: null,
-      height: null,
-      ignoreClass: '',
-      flow: null,
-      layout: null,
-      spread: null,
-      minSpreadWidth: 800,
-      stylesheet: null,
-      resizeOnOrientationChange: true,
-      script: null,
-      defaultDirection: 'ltr',
-      allowScriptedContent: false,
-      allowPopups: false,
-    })
-
-    extend(this.settings, options)
+    this.settings = { ignoreClass: '', minSpreadWidth: 800, defaultDirection: 'ltr', ...options }
 
     this.book = book
     this.session = new ReaderSession(this)
 
-    /**
-     * Adds Hook methods to the Rendition prototype
-     * @member {object} hooks
-     * @property {Hook} hooks.content
-     * @memberof Rendition
-     */
-    this.hooks = {} as Rendition['hooks']
-    this.hooks.content = new Hook(this)
-    this.hooks.unloaded = new Hook(this)
-    this.hooks.render = new Hook(this)
-
-    this.hooks.content.register(this.handleLinks.bind(this))
-    this.hooks.content.register(this.passEvents.bind(this))
-    this.hooks.content.register(this.adjustImages.bind(this))
-
-    this.spineContentHooks = [this.injectIdentifier.bind(this)]
-
-    if (this.settings.stylesheet) {
-      this.spineContentHooks.push(this.injectStylesheet.bind(this))
+    this.hooks = {
+      content: new Hook(this),
+      unloaded: new Hook(this),
+      render: new Hook(this),
     }
-
-    if (this.settings.script) {
-      this.spineContentHooks.push(this.injectScript.bind(this))
-    }
-    this.book.spine.hooks.content.register(this.spineContentHooks)
-
-    /**
-     * @member {Themes} themes
-     * @memberof Rendition
-     */
-    this.themes = new Themes(this)
-
-    /**
-     * @member {Annotations} annotations
-     * @memberof Rendition
-     */
+    this.hooks.content.register(
+      this.handleLinks.bind(this),
+      this.passEvents.bind(this),
+      this.adjustImages.bind(this),
+    )
     this.annotations = new Annotations(this)
-
     this.epubcfi = new EpubCFI()
 
     this.q = new Queue(this)
@@ -229,11 +150,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
     this.started = this.book.opened.then(() => this.start())
   }
 
-  /**
-   * Start the rendering
-   * @return {Promise} rendering has started
-   */
-  start() {
+  private start() {
     if (this.destroyed) return
     if (
       !this.settings.layout &&
@@ -250,53 +167,31 @@ class Rendition extends EventEmitter<RenditionEvents> {
         break
     }
 
-    if (!this.manager) {
-      this.manager = new DefaultViewManager({
-        view: IframeView,
-        queue: this.q,
-        request: this.book.load.bind(this.book),
-        settings: this.settings,
-      })
-    }
+    const metadata = this.book.package.metadata
+    this.settings.direction = metadata.direction || this.settings.defaultDirection
+    const properties = this.determineLayoutProperties(metadata)
+    this.settings.globalLayoutProperties = properties
+    this.settings.flow = properties.flow
+    this.manager = new DefaultViewManager({
+      view: IframeView,
+      request: this.book.load.bind(this.book),
+      settings: this.settings,
+    })
+    this.manager.updateFlow(properties.flow.startsWith('scrolled') ? 'scrolled' : 'paginated')
+    this._layout = new Layout(properties)
+    this._layout.spread(properties.spread, this.settings.minSpreadWidth)
+    this._layout.on(EVENTS.LAYOUT.UPDATED, (props, changed) => {
+      this.emit(EVENTS.RENDITION.LAYOUT, props, changed)
+    })
+    this.manager.layout = this._layout
 
-    this.direction(
-      this.book.package.metadata.direction || this.settings.defaultDirection,
-    )
-
-    // Parse metadata to get layout props
-    this.settings.globalLayoutProperties = this.determineLayoutProperties(
-      this.book.package.metadata,
-    )
-
-    this.flow(this.settings.globalLayoutProperties.flow!)
-
-    this.layout(this.settings.globalLayoutProperties)
-
-    // Listen for displayed views
     this.manager.prepareView = this.prepareView.bind(this)
     this.manager.on(EVENTS.MANAGERS.REMOVED, this.afterRemoved.bind(this))
 
-    // Listen for resizing
-    this.manager.on(EVENTS.MANAGERS.RESIZED, this.onResized.bind(this))
-
-    // Listen for rotation
-    this.manager.on(
-      EVENTS.MANAGERS.ORIENTATION_CHANGE,
-      this.onOrientationChange.bind(this),
-    )
-
-    // Listen for scroll changes
     this.manager.on(EVENTS.MANAGERS.SCROLLED, () => {
       if (this.location) this.emit(EVENTS.RENDITION.RELOCATED, this.location, {})
     })
-
-    /**
-     * Emit that rendering has started
-     * @event started
-     * @memberof Rendition
-     */
     this.emit(EVENTS.RENDITION.STARTED)
-
   }
 
   async attachTo(element: HTMLElement) {
@@ -330,103 +225,19 @@ class Rendition extends EventEmitter<RenditionEvents> {
     if (!this.destroyed && view.displayed) this.emit(EVENTS.RENDITION.RENDERED, view.section, view)
   }
 
-  /**
-   * Report what has been removed
-   * @private
-   * @param  {*} view
-   */
   afterRemoved(view: IframeView) {
     if (this.destroyed) return
     this.hooks.unloaded
       .trigger(view, this)
       .then(() => {
         if (this.destroyed) return
-        /**
-         * Emit that a section has been removed
-         * @event removed
-         * @param {Section} section
-         * @param {View} view
-         * @memberof Rendition
-         */
         this.emit(EVENTS.RENDITION.REMOVED, view.section, view)
       })
       .catch((error) => {
         if (!this.destroyed) this.emit(EVENTS.RENDITION.DISPLAY_ERROR, error)
       })
   }
-
-  /**
-   * Report resize events and display the last seen location
-   * @private
-   */
-  onResized(size: { width: number; height: number }, epubcfi?: string) {
-    /**
-     * Emit that the rendition has been resized
-     * @event resized
-     * @param {number} width
-     * @param {height} height
-     * @param {string} epubcfi (optional)
-     * @memberof Rendition
-     */
-    this.emit(
-      EVENTS.RENDITION.RESIZED,
-      {
-        width: size.width,
-        height: size.height,
-      },
-      epubcfi,
-    )
-
-    if (this._flowSuppressResizeRedisplay) {
-      return
-    }
-
-    if (this.location && this.location.start) {
-      this.session.display(epubcfi || this.location.start.cfi).finished.catch((err) => {
-        this.emit(EVENTS.RENDITION.DISPLAY_ERROR, err)
-      })
-    }
-  }
-
-  /**
-   * Report orientation events and display the last seen location
-   * @private
-   */
-  onOrientationChange(orientation: number) {
-    /**
-     * Emit that the rendition has been rotated
-     * @event orientationchange
-     * @param {string} orientation
-     * @memberof Rendition
-     */
-    this.emit(EVENTS.RENDITION.ORIENTATION_CHANGE, orientation)
-  }
-
-  /**
-   * Trigger a resize of the views
-   * @param {number} [width]
-   * @param {number} [height]
-   * @param {string} [epubcfi] (optional)
-   */
-  resize(width?: number | string, height?: number | string, epubcfi?: string) {
-    if (width) {
-      this.settings.width = width
-    }
-    if (height) {
-      this.settings.height = height
-    }
-    this.manager.resize(width, height, epubcfi)
-  }
-
-  //-- http://www.idpf.org/epub/301/spec/epub-publications.html#meta-properties-rendering
-  /**
-   * Determine the Layout properties from metadata and settings
-   * @private
-   * @param  {object} metadata
-   * @return {object} properties
-   */
   determineLayoutProperties(metadata: PackagingMetadataObject) {
-    var properties
     var layout = this.settings.layout || metadata.layout || 'reflowable'
     var spread = this.settings.spread || metadata.spread || 'auto'
     var orientation =
@@ -449,95 +260,9 @@ class Rendition extends EventEmitter<RenditionEvents> {
       spread = 'none'
     }
 
-    if (
-      (this.settings.width === 0 || (this.settings.width as number) > 0) &&
-      (this.settings.height === 0 || (this.settings.height as number) > 0)
-    ) {
-      // viewport = "width="+this.settings.width+", height="+this.settings.height+"";
-    }
-
-    properties = {
-      layout: layout,
-      spread: spread,
-      orientation: orientation,
-      flow: flow,
-      viewport: viewport,
-      minSpreadWidth: minSpreadWidth,
-      direction: direction,
-    }
-
-    return properties
+    return { layout, spread, orientation, flow, viewport, minSpreadWidth, direction }
   }
 
-  /**
-   * Adjust the flow of the rendition to paginated or scrolled
-   * (package scrolled-continuous is normalized to scrolled-doc)
-   * @param  {string} flow
-   */
-  flow(flow: string) {
-    var _flow = flow
-    if (
-      flow === 'scrolled' ||
-      flow === 'scrolled-doc' ||
-      flow === 'scrolled-continuous'
-    ) {
-      _flow = 'scrolled'
-    }
-
-    if (flow === 'auto' || flow === 'paginated') {
-      _flow = 'paginated'
-    }
-
-    this.settings.flow = flow
-
-    if (this._layout) {
-      this._layout.flow(_flow)
-    }
-
-    if (this.manager && this._layout) {
-      this.manager.applyLayout(this._layout)
-    }
-
-    if (this.manager) {
-      this.manager.updateFlow(_flow)
-    }
-
-    if (this.manager && this.manager.isRendered() && this.location) {
-      this.manager.clear()
-      this.session.display(this.location.start.cfi).finished.catch((err) => {
-        this.emit(EVENTS.RENDITION.DISPLAY_ERROR, err)
-      })
-    }
-  }
-
-  /**
-   * Adjust the layout of the rendition to reflowable or pre-paginated
-   * @param  {object} settings
-   */
-  layout(settings?: LayoutSettings) {
-    if (settings) {
-      this._layout = new Layout(settings)
-      this._layout.spread(settings.spread, this.settings.minSpreadWidth)
-
-      // this.mapping = new Mapping(this._layout.props);
-
-      this._layout.on(EVENTS.LAYOUT.UPDATED, (props, changed) => {
-        this.emit(EVENTS.RENDITION.LAYOUT, props, changed)
-      })
-    }
-
-    if (this.manager && this._layout) {
-      this.manager.applyLayout(this._layout)
-    }
-
-    return this._layout
-  }
-
-  /**
-   * Adjust if the rendition uses spreads
-   * @param  {string} spread none | auto
-   * @param  {int} [min] min width to use spreads at
-   */
   spread(spread: string | boolean, min?: number) {
     this.settings.spread = spread
 
@@ -549,28 +274,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
       this._layout.spread(spread, min)
     }
 
-    if (this.manager && this.manager.isRendered()) {
-      this.manager.updateLayout()
-    }
-  }
-
-  /**
-   * Adjust the direction of the rendition
-   * @param  {string} dir
-   */
-  direction(dir?: string) {
-    this.settings.direction = dir || 'ltr'
-
-    if (this.manager) {
-      this.manager.direction(this.settings.direction)
-    }
-
-    if (this.manager && this.manager.isRendered() && this.location) {
-      this.manager.clear()
-      this.session.display(this.location.start.cfi).finished.catch((err) => {
-        this.emit(EVENTS.RENDITION.DISPLAY_ERROR, err)
-      })
-    }
+    this.manager?.updateLayout()
   }
 
   async reportLocation(): Promise<Location | undefined> {
@@ -630,12 +334,8 @@ class Rendition extends EventEmitter<RenditionEvents> {
     this.destroyed = true
     this.session.destroy()
     this.q.stop()
-    for (const hook of this.spineContentHooks)
-      this.book?.spine?.hooks?.content?.deregister(hook)
-    this.spineContentHooks = []
     this.manager?.destroy()
     this.annotations.destroy()
-    this.themes.destroy()
     for (const hook of Object.values(this.hooks)) hook.clear()
     this.removeAllListeners()
     this.manager = undefined!
@@ -762,65 +462,9 @@ class Rendition extends EventEmitter<RenditionEvents> {
           return
         }
 
-        let relative = this.book.path.relative(href)
-        this.session.display(relative).finished.catch((err) => {
-          this.emit(EVENTS.RENDITION.DISPLAY_ERROR, err)
-        })
+        this.emit('internalLinkClicked', this.book.path.relative(href))
       })
     }
-  }
-
-  /**
-   * Hook to handle injecting stylesheet before
-   * a Section is serialized
-   * @param  {document} doc
-   * @param  {Section} section
-   * @private
-   */
-  injectStylesheet(doc: Document, section: Section) {
-    const head = ensureHtmlHead(doc)
-    if (!head) return
-    let style = doc.createElement('link')
-    style.setAttribute('type', 'text/css')
-    style.setAttribute('rel', 'stylesheet')
-    style.setAttribute('href', this.settings.stylesheet!)
-    head.appendChild(style)
-  }
-
-  /**
-   * Hook to handle injecting scripts before
-   * a Section is serialized
-   * @param  {document} doc
-   * @param  {Section} section
-   * @private
-   */
-  injectScript(doc: Document, section: Section) {
-    const head = ensureHtmlHead(doc)
-    if (!head) return
-    let script = doc.createElement('script')
-    script.setAttribute('type', 'text/javascript')
-    script.setAttribute('src', this.settings.script!)
-    script.textContent = ' ' // Needed to prevent self closing tag
-    head.appendChild(script)
-  }
-
-  /**
-   * Hook to handle the document identifier before
-   * a Section is serialized
-   * @param  {document} doc
-   * @param  {Section} section
-   * @private
-   */
-  injectIdentifier(doc: Document, section: Section) {
-    const head = ensureHtmlHead(doc)
-    if (!head) return
-    let ident = this.book.package.metadata.identifier
-    let meta = doc.createElement('meta')
-    meta.setAttribute('name', 'dc.relation.ispartof')
-    if (ident) {
-      meta.setAttribute('content', ident)
-    }
-    head.appendChild(meta)
   }
 }
 

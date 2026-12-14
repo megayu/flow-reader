@@ -27,9 +27,6 @@ export const EVENTS = {
   },
   MANAGERS: {
     RESIZE: 'resize',
-    RESIZED: 'resized',
-    ORIENTATION_CHANGE: 'orientationchange',
-    ADDED: 'added',
     SCROLL: 'scroll',
     SCROLLED: 'scrolled',
     REMOVED: 'removed',
@@ -53,8 +50,6 @@ export const EVENTS = {
     DISPLAY_ERROR: 'displayerror',
     RENDERED: 'rendered',
     REMOVED: 'removed',
-    RESIZED: 'resized',
-    ORIENTATION_CHANGE: 'orientationchange',
     RELOCATED: 'relocated',
     EXTERNAL_LINK_CLICKED: 'externalLinkClicked',
     MARK_CLICKED: 'markClicked',

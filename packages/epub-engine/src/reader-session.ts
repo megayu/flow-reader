@@ -147,22 +147,26 @@ export default class ReaderSession {
     manager.viewSettings.beforeLayout = beforeLayout
     manager.viewSettings.layoutStyleSignature = layoutStyleSignature
   }
-  setAutomaticResize(enabled: boolean) {
-    if (this.rendition?.manager) this.rendition.manager.suspendResize = !enabled
-  }
   invalidateLayout() {
     this.rendition?.manager?.resetReflowablePageState(true)
   }
 
-  private operation(work: (rendition: Rendition) => unknown, replacesPosition = false): ReaderOperation {
+  private operation({ update, move, replacesPosition }: {
+    update?: (rendition: Rendition) => void
+    move?: (rendition: Rendition) => unknown
+    replacesPosition?: boolean
+  }): ReaderOperation {
     const rendition = this.rendition
     if (!rendition) throw new Error('Reader session is closed')
     const requestId = ++this.requestId
     if (replacesPosition) this.lastDisplay = requestId
     const finished = rendition.q.enqueue(async () => {
-      if (!this.rendition || requestId < this.lastDisplay) return
+      if (!this.rendition) return
       try {
-        await work(rendition)
+        // A jump can replace an earlier destination, but must inherit edits and dimensions.
+        update?.(rendition)
+        if (requestId < this.lastDisplay) return
+        if (move) await move(rendition)
         if (!this.rendition || requestId !== this.requestId) return
         // Keep preparation, layout and publication inside the same queue entry.
         const location = await rendition.reportLocation()
@@ -204,30 +208,30 @@ export default class ReaderSession {
   }
 
   display(target?: string | number, options?: RenditionDisplayOptions) {
-    return this.operation((r) => r.display(target, options), true)
+    return this.operation({ move: (r) => r.display(target, options), replacesPosition: true })
   }
   next() {
-    return this.operation((r) => r.manager.next())
+    return this.operation({ move: (r) => r.manager.next() })
   }
   prev() {
-    return this.operation((r) => r.manager.prev())
+    return this.operation({ move: (r) => r.manager.prev() })
   }
   restoreSpread(spread: ReaderSpread) {
-    return this.operation((r) => r.manager.renderReflowableSpread(spread), true)
+    return this.operation({ move: (r) => r.manager.renderReflowableSpread(spread), replacesPosition: true })
   }
   resize(width: number, height: number, target?: string, spread?: ReaderSpread) {
-    return this.operation((r) => {
-      r._flowSuppressResizeRedisplay = true
-      try {
-        r.resize(width, height, target)
-      } finally {
-        r._flowSuppressResizeRedisplay = false
-      }
-      return spread ? r.manager.renderReflowableSpread(spread) : r.display(target)
-    }, true)
+    return this.operation({
+      update(r) {
+        r.settings.width = width
+        r.settings.height = height
+        r.manager.resize(width, height)
+      },
+      move: (r) => spread ? r.manager.renderReflowableSpread(spread) : r.display(target),
+      replacesPosition: true,
+    })
   }
   refreshSection(section: Section) {
-    return this.operation((r) => r.manager.refreshSection(section))
+    return this.operation({ update: (r) => r.manager.refreshSection(section) })
   }
   sectionLayoutKey(section: Section) {
     return this.rendition?.manager?.sectionMeasurements.layoutKey(section)

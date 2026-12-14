@@ -166,7 +166,6 @@ describe('IframeView destruction', function () {
     const views = new Views(container)
     const view = createView({})
     const iframe = view.create()
-    const blobUrl = URL.createObjectURL(new Blob(['epub view']))
     const loading = view.load('<html><body>Pending view</body></html>')
     const loadSettlement = loading.then(
       () => 'resolved',
@@ -174,7 +173,6 @@ describe('IframeView destruction', function () {
     )
     let contentsDestroyed = false
 
-    view.blobUrl = blobUrl
     view.contents = double<Contents>({
       destroy() {
         contentsDestroyed = true
@@ -192,7 +190,6 @@ describe('IframeView destruction', function () {
     assert.instanceOf(loadResult, Error)
     assert.match(loadResult.message, /destroyed/i)
     assert.equal(view.element.contains(iframe), false)
-    assert.equal(view.blobUrl, undefined)
     assert.equal(view.iframe, undefined)
     assert.equal(view.contents, undefined)
   })
