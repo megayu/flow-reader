@@ -690,15 +690,13 @@ export class BookTab {
   }
 
   async promoteExternalBook(libraryBook: BookRecord) {
-    if (this.book.scope !== 'external') return
-    if (!this.book.sourceHash || this.book.sourceHash !== libraryBook.sourceHash) {
-      return
-    }
-
+    if (this.book.scope !== 'external' || this.book.id !== libraryBook.id) return false
+    if (!this.book.sourceHash || this.book.sourceHash !== libraryBook.sourceHash) return false
     const reloadTarget = this.getCurrentDisplayTarget()
     await this.persistence.persistCurrentState(this.persistenceHost())
 
     this.reloadContentAfterEdit({ ...libraryBook, scope: 'library' }, reloadTarget)
+    return true
   }
 
   async applyRenderedTextEdit(book: BookRecord, patch: BookContentEditPatch) {
@@ -2407,27 +2405,17 @@ export class Reader {
     return openBookIds
   }
 
-  promoteExternalBooks(libraryBooks: BookRecord[]) {
-    const booksByHash = new Map(
-      libraryBooks
-        .filter((book) => book.scope !== 'external' && book.sourceHash)
-        .map((book) => [book.sourceHash, book]),
-    )
-    if (!booksByHash.size) return Promise.resolve(new Set<string>())
-
+  async promoteExternalBooks(libraryBooks: BookRecord[]) {
+    const booksById = new Map(libraryBooks.filter((book) => book.scope !== 'external').map((book) => [book.id, book]))
     const promotedBookIds = new Set<string>()
-    const tasks = this.tabs
-      .map((tab) => {
-        const book =
-          tab.book.scope === 'external' && tab.book.sourceHash ? booksByHash.get(tab.book.sourceHash) : undefined
-        if (!book) return
-
-        promotedBookIds.add(book.id)
-        return tab.promoteExternalBook(book)
-      })
-      .filter((task): task is Promise<void> => !!task)
-
-    return Promise.all(tasks).then(() => promotedBookIds)
+    if (!booksById.size) return promotedBookIds
+    await Promise.all(
+      this.tabs.map(async (tab) => {
+        const book = booksById.get(tab.book.id)
+        if (book && (await tab.promoteExternalBook(book))) promotedBookIds.add(book.id)
+      }),
+    )
+    return promotedBookIds
   }
 
   closeAllTabs() {

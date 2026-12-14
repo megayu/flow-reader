@@ -28,6 +28,26 @@ async function testClosingBackgroundTabsPreservesTheSelectedTab() {
 
 test(testClosingBackgroundTabsPreservesTheSelectedTab.name, testClosingBackgroundTabsPreservesTheSelectedTab)
 
+test('importing matching content promotes only the external book with the same identity', async () => {
+  const reader = new readerModel.Reader()
+  const original = reader.addTab(createTestBook({ id: 'library', sourceHash: 'old' }))
+  const external = reader.addTab(createTestBook({ id: 'external', scope: 'external', sourceHash: 'new' }))
+  const replacement = createTestBook({ id: 'library', scope: 'library', sourceHash: 'new', sourceRevision: 2 })
+  const persist = vi.spyOn(db.books, 'persistState').mockResolvedValue(undefined)
+  try {
+    const promoted = await reader.promoteExternalBooks([replacement])
+    reader.refreshImportedBooks([replacement])
+    assert.deepEqual([original.book.id, external.book.id], ['library', 'external'])
+    assert.equal(external.book.scope, 'external')
+    assert.equal(promoted.size, 0)
+
+    await reader.promoteExternalBooks([{ ...external.book, scope: 'library' }])
+    assert.equal(external.book.scope, 'library')
+  } finally {
+    persist.mockRestore()
+  }
+})
+
 test('a failed tab save keeps the new highlight available for a close retry', async () => {
   const reader = proxy(new readerModel.Reader())
   const book = createTestBook()
