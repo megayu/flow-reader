@@ -15,7 +15,7 @@ use http::{DictionaryHttpClient, DictionaryHttpError, DictionaryHttpResponse};
 use mdict::{MdictError, MdictLookupResponse, MdictReader, MdictTextResource};
 use registry::{DictionaryRegistryError, DictionaryRegistryStore, LocalDictionaryRecord, LocalDictionaryUpdate};
 use session::DictionarySessionManager;
-use stardict::{StarDictError, StarDictLookupResult, StarDictReader, prepare_index};
+use stardict::{StarDictError, StarDictLookupResult, StarDictReader};
 
 pub fn create_http_client() -> Result<DictionaryHttpClient, DictionaryHttpError> {
     DictionaryHttpClient::new()
@@ -123,11 +123,8 @@ pub fn lookup_stardict(
     let cache = registry
         .cache_path(&dictionary_id)
         .map_err(|error| StarDictError::new(&error.code, error.message))?;
-    if !cache.join("offsets.bin").is_file() {
-        prepare_index(&record.source_path, &cache)?;
-    }
     let reader = sessions.get_or_open_stardict(session_id, &dictionary_id, || {
-        StarDictReader::open(&record.source_path, &cache)
+        StarDictReader::open_registered(&record.source_path, &cache, &record.fingerprint)
     })?;
     reader.lookup(&query)
 }

@@ -135,6 +135,28 @@ pub struct StarDictReader {
 }
 
 impl StarDictReader {
+    // Called under the session lock after checking the registered source status.
+    pub(super) fn open_registered(
+        master: &Path,
+        cache: &Path,
+        expected: &SourceFingerprint,
+    ) -> Result<Self, StarDictError> {
+        if cache.join("offsets.bin").is_file() {
+            match Self::open(master, cache) {
+                Err(error) if error.code == "staleIndex" => {}
+                result => return result,
+            }
+        }
+        if inspect_stardict(master)?.fingerprint != *expected {
+            return Err(StarDictError::new(
+                "sourceChanged",
+                "The registered StarDict source has changed.",
+            ));
+        }
+        prepare_index(master, cache)?;
+        Self::open(master, cache)
+    }
+
     pub fn open(master: &Path, cache: &Path) -> Result<Self, StarDictError> {
         let inspected = inspect_stardict(master)?;
         let metadata = read_ifo(&inspected.source_path)?;
@@ -954,6 +976,16 @@ mod tests {
             0x51, 0x48, 0x49, 0x4d, 0xcb, 0xcc, 0xcb, 0x2c, 0xc9, 0xcc, 0xcf, 0x03, 0, 0x49, 0x61, 0x9f, 0xe5, 0x3f, 0,
             0, 0,
         ]
+    }
+
+    #[test]
+    fn registered_dictionary_recovers_an_index_from_an_aborted_relocation() {
+        let original = write_fixture("registered", &[("alpha", "first")], 32);
+        let other = write_fixture("replacement", &[("beta", "another definition")], 32);
+        prepare_index(&other.ifo, &original.cache).unwrap();
+        let registered = super::inspect_stardict(&original.ifo).unwrap();
+        let reader = StarDictReader::open_registered(&original.ifo, &original.cache, &registered.fingerprint).unwrap();
+        assert_eq!(definitions(&reader, "alpha"), ["first"]);
     }
 
     #[test]
