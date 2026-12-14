@@ -67,10 +67,11 @@ import { extend, windowBounds, isNumber } from '../../utils/core'
 import scrollType from '../../utils/scrolltype'
 import Stage from '../helpers/stage'
 import Views from '../helpers/views'
-import SectionMeasurements from '../helpers/section-measurements'
+import SectionMeasurements, { markUnavailable } from '../helpers/section-measurements'
 
 class DefaultViewManager extends EventEmitter<ManagerEvents> {
   prepareView?: (view: IframeView) => Promise<void>
+  private layoutPending = false
   declare name: string
   declare optsSettings: ManagerSettings
   declare View: typeof IframeView
@@ -155,6 +156,7 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
   resetReflowablePageState(clearCache?: boolean) {
     this.currentReflowableSpread = undefined
     if (clearCache) {
+      this.layoutPending = true
       this.sectionMeasurements.clear()
       this.mapping?.invalidate?.()
     }
@@ -429,20 +431,15 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       firstSlot = this.isRightFirstPagination() ? 'right' : 'left'
     }
 
-    let current = first
+    // The spine is stable for the lifetime of this manager. Fill the rest of
+    // the run now so sequential turns never walk back to the first page.
     let slot = firstSlot
-    this.prePaginatedSlotCache.set(current, slot)
-
-    while (current !== section) {
-      let next = current.next()
-      if (!next) return
-      slot =
-        this.prePaginatedExplicitSlot(next) || this.oppositeSpreadSlot(slot)
+    this.prePaginatedSlotCache.set(first, slot)
+    for (let next = first.next(); next; next = next.next()) {
+      slot = this.prePaginatedExplicitSlot(next) ?? this.oppositeSpreadSlot(slot)
       this.prePaginatedSlotCache.set(next, slot)
-      current = next
     }
-
-    return slot
+    return this.prePaginatedSlotCache.get(section)
   }
 
   prePaginatedSpreadContaining(section: Section) {
@@ -493,22 +490,6 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     return this.renderPrePaginatedSpread(
       this.prePaginatedSpreadContaining(section),
     )
-  }
-
-  handleNextPrePaginated(
-    forceRight: boolean,
-    section: Section,
-    action: DefaultViewManager['append'],
-  ) {
-    let next
-
-    if (this.layout.name === 'pre-paginated' && this.layout.divisor > 1) {
-      if (forceRight) return
-      next = section.next()
-      if (next && !next.properties.includes('page-spread-left')) {
-        return action.call(this, next)
-      }
-    }
   }
 
   isReflowableSpread() {
@@ -1025,10 +1006,6 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     )
   }
 
-  async displayReflowableTarget(section: Section, target?: string) {
-    return this.displayReflowableSpread(section, target as string | undefined)
-  }
-
   viewMatchesCurrentLayoutStyle(view: IframeView) {
     let currentSignature =
       (this.viewSettings && this.viewSettings.layoutStyleSignature) || ''
@@ -1090,105 +1067,74 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
   }
 
   async renderReflowableSpread(spread?: ReaderSpread) {
-    if (this.isRightFirstPagination()) {
-      return this.renderRightFirstReflowableSpread(spread)
-    }
-
-    if (spread && spread.exact) {
-      return this.renderExactReflowableSpread(spread)
-    }
-
-    let viewBySectionIndex: Record<number, IframeView> = {}
-    let resolvedSpread = {
-      ...spread,
-    }
-
     this.clear()
     this.updateLayout()
+    if (!spread) return this.views.show()
+    return this.mountReflowableSpread(spread)
+  }
 
-    if (resolvedSpread.anchor === 'right' && resolvedSpread.right) {
-      resolvedSpread.right = await this.normalizeReflowablePage(
-        resolvedSpread.right,
-      )
-      if (resolvedSpread.right) {
-        let rightView = await this.append(resolvedSpread.right.section)
-        viewBySectionIndex[resolvedSpread.right.section.index] = rightView
-        let rightPageCount = this.sectionMeasurements.cacheView(rightView)
-        let rightPageIndex = resolvedSpread.endsAtSectionEnd
-          ? rightPageCount - 1
-          : resolvedSpread.right.pageIndex
-        resolvedSpread.right = this.clampReflowablePageToCount(
-          this.reflowablePage(resolvedSpread.right.section, rightPageIndex),
-          rightPageCount,
-        )
-        resolvedSpread.left = await this.reflowablePageBeforeRenderedRight(
-          resolvedSpread.right,
-          rightPageCount,
-        )
+  /** Mount each section once, using its real page count even on a cold restore. */
+  private async mountReflowableSpread(requested: ReaderSpread, target?: IframeView) {
+    const spread = { ...requested }
+    const views: Record<number, IframeView> = {}
+    if (target) views[target.section.index] = target
+
+    const count = async (section: Section, prepend = false) => {
+      let view = views[section.index]
+      if (!view) {
+        try {
+          view = prepend ? await this.prepend(section) : await this.append(section)
+        } catch (error) {
+          if (section.resourceAvailable === false) return 0
+          throw error
+        }
+        views[section.index] = view
       }
+      return this.sectionMeasurements.cacheView(view)
+    }
 
-      if (
-        resolvedSpread.left &&
-        resolvedSpread.right &&
-        !this.sameReflowableSection(resolvedSpread.left, resolvedSpread.right)
-      ) {
-        let leftView = await this.prepend(resolvedSpread.left.section)
-        viewBySectionIndex[resolvedSpread.left.section.index] = leftView
-        let leftPageCount = this.sectionMeasurements.cacheView(leftView)
-        resolvedSpread.left = this.reflowablePage(
-          resolvedSpread.left.section,
-          Math.max(leftPageCount - 1, 0),
-        )
+    const rightFirst = this.isRightFirstPagination()
+    const earlier = rightFirst ? 'right' : 'left'
+    const later = rightFirst ? 'left' : 'right'
+    const terminal = spread.endsAtSectionEnd
+    if (target || (rightFirst ? !terminal : spread.exact)) {
+      // A target or exact restore has already resolved both physical slots.
+      for (const slot of [earlier, later] as const) {
+        const page = spread[slot]
+        if (!page) continue
+        const pages = await count(page.section, !!target && slot === earlier)
+        spread[slot] = this.clampReflowablePageToCount(page, pages)
       }
-
-      this.applyReflowableSpreadPosition(resolvedSpread, viewBySectionIndex)
-      return
+      spread.anchor ??= spread[earlier] ? earlier : later
+    } else {
+      // On resize, anchor a section end to its new last page in the original slot.
+      const backward = !!spread[later] && (rightFirst || spread.anchor === later)
+      const slot = backward ? later : earlier
+      const page = spread[slot]
+      if (page) {
+        const pages = await count(page.section)
+        const last = terminal && (backward || !spread[later])
+        const anchor = this.clampReflowablePageToCount(
+          last ? this.reflowablePage(page.section, pages - 1) : page, pages,
+        )
+        spread[slot] = anchor
+        spread.anchor = slot
+        if (backward) {
+          spread[earlier] = this.layout.divisor > 1
+            ? await this.reflowablePageBeforeRenderedRight(anchor, pages, (s) => count(s, true))
+            : undefined
+        } else {
+          spread[later] = last
+            ? undefined
+            : await this.reflowablePageAfterRenderedLeft(anchor, pages, count)
+        }
+      } else if (spread[later]) {
+        const only = spread[later]
+        spread[later] = this.clampReflowablePageToCount(only, await count(only.section))
+      }
     }
-
-    if (resolvedSpread.left) {
-      resolvedSpread.left = await this.normalizeReflowablePage(
-        resolvedSpread.left,
-      )
-    }
-
-    if (resolvedSpread.left) {
-      let leftView = await this.append(resolvedSpread.left.section)
-      viewBySectionIndex[resolvedSpread.left.section.index] = leftView
-      let leftPageCount = this.sectionMeasurements.cacheView(leftView)
-      let keepTerminalInLeftSlot =
-        resolvedSpread.endsAtSectionEnd &&
-        resolvedSpread.anchor === 'left' &&
-        !resolvedSpread.right
-      let leftPageIndex = keepTerminalInLeftSlot
-        ? leftPageCount - 1
-        : resolvedSpread.left.pageIndex
-      resolvedSpread.left = this.clampReflowablePageToCount(
-        this.reflowablePage(resolvedSpread.left.section, leftPageIndex),
-        leftPageCount,
-      )
-      resolvedSpread.right = keepTerminalInLeftSlot
-        ? undefined
-        : await this.reflowablePageAfterRenderedLeft(
-            resolvedSpread.left,
-            leftPageCount,
-          )
-    } else if (resolvedSpread.right) {
-      resolvedSpread.right = await this.normalizeReflowablePage(
-        resolvedSpread.right,
-      )
-    }
-
-    if (
-      resolvedSpread.right &&
-      (!resolvedSpread.left ||
-        !this.sameReflowableSection(resolvedSpread.left, resolvedSpread.right))
-    ) {
-      let rightView = await this.append(resolvedSpread.right.section)
-      viewBySectionIndex[resolvedSpread.right.section.index] = rightView
-      this.sectionMeasurements.cacheView(rightView)
-    }
-
-    this.applyReflowableSpreadPosition(resolvedSpread, viewBySectionIndex)
+    if (!spread.left && !spread.right) return this.views.show()
+    this.applyReflowableSpreadPosition(spread, views)
   }
 
   private async resolveRightFirstSectionEnd(
@@ -1216,127 +1162,6 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       spread.left = undefined
     }
     spread.anchor = terminalSlot
-  }
-
-  async renderRightFirstReflowableSpread(spread?: ReaderSpread) {
-    let resolvedSpread = { ...spread }
-    let viewBySectionIndex: Record<number, IframeView> = {}
-
-    this.clear()
-    this.updateLayout()
-
-    if (resolvedSpread.right) {
-      resolvedSpread.right = await this.normalizeReflowablePage(
-        resolvedSpread.right,
-      )
-    }
-    if (resolvedSpread.left) {
-      resolvedSpread.left = await this.normalizeReflowablePage(
-        resolvedSpread.left,
-      )
-    }
-
-    if (!resolvedSpread.right && !resolvedSpread.left) {
-      this.views.show()
-      return
-    }
-
-    if (resolvedSpread.endsAtSectionEnd) {
-      await this.resolveRightFirstSectionEnd(resolvedSpread)
-    }
-
-    let rightPageCount
-    if (resolvedSpread.right) {
-      let rightView = await this.append(resolvedSpread.right.section)
-      viewBySectionIndex[resolvedSpread.right.section.index] = rightView
-      rightPageCount = this.sectionMeasurements.cacheView(rightView)
-      resolvedSpread.right = this.clampReflowablePageToCount(
-        resolvedSpread.right,
-        rightPageCount,
-      )
-    }
-
-    if (resolvedSpread.left) {
-      if (
-        resolvedSpread.right &&
-        this.sameReflowableSection(resolvedSpread.right, resolvedSpread.left)
-      ) {
-        resolvedSpread.left = this.clampReflowablePageToCount(
-          resolvedSpread.left,
-          rightPageCount || 1,
-        )
-      } else {
-        let leftView = await this.append(resolvedSpread.left.section)
-        viewBySectionIndex[resolvedSpread.left.section.index] = leftView
-        let leftPageCount = this.sectionMeasurements.cacheView(leftView)
-        resolvedSpread.left = this.clampReflowablePageToCount(
-          resolvedSpread.left,
-          leftPageCount,
-        )
-      }
-    }
-
-    this.applyReflowableSpreadPosition(resolvedSpread, viewBySectionIndex)
-  }
-
-  async renderExactReflowableSpread(spread: ReaderSpread) {
-    let viewBySectionIndex: Record<number, IframeView> = {}
-    let resolvedSpread = {
-      ...spread,
-      anchor: spread.anchor || (spread.left ? 'left' : 'right'),
-    }
-
-    this.clear()
-    this.updateLayout()
-
-    if (resolvedSpread.left) {
-      resolvedSpread.left = await this.normalizeReflowablePage(
-        resolvedSpread.left,
-      )
-    }
-    if (resolvedSpread.right) {
-      resolvedSpread.right = await this.normalizeReflowablePage(
-        resolvedSpread.right,
-      )
-    }
-
-    if (!resolvedSpread.left && !resolvedSpread.right) {
-      this.views.show()
-      return
-    }
-
-    let leftPageCount
-    if (resolvedSpread.left) {
-      let leftView = await this.append(resolvedSpread.left.section)
-      viewBySectionIndex[resolvedSpread.left.section.index] = leftView
-      leftPageCount = this.sectionMeasurements.cacheView(leftView)
-      resolvedSpread.left = this.clampReflowablePageToCount(
-        resolvedSpread.left,
-        leftPageCount,
-      )
-    }
-
-    if (resolvedSpread.right) {
-      if (
-        resolvedSpread.left &&
-        this.sameReflowableSection(resolvedSpread.left, resolvedSpread.right)
-      ) {
-        resolvedSpread.right = this.clampReflowablePageToCount(
-          resolvedSpread.right,
-          leftPageCount || 1,
-        )
-      } else {
-        let rightView = await this.append(resolvedSpread.right.section)
-        viewBySectionIndex[resolvedSpread.right.section.index] = rightView
-        let rightPageCount = this.sectionMeasurements.cacheView(rightView)
-        resolvedSpread.right = this.clampReflowablePageToCount(
-          resolvedSpread.right,
-          rightPageCount,
-        )
-      }
-    }
-
-    this.applyReflowableSpreadPosition(resolvedSpread, viewBySectionIndex)
   }
 
   async displayReflowableSpread(
@@ -1367,50 +1192,15 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       }
     }
 
-    let previousSpread = this.currentReflowableSpread
-    let viewBySectionIndex: Record<number, IframeView> = {}
-
+    const previousSpread = this.currentReflowableSpread
     this.clear()
     this.updateLayout()
     this.currentReflowableSpread = previousSpread
-
-    let targetView = await this.append(section)
-    viewBySectionIndex[section.index] = targetView
-
-    let page = this.reflowablePageForRenderedTarget(targetView, target)
-    let spread = await this.reflowableSpreadForTarget(page, options)
-    if (!spread) {
-      this.views.show()
-      return
-    }
-
-    if (spread.left) {
-      spread.left = await this.normalizeReflowablePage(spread.left)
-    }
-    if (spread.right) {
-      spread.right = await this.normalizeReflowablePage(spread.right)
-    }
-
-    if (spread.left && !viewBySectionIndex[spread.left.section.index]) {
-      let leftView = this.isRightFirstPagination()
-        ? await this.append(spread.left.section)
-        : await this.prepend(spread.left.section)
-      viewBySectionIndex[spread.left.section.index] = leftView
-      let leftPageCount = this.sectionMeasurements.cacheView(leftView)
-      spread.left = this.clampReflowablePageToCount(spread.left, leftPageCount)
-    }
-
-    if (spread.right && !viewBySectionIndex[spread.right.section.index]) {
-      let rightView = await this.append(spread.right.section)
-      viewBySectionIndex[spread.right.section.index] = rightView
-      let rightPageCount = this.sectionMeasurements.cacheView(rightView)
-      spread.right = this.clampReflowablePageToCount(
-        spread.right,
-        rightPageCount,
-      )
-    }
-
-    this.applyReflowableSpreadPosition(spread, viewBySectionIndex)
+    const view = await this.append(section)
+    const page = this.reflowablePageForRenderedTarget(view, target)
+    const spread = await this.reflowableSpreadForTarget(page, options)
+    if (!spread) return this.views.show()
+    return this.mountReflowableSpread(spread, view)
   }
 
   applyReflowableSpreadPosition(
@@ -1577,7 +1367,7 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       for (const view of prepared) {
         if (view !== left && view !== right) continue
         this.watchView(view)
-        await this.prepareView?.(view)
+        await this.prepareDisplayedView(view)
         if (!isCurrent()) return true
         if (placement === 'prepend') view.element.style.position = 'relative'
       }
@@ -1805,6 +1595,11 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     return this.displayNewView(view)
   }
 
+  private async prepareDisplayedView(view: IframeView) {
+    await this.prepareView?.(view)
+    this.layoutPending = true
+  }
+
   private watchView(view: IframeView) {
     view.onResize = this.afterResized.bind(this)
 
@@ -1821,12 +1616,14 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     this.watchView(view)
     try {
       await view.display(this.request)
-      await this.prepareView?.(view)
+      await this.prepareDisplayedView(view)
       return view
     } catch (error) {
       if (this.views.indexOf(view) !== -1) {
-        // A failed page invalidates the entire hidden spread under construction.
-        if (this.views.hidden) this.clear()
+        // A missing companion is skippable, but a failed hook invalidates the spread.
+        const missing = !view.displayed && this.canUseLogicalReflowableSpread() &&
+          markUnavailable(view.section, error)
+        if (this.views.hidden && !missing) this.clear()
         else this.views.remove(view)
       }
       throw error
@@ -2065,8 +1862,11 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     }
   }
 
+  flushLayout() {
+    if (this.layoutPending) this.updateLayout()
+  }
+
   currentLocation() {
-    this.updateLayout()
     if (this.canUseLogicalReflowableSpread() && this.currentReflowableSpread) {
       this.location = this.reflowableSpreadLocation()
     } else if (this.isPrePaginatedSpread() && this.currentPrePaginatedSpread) {
@@ -2642,6 +2442,7 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
     this.viewSettings.height = this.layout.height
 
     this.setLayout(this.layout)
+    this.layoutPending = false
   }
 
   setLayout(layout: Layout) {

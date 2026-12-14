@@ -4,11 +4,14 @@ import type Section from '../../section'
 
 import { EVENTS } from '../../utils/constants'
 
-function isUnavailableSectionError(error: unknown) {
+export function markUnavailable(section: Section, error: unknown) {
   let status = error && (error as { status?: number }).status
   let message = String((error && (error as { message?: string }).message) || '')
 
-  return status === 404 || /file not found|not found/i.test(message)
+  if (status !== 404 && !/file not found|not found/i.test(message)) return false
+  section.resourceAvailable = false
+  console.warn('Skipping unavailable reflowable section', section.href, error)
+  return true
 }
 
 /** Owns measured page counts and the temporary views needed to measure a section. */
@@ -91,9 +94,7 @@ export default class SectionMeasurements {
       section,
       (view) => this.cacheView(view),
       (error) => {
-        if (!isUnavailableSectionError(error)) throw error
-        section.resourceAvailable = false
-        console.warn('Skipping unavailable reflowable section', section.href, error)
+        if (!markUnavailable(section, error)) throw error
         return 0
       },
       retainView && ((view, pages) => pages > 0 && retainView(view)),

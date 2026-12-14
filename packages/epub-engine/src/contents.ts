@@ -1210,7 +1210,7 @@ class Contents extends EventEmitter<ContentsEvents> {
     let candidates = this._orthogonalWritingModeCandidates
     if (!candidates) {
       candidates = []
-      let seen: Element[] = []
+      const seen = new Set<Element>()
       let addMatches = (selector: string) => {
         let matches
         try {
@@ -1220,8 +1220,8 @@ class Contents extends EventEmitter<ContentsEvents> {
         }
 
         for (let i = 0; i < matches.length; i++) {
-          if (seen.indexOf(matches[i]!) === -1) {
-            seen.push(matches[i]!)
+          if (!seen.has(matches[i]!)) {
+            seen.add(matches[i]!)
             candidates!.push(matches[i]!)
           }
         }

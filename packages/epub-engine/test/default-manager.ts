@@ -293,30 +293,15 @@ describe('DefaultViewManager pre-paginated spread', function () {
     )
   })
 
-  it('pairs an ordinary first spine item but preserves an explicit right page', async function () {
+  it('pairs an ordinary first spine item but preserves an explicit right page', function () {
     const manager = createManager()
     manager.layout.name = 'pre-paginated'
-    const second = double<Section>({
-      index: 1,
-      properties: [],
-    })
-    const first = double<Section>({
-      index: 0,
-      properties: [],
-      next() {
-        return second
-      },
-    })
-    const appended: Section[] = []
-    const append = async (section: Section) => {
-      appended.push(section)
-      return double<IframeView>({ section })
-    }
+    const [first, second] = createSections([1, 1])
+    assert.deepEqual(manager.prePaginatedSpreadContaining(first!), { left: first!, right: second! })
 
-    await manager.handleNextPrePaginated(false, first, append)
-    await manager.handleNextPrePaginated(true, first, append)
-
-    assert.deepEqual(appended, [second])
+    const [cover] = createSections([1, 1])
+    cover!.properties = ['page-spread-right']
+    assert.deepEqual(manager.prePaginatedSpreadContaining(cover!), { left: undefined, right: cover! })
   })
 
   it('reports both fixed-layout sections in a two-page spread', function () {

@@ -576,6 +576,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
   async reportLocation(): Promise<Location | undefined> {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     if (this.destroyed) return
+    this.manager.flushLayout()
     const location = this.manager.currentLocation()
     if (!location.length) throw new Error('No visible page after navigation')
     let start = location[0]!
