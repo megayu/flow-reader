@@ -1,5 +1,12 @@
 [
   {
+    "name": "CDATA has no addressable text node",
+    "body": "<p><![CDATA[sun]]></p><p>sun</p>",
+    "text": "sun\n",
+    "query": "sun",
+    "matches": [[[0, 0], [0, 3]]]
+  },
+  {
     "name": "inline repeats",
     "body": "<p>sun<em>lit</em> garden; <b>sun</b><i>lit</i> garden</p>",
     "text": "sunlit garden; sunlit garden\n",

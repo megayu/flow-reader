@@ -99,8 +99,10 @@ use import_support::{
     BookFileTransaction, BookImportLookupIndex, ExistingBookImport, ImportBatch, eager_import_materialization_enabled,
     existing_book_import, import_work_path, same_source_path,
 };
+#[cfg(test)]
+use search::SearchTextCache;
 use search::{
-    DerivedCacheState, SearchTextCache, get_or_compute_book_word_count, load_or_build_image_index_cache,
+    DerivedCacheState, get_or_compute_book_word_count, load_or_build_image_index_cache,
     load_or_build_search_text_cache, search_text_in_cache, search_text_in_cache_cancellable,
 };
 #[cfg(test)]
@@ -180,8 +182,6 @@ struct StorageInner {
     state: Mutex<StorageState>,
     write_lock: Mutex<()>,
     import_lock: Mutex<()>,
-    search_text_caches: Mutex<HashMap<String, Arc<SearchTextCache>>>,
-    image_index_caches: Mutex<HashMap<String, Arc<ImageIndexCache>>>,
     derived_cache_states: Mutex<HashMap<String, DerivedCacheState>>,
     derived_cache_flush_lock: Mutex<()>,
     archive_resources: Mutex<HashMap<String, archive_resource::ArchiveResourceSession>>,
@@ -268,8 +268,6 @@ impl AppStorage {
                 state: Mutex::new(state),
                 write_lock: Mutex::new(()),
                 import_lock: Mutex::new(()),
-                search_text_caches: Mutex::new(HashMap::new()),
-                image_index_caches: Mutex::new(HashMap::new()),
                 derived_cache_states: Mutex::new(HashMap::new()),
                 derived_cache_flush_lock: Mutex::new(()),
                 archive_resources: Mutex::new(HashMap::new()),
@@ -404,7 +402,6 @@ impl AppStorage {
     }
 
     fn remove_derived_memory_caches(&self, id: &str) {
-        self.remove_derived_memory_cache_data(id);
         if let Ok(mut states) = self.inner.derived_cache_states.lock() {
             states.remove(id);
         }
@@ -412,11 +409,10 @@ impl AppStorage {
 
     // Dropping indexes does not itself end a reader session.
     fn remove_derived_memory_cache_data(&self, id: &str) {
-        if let Ok(mut caches) = self.inner.search_text_caches.lock() {
-            caches.remove(id);
-        }
-        if let Ok(mut caches) = self.inner.image_index_caches.lock() {
-            caches.remove(id);
+        if let Ok(mut states) = self.inner.derived_cache_states.lock()
+            && let Some(state) = states.get_mut(id)
+        {
+            state.clear_data();
         }
     }
 
@@ -509,9 +505,9 @@ impl AppStorage {
 
     fn search_text_memory_cache_len(&self) -> usize {
         self.inner
-            .search_text_caches
+            .derived_cache_states
             .lock()
-            .map(|cache| cache.len())
+            .map(|states| states.values().filter(|state| state.search.is_some()).count())
             .unwrap_or_default()
     }
 

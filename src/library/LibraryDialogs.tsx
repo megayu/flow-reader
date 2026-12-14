@@ -404,7 +404,7 @@ export const BookInfoDialog: React.FC<BookInfoDialogProps> = ({ book, cover, onC
     return () => {
       active = false
     }
-  }, [book.id, book.wordCount])
+  }, [book.id, book.wordCount, book.sourceRevision, book.revision])
 
   const rows = [
     [t('book.author'), cleanBookText(book.metadata.creator)],

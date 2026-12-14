@@ -412,8 +412,12 @@ export const db = {
       return invoke('reveal_book_source', { id })
     },
     async getWordCount(id: string) {
+      const { sourceRevision, revision } = db.books.peek(id) ?? {}
       const wordCount = await invoke('get_book_word_count', { id })
-      updateCachedBook(id, { wordCount })
+      const current = db.books.peek(id)
+      if (current && current.sourceRevision === sourceRevision && current.revision === revision) {
+        updateCachedBook(id, { wordCount })
+      }
       return wordCount
     },
     updateCachedFields(

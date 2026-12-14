@@ -708,14 +708,17 @@ fn delete_books_renames_all_book_directories_in_place_before_cleanup() {
     );
     write_book_dir(&storage, "book-a", "A");
     write_book_dir(&storage, "book-b", "B");
-    storage.inner.search_text_caches.lock().unwrap().insert(
+    storage.inner.derived_cache_states.lock().unwrap().insert(
         "book-a".to_string(),
-        Arc::new(SearchTextCache {
-            version: SEARCH_TEXT_CACHE_VERSION,
-            source_revision: 1,
-            revision: 1,
-            sections: Vec::new(),
-        }),
+        super::DerivedCacheState {
+            search: Some(Arc::new(SearchTextCache {
+                version: SEARCH_TEXT_CACHE_VERSION,
+                source_revision: 1,
+                revision: 1,
+                sections: Vec::new(),
+            })),
+            ..super::DerivedCacheState::active(true)
+        },
     );
 
     let pending_deletes = rename_books_for_deletion(&storage, &["book-a".to_string(), "book-b".to_string()]).unwrap();
@@ -734,7 +737,14 @@ fn delete_books_renames_all_book_directories_in_place_before_cleanup() {
                 .is_some_and(|name| name.to_string_lossy().starts_with(".del-"))
     }));
     assert!(pending_deletes.iter().any(|path| path.join("marker.txt").exists()));
-    assert!(!storage.inner.search_text_caches.lock().unwrap().contains_key("book-a"));
+    assert!(
+        !storage
+            .inner
+            .derived_cache_states
+            .lock()
+            .unwrap()
+            .contains_key("book-a")
+    );
 
     let _ = fs::remove_dir_all(root);
 }
@@ -4474,7 +4484,7 @@ fn text_edit_succeeds_when_disposable_cache_refresh_fails() {
     load_or_build_search_text_cache(&storage, &tasks, &book).unwrap();
     let failing_storage = storage.clone();
     thread::spawn(move || {
-        let _guard = failing_storage.inner.image_index_caches.lock().unwrap();
+        let _guard = failing_storage.inner.derived_cache_states.lock().unwrap();
         panic!("simulate an unavailable derived cache");
     })
     .join()
@@ -4504,9 +4514,8 @@ fn text_edit_succeeds_when_disposable_cache_refresh_fails() {
     );
     let persisted = test_storage_from_disk(&root).library_book("book").unwrap();
     assert_eq!(persisted.revision, saved.book.revision);
+    storage.inner.derived_cache_states.clear_poison();
     assert!(storage.derived_cache_is_active("book").unwrap());
-
-    storage.inner.image_index_caches.clear_poison();
     let cache = load_or_build_search_text_cache(&storage, &tasks, &persisted).unwrap();
     assert!(!search_text_in_cache(&cache, "corrected", None).is_empty());
     assert!(search_text_in_cache(&cache, "original", None).is_empty());

@@ -82,17 +82,32 @@ pub(super) struct DerivedCacheState {
     pub(super) persistent: bool,
     pub(super) last_accessed: Instant,
     pub(super) cold_since: Option<Instant>,
+    pub(super) search: Option<Arc<SearchTextCache>>,
+    pub(super) image: Option<Arc<ImageIndexCache>>,
     pub(super) search_dirty: bool,
     pub(super) image_dirty: bool,
 }
 
 impl DerivedCacheState {
-    fn active(persistent: bool) -> Self {
+    fn has_data(&self) -> bool {
+        self.search.is_some() || self.image.is_some()
+    }
+
+    pub(super) fn clear_data(&mut self) {
+        self.search = None;
+        self.image = None;
+        self.search_dirty = false;
+        self.image_dirty = false;
+    }
+
+    pub(super) fn active(persistent: bool) -> Self {
         Self {
             active: true,
             persistent,
             last_accessed: Instant::now(),
             cold_since: None,
+            search: None,
+            image: None,
             search_dirty: false,
             image_dirty: false,
         }
@@ -192,42 +207,35 @@ fn store_search_text_memory_cache(
     {
         return Err("Search text cache is stale".to_string());
     }
-    let mut caches = storage
-        .inner
-        .search_text_caches
-        .lock()
-        .map_err(|_| "search text cache lock poisoned".to_string())?;
-    caches.insert(id.clone(), cache);
-    drop(caches);
+    let mut states = storage.derived_caches()?;
+    let entry = states
+        .entry(id)
+        .or_insert_with(|| DerivedCacheState::active(persistent));
+    entry.search = Some(cache);
+    entry.search_dirty = persistent && dirty;
+    entry.persistent = persistent;
+    entry.last_accessed = Instant::now();
+    drop(states);
     drop(state);
-    storage.touch_derived_cache(&id, dirty, false, persistent)?;
-    storage.enforce_derived_cache_limits()?;
-
-    Ok(())
+    storage.enforce_derived_cache_limits()
 }
 
 fn load_search_text_memory_cache(
     storage: &AppStorage,
     book: &StoredBook,
 ) -> Result<Option<Arc<SearchTextCache>>, String> {
-    let cache = {
-        let caches = storage
-            .inner
-            .search_text_caches
-            .lock()
-            .map_err(|_| "search text cache lock poisoned".to_string())?;
-        let cache = caches.get(&book.id).cloned();
-        match cache {
-            Some(cache) if search_text_cache_matches_book(&cache, book) => Some(cache),
-            Some(_) => None,
-            None => None,
-        }
+    let mut states = storage.derived_caches()?;
+    let Some(state) = states.get_mut(&book.id) else {
+        return Ok(None);
     };
-
+    let cache = state
+        .search
+        .as_ref()
+        .filter(|cache| search_text_cache_matches_book(cache, book))
+        .cloned();
     if cache.is_some() {
-        storage.touch_derived_cache(&book.id, false, false, book.scope == BookScope::Library)?;
+        state.last_accessed = Instant::now();
     }
-
     Ok(cache)
 }
 
@@ -283,20 +291,17 @@ fn load_image_index_memory_cache(
     storage: &AppStorage,
     book: &StoredBook,
 ) -> Result<Option<Arc<ImageIndexCache>>, String> {
-    let cache = {
-        let caches = storage
-            .inner
-            .image_index_caches
-            .lock()
-            .map_err(|_| "image index cache lock poisoned".to_string())?;
-        match caches.get(&book.id).cloned() {
-            Some(cache) if image_index_cache_matches_book(&cache, book) => Some(cache),
-            Some(_) => None,
-            None => None,
-        }
+    let mut states = storage.derived_caches()?;
+    let Some(state) = states.get_mut(&book.id) else {
+        return Ok(None);
     };
+    let cache = state
+        .image
+        .as_ref()
+        .filter(|cache| image_index_cache_matches_book(cache, book))
+        .cloned();
     if cache.is_some() {
-        storage.touch_derived_cache(&book.id, false, false, book.scope == BookScope::Library)?;
+        state.last_accessed = Instant::now();
     }
     Ok(cache)
 }
@@ -317,14 +322,16 @@ fn store_image_index_memory_cache(
     {
         return Err("Image index cache is stale".to_string());
     }
-    storage
-        .inner
-        .image_index_caches
-        .lock()
-        .map_err(|_| "image index cache lock poisoned".to_string())?
-        .insert(id.clone(), cache);
+    let mut states = storage.derived_caches()?;
+    let entry = states
+        .entry(id)
+        .or_insert_with(|| DerivedCacheState::active(persistent));
+    entry.image = Some(cache);
+    entry.image_dirty = persistent && dirty;
+    entry.persistent = persistent;
+    entry.last_accessed = Instant::now();
+    drop(states);
     drop(state);
-    storage.touch_derived_cache(&id, false, dirty, persistent)?;
     storage.enforce_derived_cache_limits()
 }
 
@@ -344,7 +351,7 @@ pub(super) fn load_or_build_search_text_cache(
     };
     if book.word_count.is_none() {
         let word_count = word_count_from_search_sections(&cache.sections);
-        storage.store_word_count_if_missing(&book.id, book.source_revision, word_count)?;
+        storage.store_word_count_if_missing(book, word_count)?;
     }
     Ok(cache)
 }
@@ -685,7 +692,7 @@ fn word_count_from_search_sections(sections: &[SearchTextSection]) -> u64 {
 }
 
 fn append_xhtml_visible_text(xhtml: &str, output: &mut String) {
-    let cleaned = remove_doctype_declaration(xhtml);
+    let cleaned = searchable_markup(xhtml);
     let Ok(document) = roxmltree::Document::parse(&cleaned) else {
         output.push_str(&strip_html_for_search_text(&cleaned));
         push_search_text_boundary(output);
@@ -886,21 +893,21 @@ pub(super) fn get_or_compute_book_word_count(
         let word_count = tasks.run_cpu(TaskPriority::Foreground, || {
             compute_book_word_count(storage, tasks, &book)
         })?;
-        storage.store_word_count_if_missing(id, book.source_revision, word_count)
+        storage.store_word_count_if_missing(&book, word_count)
     })
 }
 
 impl AppStorage {
-    fn store_word_count_if_missing(&self, id: &str, source_revision: u32, word_count: u64) -> Result<u64, String> {
+    fn store_word_count_if_missing(&self, expected: &StoredBook, word_count: u64) -> Result<u64, String> {
         let writer = self.writer()?;
         let mut state = writer.state()?;
         let book = state
             .library
             .books
             .iter_mut()
-            .find(|book| book.id == id)
+            .find(|book| book.id == expected.id)
             .ok_or_else(|| "Book not found".to_string())?;
-        if book.source_revision != source_revision {
+        if book.source_revision != expected.source_revision || book.revision != expected.revision {
             return Err("Book word count is stale".to_string());
         }
         if let Some(existing) = book.word_count {
@@ -1150,7 +1157,7 @@ pub(super) fn visible_search_text_from_xhtml(xhtml: &str) -> String {
 }
 
 fn search_text_and_title_from_xhtml(xhtml: &str) -> (String, Option<String>) {
-    let xhtml = remove_doctype_declaration(xhtml);
+    let xhtml = searchable_markup(xhtml);
     let Ok(doc) = roxmltree::Document::parse(&xhtml) else {
         return (strip_html_for_search_text(&xhtml), None);
     };
@@ -1164,7 +1171,7 @@ fn parse_derived_section(
     xhtml: &str,
     include_search: bool,
 ) -> (Option<(String, Option<String>)>, ImageIndexSection) {
-    let cleaned = remove_doctype_declaration(xhtml);
+    let cleaned = searchable_markup(xhtml);
     let Ok(document) = roxmltree::Document::parse(&cleaned) else {
         let search = include_search.then(|| (strip_html_for_search_text(&cleaned), None));
         return (
@@ -1204,6 +1211,25 @@ fn search_text_and_title_from_document(doc: &roxmltree::Document<'_>) -> (String
 
     // Preserve source whitespace and the newlines inserted at block boundaries.
     (text, title)
+}
+
+fn searchable_markup(value: &str) -> String {
+    let cleaned = remove_doctype_declaration(value);
+    if !cleaned.contains("<![CDATA[") {
+        return cleaned;
+    }
+    // roxmltree merges adjacent text and CDATA. The CFI walker only indexes ordinary text.
+    let mut text = String::with_capacity(cleaned.len());
+    let mut rest = cleaned.as_str();
+    while let Some((prefix, tail)) = rest.split_once("<![CDATA[") {
+        text.push_str(prefix);
+        let Some((_, suffix)) = tail.split_once("]]>") else {
+            return cleaned;
+        };
+        rest = suffix;
+    }
+    text.push_str(rest);
+    text
 }
 
 fn remove_doctype_declaration(value: &str) -> String {
@@ -1512,36 +1538,21 @@ pub(super) fn search_text_excerpt(text: &str, offset: usize, keyword_len: usize)
 }
 
 impl AppStorage {
-    pub(super) fn derived_cache_is_active(&self, id: &str) -> Result<bool, String> {
-        Ok(self
-            .inner
+    fn derived_caches(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, DerivedCacheState>>, String> {
+        self.inner
             .derived_cache_states
             .lock()
-            .map_err(|_| "derived cache state lock poisoned".to_string())?
-            .get(id)
-            .is_some_and(|state| state.active))
+            .map_err(|_| "derived cache state lock poisoned".to_string())
+    }
+
+    pub(super) fn derived_cache_is_active(&self, id: &str) -> Result<bool, String> {
+        Ok(self.derived_caches()?.get(id).is_some_and(|state| state.active))
     }
 
     pub(super) fn set_derived_cache_active(&self, id: &str, active: bool) -> Result<(), String> {
         let persistent = self.stored_book(id)?.scope == BookScope::Library;
-        let has_cache = self
-            .inner
-            .search_text_caches
-            .lock()
-            .map_err(|_| "search text cache lock poisoned".to_string())?
-            .contains_key(id)
-            || self
-                .inner
-                .image_index_caches
-                .lock()
-                .map_err(|_| "image index cache lock poisoned".to_string())?
-                .contains_key(id);
-        {
-            let mut states = self
-                .inner
-                .derived_cache_states
-                .lock()
-                .map_err(|_| "derived cache state lock poisoned".to_string())?;
+        let has_cache = {
+            let mut states = self.derived_caches()?;
             let state = states
                 .entry(id.to_string())
                 .or_insert_with(|| DerivedCacheState::active(persistent));
@@ -1549,32 +1560,11 @@ impl AppStorage {
             state.persistent = persistent;
             state.last_accessed = Instant::now();
             state.cold_since = (!active).then(Instant::now);
-        }
+            state.has_data()
+        };
         if !active && has_cache {
             self.flush_derived_cache(id)?;
         }
-        Ok(())
-    }
-
-    fn touch_derived_cache(
-        &self,
-        id: &str,
-        search_dirty: bool,
-        image_dirty: bool,
-        persistent: bool,
-    ) -> Result<(), String> {
-        let mut states = self
-            .inner
-            .derived_cache_states
-            .lock()
-            .map_err(|_| "derived cache state lock poisoned".to_string())?;
-        let state = states
-            .entry(id.to_string())
-            .or_insert_with(|| DerivedCacheState::active(persistent));
-        state.last_accessed = Instant::now();
-        state.persistent = persistent;
-        state.search_dirty |= persistent && search_dirty;
-        state.image_dirty |= persistent && image_dirty;
         Ok(())
     }
 
@@ -1597,92 +1587,59 @@ impl AppStorage {
                 previous_book.revision,
             ));
         }
-        let has_search = self
-            .inner
-            .search_text_caches
-            .lock()
-            .map_err(|_| "search text cache lock poisoned".to_string())?
-            .contains_key(&book.id);
-        let has_image = self
-            .inner
-            .image_index_caches
-            .lock()
-            .map_err(|_| "image index cache lock poisoned".to_string())?
-            .contains_key(&book.id);
-        if !has_search && !has_image {
-            return Ok(());
-        }
+        let has_search = {
+            let states = self.derived_caches()?;
+            let Some(state) = states.get(&book.id).filter(|s| s.has_data()) else {
+                return Ok(());
+            };
+            state.search.is_some()
+        };
         let (search_data, image_section) = parse_derived_section(0, section_href.to_string(), xhtml, has_search);
-        let mut updated_search = false;
+        let mut states = self.derived_caches()?;
+        let Some(state) = states.get_mut(&book.id) else {
+            return Ok(());
+        };
+        state.last_accessed = Instant::now();
+        if let Some(cache) = state.search.as_mut()
+            && search_text_cache_matches_book(cache, previous_book)
+            && let Some((text, title)) = search_data
+            && let Some(index) = cache
+                .sections
+                .iter()
+                .position(|section| section_hrefs_match(&section.href, section_href))
         {
-            let mut caches = self
-                .inner
-                .search_text_caches
-                .lock()
-                .map_err(|_| "search text cache lock poisoned".to_string())?;
-            if let Some(cache) = caches.get_mut(&book.id)
-                && let Some(index) = cache
-                    .sections
-                    .iter()
-                    .position(|section| section_hrefs_match(&section.href, section_href))
-            {
-                let cache = Arc::make_mut(cache);
-                cache.revision = book.revision;
-                let (text, title) = search_data.unwrap_or_default();
-                cache.sections[index].text = text;
-                if title.is_some() {
-                    cache.sections[index].title = title;
-                }
-                updated_search = true;
-            }
-        }
+            let cache = Arc::make_mut(cache);
+            cache.revision = book.revision;
 
-        let mut updated_image = false;
+            cache.sections[index].text = text;
+            if cache.sections[index].nav_path.is_empty() {
+                cache.sections[index].title = title;
+            }
+            state.search_dirty = state.persistent;
+        }
+        if let Some(cache) = state.image.as_mut()
+            && image_index_cache_matches_book(cache, previous_book)
+            && let Some(index) = cache
+                .sections
+                .iter()
+                .position(|section| section_hrefs_match(&section.href, section_href))
         {
-            let mut caches = self
-                .inner
-                .image_index_caches
-                .lock()
-                .map_err(|_| "image index cache lock poisoned".to_string())?;
-            if let Some(cache) = caches.get_mut(&book.id)
-                && let Some(index) = cache
-                    .sections
-                    .iter()
-                    .position(|section| section_hrefs_match(&section.href, section_href))
-            {
-                let cache = Arc::make_mut(cache);
-                cache.revision = book.revision;
-                let section_index = cache.sections[index].index;
-                cache.sections[index] = ImageIndexSection {
-                    index: section_index,
-                    href: cache.sections[index].href.clone(),
-                    images: image_section.images,
-                };
-                finalize_image_index(&mut cache.sections);
-                updated_image = true;
-            }
-        }
-
-        if updated_search || updated_image {
-            self.touch_derived_cache(
-                &book.id,
-                updated_search,
-                updated_image,
-                book.scope == BookScope::Library,
-            )?;
+            let cache = Arc::make_mut(cache);
+            cache.revision = book.revision;
+            let section_index = cache.sections[index].index;
+            cache.sections[index] = ImageIndexSection {
+                index: section_index,
+                href: cache.sections[index].href.clone(),
+                images: image_section.images,
+            };
+            finalize_image_index(&mut cache.sections);
+            state.image_dirty = state.persistent;
         }
         Ok(())
     }
 
     pub(super) fn flush_all_derived_caches(&self) -> Result<(), String> {
-        let ids = self
-            .inner
-            .derived_cache_states
-            .lock()
-            .map_err(|_| "derived cache state lock poisoned".to_string())?
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>();
+        let ids = self.derived_caches()?.keys().cloned().collect::<Vec<_>>();
         let mut errors = Vec::new();
         for id in ids {
             if let Err(error) = self.flush_derived_cache(&id) {
@@ -1734,34 +1691,14 @@ impl AppStorage {
             .derived_cache_flush_lock
             .lock()
             .map_err(|_| "derived cache flush lock poisoned".to_string())?;
-        let (search_dirty, image_dirty) = self
-            .inner
-            .derived_cache_states
-            .lock()
-            .map_err(|_| "derived cache state lock poisoned".to_string())?
-            .get(id)
-            .map(|state| (state.search_dirty, state.image_dirty))
-            .unwrap_or_default();
-        let search = search_dirty
-            .then(|| {
-                self.inner
-                    .search_text_caches
-                    .lock()
-                    .map_err(|_| "search text cache lock poisoned".to_string())
-                    .map(|caches| caches.get(id).cloned())
-            })
-            .transpose()?
-            .flatten();
-        let image = image_dirty
-            .then(|| {
-                self.inner
-                    .image_index_caches
-                    .lock()
-                    .map_err(|_| "image index cache lock poisoned".to_string())
-                    .map(|caches| caches.get(id).cloned())
-            })
-            .transpose()?
-            .flatten();
+        let (search, image) = {
+            let states = self.derived_caches()?;
+            let Some(state) = states.get(id) else { return Ok(()) };
+            (
+                state.search.as_ref().filter(|_| state.search_dirty).cloned(),
+                state.image.as_ref().filter(|_| state.image_dirty).cloned(),
+            )
+        };
 
         let mut errors = Vec::new();
         let search_published = match &search {
@@ -1785,41 +1722,23 @@ impl AppStorage {
             None => false,
         };
 
-        let search_unchanged = if search_published {
-            let caches = self
-                .inner
-                .search_text_caches
-                .lock()
-                .map_err(|_| "search text cache lock poisoned".to_string())?;
-            search
-                .as_ref()
-                .is_some_and(|cache| caches.get(id).is_some_and(|current| Arc::ptr_eq(current, cache)))
-        } else {
-            false
-        };
-        let image_unchanged = if image_published {
-            let caches = self
-                .inner
-                .image_index_caches
-                .lock()
-                .map_err(|_| "image index cache lock poisoned".to_string())?;
-            image
-                .as_ref()
-                .is_some_and(|cache| caches.get(id).is_some_and(|current| Arc::ptr_eq(current, cache)))
-        } else {
-            false
-        };
-
-        let mut states = self
-            .inner
-            .derived_cache_states
-            .lock()
-            .map_err(|_| "derived cache state lock poisoned".to_string())?;
-        if let Some(state) = states.get_mut(id) {
-            if search_dirty && (search.is_none() || search_unchanged) {
+        if let Some(state) = self.derived_caches()?.get_mut(id) {
+            if search_published
+                && state
+                    .search
+                    .as_ref()
+                    .zip(search.as_ref())
+                    .is_some_and(|(current, written)| Arc::ptr_eq(current, written))
+            {
                 state.search_dirty = false;
             }
-            if image_dirty && (image.is_none() || image_unchanged) {
+            if image_published
+                && state
+                    .image
+                    .as_ref()
+                    .zip(image.as_ref())
+                    .is_some_and(|(current, written)| Arc::ptr_eq(current, written))
+            {
                 state.image_dirty = false;
             }
         }
@@ -1830,26 +1749,15 @@ impl AppStorage {
     }
 
     fn derived_cache_usage(&self) -> Result<(usize, usize), String> {
-        let search = self
-            .inner
-            .search_text_caches
-            .lock()
-            .map_err(|_| "search text cache lock poisoned".to_string())?;
-        let image = self
-            .inner
-            .image_index_caches
-            .lock()
-            .map_err(|_| "image index cache lock poisoned".to_string())?;
-        let ids = search.keys().chain(image.keys()).collect::<HashSet<_>>().len();
-        let search_bytes = search
-            .values()
-            .map(|cache| search_cache_estimated_bytes(cache))
-            .sum::<usize>();
-        let image_bytes = image
-            .values()
-            .map(|cache| image_cache_estimated_bytes(cache))
-            .sum::<usize>();
-        Ok((ids, search_bytes.saturating_add(image_bytes)))
+        let states = self.derived_caches()?;
+        let mut count = 0;
+        let mut bytes = 0usize;
+        for state in states.values().filter(|state| state.has_data()) {
+            count += 1;
+            bytes = bytes.saturating_add(state.search.as_deref().map_or(0, search_cache_estimated_bytes));
+            bytes = bytes.saturating_add(state.image.as_deref().map_or(0, image_cache_estimated_bytes));
+        }
+        Ok((count, bytes))
     }
 
     fn enforce_derived_cache_limits(&self) -> Result<(), String> {
@@ -1858,26 +1766,10 @@ impl AppStorage {
             if count <= DERIVED_CACHE_BOOK_LIMIT && bytes <= DERIVED_CACHE_MEMORY_SOFT_LIMIT {
                 return Ok(());
             }
-            let cached_ids = {
-                let search = self
-                    .inner
-                    .search_text_caches
-                    .lock()
-                    .map_err(|_| "search text cache lock poisoned".to_string())?;
-                let image = self
-                    .inner
-                    .image_index_caches
-                    .lock()
-                    .map_err(|_| "image index cache lock poisoned".to_string())?;
-                search.keys().chain(image.keys()).cloned().collect::<HashSet<_>>()
-            };
             let candidate = self
-                .inner
-                .derived_cache_states
-                .lock()
-                .map_err(|_| "derived cache state lock poisoned".to_string())?
+                .derived_caches()?
                 .iter()
-                .filter(|(id, _)| cached_ids.contains(*id))
+                .filter(|(_, state)| state.has_data())
                 .min_by_key(|(_, state)| (state.active, state.persistent, state.last_accessed))
                 .map(|(id, _)| id.clone());
             let Some(candidate) = candidate else {
@@ -1889,21 +1781,7 @@ impl AppStorage {
     }
 
     fn evict_derived_memory_cache(&self, id: &str, expired_at: Option<Instant>) -> Result<(), String> {
-        let mut search = self
-            .inner
-            .search_text_caches
-            .lock()
-            .map_err(|_| "search text cache lock poisoned".to_string())?;
-        let mut image = self
-            .inner
-            .image_index_caches
-            .lock()
-            .map_err(|_| "image index cache lock poisoned".to_string())?;
-        let mut states = self
-            .inner
-            .derived_cache_states
-            .lock()
-            .map_err(|_| "derived cache state lock poisoned".to_string())?;
+        let mut states = self.derived_caches()?;
         // A reader may have reopened or touched this cache while its disk flush was running.
         if let Some(now) = expired_at
             && !states.get(id).is_some_and(|state| {
@@ -1915,11 +1793,8 @@ impl AppStorage {
         {
             return Ok(());
         }
-        search.remove(id);
-        image.remove(id);
         if let Some(state) = states.get_mut(id).filter(|state| state.active) {
-            state.search_dirty = false;
-            state.image_dirty = false;
+            state.clear_data();
         } else {
             states.remove(id);
         }
@@ -1929,10 +1804,7 @@ impl AppStorage {
     pub(super) fn maintain_derived_caches(&self) -> Result<(), String> {
         let now = Instant::now();
         let expired = self
-            .inner
-            .derived_cache_states
-            .lock()
-            .map_err(|_| "derived cache state lock poisoned".to_string())?
+            .derived_caches()?
             .iter()
             .filter(|(_, state)| {
                 !state.active
@@ -2317,12 +2189,17 @@ mod tests {
             .unwrap();
         }
 
-        let caches = storage.inner.search_text_caches.lock().unwrap();
+        let states = storage.derived_caches().unwrap();
+        let caches = states
+            .iter()
+            .filter(|(_, state)| state.search.is_some())
+            .map(|(id, _)| id.clone())
+            .collect::<HashSet<_>>();
 
         assert!(caches.len() <= DERIVED_CACHE_BOOK_LIMIT);
-        assert!(!caches.contains_key("book-0"));
-        assert!(caches.contains_key(&format!("book-{DERIVED_CACHE_BOOK_LIMIT}")));
-        drop(caches);
+        assert!(!caches.contains("book-0"));
+        assert!(caches.contains(&format!("book-{DERIVED_CACHE_BOOK_LIMIT}")));
+        drop(states);
         for book in &books {
             assert!(
                 storage.derived_cache_is_active(&book.id).unwrap(),

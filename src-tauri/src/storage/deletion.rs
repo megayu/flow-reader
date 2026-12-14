@@ -169,20 +169,6 @@ pub(super) fn clear_book_caches_impl(
                 .map_err(|_| "derived cache flush lock poisoned".to_string())?;
             {
                 storage.remove_derived_memory_cache_data(&id);
-                // Keep active-reader ownership while forgetting only the discarded indexes.
-                {
-                    let mut states = storage
-                        .inner
-                        .derived_cache_states
-                        .lock()
-                        .map_err(|_| "derived cache state lock poisoned".to_string())?;
-                    if let Some(state) = states.get_mut(&id).filter(|state| state.active) {
-                        state.search_dirty = false;
-                        state.image_dirty = false;
-                    } else {
-                        states.remove(&id);
-                    }
-                }
                 remove_book_derived_cache_files(storage, &id)?;
             }
             if !preserve_unpacked {
