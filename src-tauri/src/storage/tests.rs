@@ -2089,6 +2089,38 @@ fn normalizes_non_square_pixel_png_dimensions() {
 }
 
 #[test]
+fn epub_export_preserves_the_repaired_cover_in_the_recorded_revision() {
+    let root = temp_root("epub-export-repaired-cover");
+    let source = root.join("source.epub");
+    write_minimal_epub_with_xhtml_cover_image(
+        &source,
+        r#"<img src="../Images/front%20image.png"/>"#,
+        "front image.png",
+        "image/png",
+        &synthetic_non_square_pixel_png(),
+    );
+    let storage = test_storage_with_books(&root, Vec::new());
+    storage.inner.state.lock().unwrap().settings["defaultEpubMode"] = json!("unpacked");
+    let book = import_single_epub_for_test(&storage, &source).unwrap();
+    let stored = storage.stored_book(&book.id).unwrap();
+    get_book_reader_source_impl(&storage, &TaskService::default(), &stored).unwrap();
+    let path = "OEBPS/Images/front image.png";
+    let repaired = fs::read(storage.book_dir(&book.id).join(UNPACKED_DIR).join(path)).unwrap();
+    assert_eq!(png_dimensions(&repaired), (2, 2));
+
+    let output = root.join("export.epub");
+    let exported = export_book_impl(&storage, book.id, BookExportFormat::Epub, output.clone())
+        .unwrap()
+        .unwrap();
+    assert_eq!(exported.latest_export_revision, Some(exported.revision));
+    let mut archive = ZipArchive::new(Cursor::new(fs::read(output).unwrap())).unwrap();
+    let mut cover = Vec::new();
+    archive.by_name(path).unwrap().read_to_end(&mut cover).unwrap();
+    assert_eq!(cover, repaired);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn epub_materialization_repairs_plain_png_cover_when_another_resource_is_encrypted() {
     let root = temp_root("flow-reader-encrypted-resource-cover-test");
     let source = root.join("source.epub");

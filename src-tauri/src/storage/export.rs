@@ -199,6 +199,21 @@ pub(super) fn write_epub_from_original_and_unpacked(
         return write_epub_from_unpacked_dir(unpacked_dir, output_path, None);
     }
 
+    // Materialization can repair the original PNG cover, including images referenced by a cover page.
+    let cover = match flow_epub_cover::inspect_epub_cover_archive(&mut archive) {
+        Ok(inspection) => inspection.cover,
+        Err(flow_epub_cover::CoverError::EntryNotFound(_)) => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    let changed_cover = if let Some(cover) = cover
+        && (cover.media_type == "image/png" || cover.extension.eq_ignore_ascii_case("png"))
+        && !matches_original(&unpacked_dir.join(&cover.archive_path), &mut cover.bytes.as_slice())?
+    {
+        Some(cover.archive_path)
+    } else {
+        None
+    };
+
     write_export_file(output_path, |file| {
         let mut writer = ZipWriter::new(BufWriter::with_capacity(EPUB_ZIP_WRITER_BUFFER_SIZE, file));
         let stored = epub_export_options()
@@ -239,7 +254,8 @@ pub(super) fn write_epub_from_original_and_unpacked(
                 .to_ascii_lowercase();
             let compare = documents.contains(&relative)
                 || matches!(ext.as_str(), "htm" | "html" | "xht" | "xhtml" | "xml" | "opf" | "ncx");
-            if !compare || matches_original(&unpacked_path, &mut entry)? {
+            if changed_cover.as_ref() != Some(&relative) && (!compare || matches_original(&unpacked_path, &mut entry)?)
+            {
                 drop(entry);
                 let raw_entry = archive.by_index(index).map_err(|error| error.to_string())?;
                 if !raw_entry.comment().is_ascii() && raw_entry.flags().as_u16() & (1 << 11) == 0 {
