@@ -267,13 +267,7 @@ impl DictionaryRegistryStore {
             apply_inspection(existing, inspected, now);
             existing.clone()
         } else {
-            let id = dictionary_id(&inspected.source_path);
-            if next.dictionaries.iter().any(|record| record.id == id) {
-                return Err(DictionaryRegistryError::new(
-                    "duplicateDictionaryId",
-                    "The dictionary identifier conflicts with an existing record.",
-                ));
-            }
+            let id = dictionary_id(&inspected.source_path, &next.dictionaries);
             let record = record_from_inspection(id, inspected, next.dictionaries.len() as u32, now);
             next.dictionaries.push(record.clone());
             record
@@ -635,11 +629,20 @@ fn find_record_mut<'a>(
         .ok_or_else(|| DictionaryRegistryError::new("dictionaryNotFound", "The dictionary is not registered."))
 }
 
-fn dictionary_id(path: &Path) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(path.to_string_lossy().as_bytes());
-    let digest = hex::encode(hasher.finalize());
-    format!("dict-{}", &digest[..20])
+fn dictionary_id(path: &Path, records: &[LocalDictionaryRecord]) -> String {
+    let digest = hex::encode(Sha256::digest(path.to_string_lossy().as_bytes()));
+    let mut id = format!("dict-{}", &digest[..20]);
+    if !records.iter().any(|record| record.id == id) {
+        return id;
+    }
+    // Relocation preserves the ID even after the original path becomes available again.
+    let taken: HashSet<_> = records.iter().map(|record| record.id.as_str()).collect();
+    let mut suffix = 0u64;
+    while taken.contains(id.as_str()) {
+        suffix += 1;
+        id = format!("dict-{}{:016x}", &digest[..4], suffix);
+    }
+    id
 }
 
 fn valid_dictionary_id(id: &str) -> bool {
@@ -772,6 +775,20 @@ mod tests {
             "registryDamaged"
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn relocated_dictionary_keeps_its_id_when_the_original_path_is_reused() {
+        let root = temp_dir("reuse-source");
+        let store = DictionaryRegistryStore::open(&root).unwrap();
+        let original = write_stardict(&root, "original");
+        let first = store.register(&original).unwrap();
+        let relocated = store.relocate(&first.id, &write_stardict(&root, "moved")).unwrap();
+        assert_eq!(relocated.id, first.id);
+        let second = store.register(&original).unwrap();
+        assert_ne!(second.id, first.id);
+        assert_eq!(DictionaryRegistryStore::open(&root).unwrap().list().unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
