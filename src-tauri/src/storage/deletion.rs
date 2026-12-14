@@ -140,7 +140,8 @@ pub(super) fn clear_book_caches_impl(
                 .filter(|book| book.id == id)
                 .cloned()
                 .ok_or_else(|| "Book changed during cache clear".to_string())?;
-            if book.scope == BookScope::External {
+            let open = preserved_unpacked_book_ids.contains(&id) || storage.derived_cache_is_active(&id)?;
+            if book.scope == BookScope::External && !open {
                 match fs::metadata(&book.source_path) {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
                         missing_external_ids.push(id);
@@ -156,9 +157,7 @@ pub(super) fn clear_book_caches_impl(
                 && (book.source_format == BookSourceFormat::Txt
                     || book.editable
                     || book.revision > book.source_revision);
-            let preserve_unpacked = preserved_unpacked_book_ids.contains(&id)
-                || storage.derived_cache_is_active(&id)?
-                || (has_working_copy && !source_restorations.contains_key(&id));
+            let preserve_unpacked = open || (has_working_copy && !source_restorations.contains_key(&id));
             if !preserve_unpacked && source_restorations.contains_key(&id) {
                 next_book_revision(&book)?;
             }

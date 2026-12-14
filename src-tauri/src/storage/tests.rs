@@ -831,7 +831,13 @@ fn cache_clear_preserves_working_content_without_relying_on_saved_edit_revisions
 #[test]
 fn cache_clear_deletes_only_external_books_with_missing_sources() {
     let root = temp_root("flow-reader-cache-missing");
-    let books = ["missing-external", "existing-external", "missing-library"].map(|id| {
+    let books = [
+        "missing-external",
+        "existing-external",
+        "missing-library",
+        "open-external",
+    ]
+    .map(|id| {
         let mut book = test_library_book_with_id(id, BookSourceFormat::Epub);
         if id != "missing-library" {
             book.scope = BookScope::External;
@@ -848,18 +854,20 @@ fn cache_clear_deletes_only_external_books_with_missing_sources() {
     storage.mark_library_dirty();
     storage.flush_content_dirty().unwrap();
     let tasks = TaskService::default();
-    super::deletion::clear_book_caches_impl(&storage, &tasks, false, Default::default(), |_, _| {}).unwrap();
+    let open = [books[3].id.clone()].into();
+    super::deletion::clear_book_caches_impl(&storage, &tasks, false, open, |_, _| {}).unwrap();
     let remaining = storage.inner.state.lock().unwrap().library.books.clone();
     assert_eq!(
         remaining.iter().map(|book| book.id.as_str()).collect::<Vec<_>>(),
-        ["existing-external", "missing-library"]
+        ["existing-external", "missing-library", "open-external"]
     );
     assert!(!storage.book_dir("missing-external").exists());
     assert!(storage.book_dir("existing-external").join(STATE_FILE).exists());
     assert!(storage.book_dir("missing-library").join(STATE_FILE).exists());
+    assert!(storage.book_dir("open-external").join(STATE_FILE).exists());
     assert!(books[1].source_path.exists());
     let persisted: Library = read_json_or_default(&library_path(&root).unwrap()).unwrap();
-    assert_eq!(persisted.books.len(), 2);
+    assert_eq!(persisted.books.len(), 3);
     assert!(persisted.books.iter().all(|book| book.id != "missing-external"));
     let _ = fs::remove_dir_all(root);
 }
