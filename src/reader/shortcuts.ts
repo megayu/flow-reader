@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isDevtoolsShortcutEnabled, toggleDevtools } from '../devtools'
 import { hasKeyboardCaptureLayer, isGlobalKeyboardShortcutBlocked } from '../keyboard'
 import { type BookTab, reader } from '../models/reader'
+import { matchesSingleKey } from '../shortcuts'
 import { type SetterOrUpdater, type TypographyConfiguration, useAppStore, type ViewMode } from '../state'
 import { notePopoverClass } from '../styles'
 
@@ -55,7 +56,7 @@ export function createReaderKeyDownHandler(
       if (handleCommandShortcut(event, tab, viewMode, enterReaderMode, shortcuts)) {
         return
       }
-      if (handleAppShortcut(event, tab, viewMode, setZenMode, shortcuts)) {
+      if (handleAppShortcut(event, tab, viewMode, shortcuts)) {
         return
       }
       if (viewMode === 'library') return
@@ -153,19 +154,17 @@ function handleAppShortcut(
   event: KeyboardEvent,
   tab: BookTab | undefined,
   viewMode: ViewMode,
-  setZenMode: (value: boolean) => void,
   shortcuts: ReaderShortcutContext,
 ) {
   if (shouldIgnoreReaderShortcut(event)) return false
 
-  const key = event.key.toLowerCase()
-  if (key === 'f') {
+  if (matchesSingleKey('fullscreen', event.key)) {
     consumeShortcut(event)
     void toggleFullscreenIfAvailable()
     return true
   }
 
-  if (key === 'v') {
+  if (matchesSingleKey('libraryReaderToggle', event.key)) {
     consumeShortcut(event)
     if (viewMode === 'library') {
       if (tab) shortcuts.setViewMode('reader')
@@ -176,12 +175,6 @@ function handleAppShortcut(
   }
 
   if (viewMode === 'library' || !tab) return false
-  if (key === 'z') {
-    consumeShortcut(event)
-    setZenMode(true)
-    return true
-  }
-
   const panel = getPanelShortcutAction(event)
   if (!panel) return false
 
@@ -191,12 +184,11 @@ function handleAppShortcut(
 }
 
 function getPanelShortcutAction(event: KeyboardEvent): ReaderPanelAction | undefined {
-  const key = event.key.toLowerCase()
-  if (key === 'c') return 'toc'
-  if (key === 's') return 'search'
-  if (key === 'a') return 'annotation'
-  if (key === 'g') return 'image'
-  if (key === 't') return 'typography'
+  if (matchesSingleKey('tocPanel', event.key)) return 'toc'
+  if (matchesSingleKey('searchPanel', event.key)) return 'search'
+  if (matchesSingleKey('annotationPanel', event.key)) return 'annotation'
+  if (matchesSingleKey('imagePanel', event.key)) return 'image'
+  if (matchesSingleKey('typographyPanel', event.key)) return 'typography'
 }
 
 function handleFontSizeShortcut(event: KeyboardEvent, viewMode: ViewMode, dismiss: ReaderShortcutContext['dismiss']) {
@@ -226,7 +218,7 @@ function handleZenEnterShortcut(
   setZenMode: (value: boolean) => void,
 ) {
   if (viewMode === 'library' || !tab) return false
-  if (event.key.toLowerCase() !== 'z') return false
+  if (!matchesSingleKey('zenMode', event.key)) return false
   if (shouldIgnoreReaderShortcut(event)) return false
 
   consumeShortcut(event)
@@ -426,13 +418,14 @@ function handlePageTurnShortcut(event: KeyboardEvent, tab?: BookTab) {
 function handleReturnShortcut(event: KeyboardEvent, tab?: BookTab) {
   if (!tab?.locationToReturn) return false
 
-  const key = event.key.toLowerCase()
-  if (!['b', 'r', 'x'].includes(key)) return false
+  const previous = matchesSingleKey('returnPrevious', event.key)
+  const start = matchesSingleKey('returnStart', event.key)
+  if (!previous && !start && !matchesSingleKey('dismissReturn', event.key)) return false
   if (shouldIgnoreReaderShortcut(event)) return false
 
   consumeShortcut(event)
-  if (key === 'b') return tab.returnToPreviousLocation()
-  if (key === 'r') return tab.returnToFirstLocation()
+  if (previous) return tab.returnToPreviousLocation()
+  if (start) return tab.returnToFirstLocation()
 
   tab.hidePrevLocation()
   return true
