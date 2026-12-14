@@ -3154,6 +3154,14 @@ fn requires_whitespace_before_named_default_headings() {
 }
 
 #[test]
+fn retains_empty_chapters_in_mixed_text() {
+    let document = parse_text_import_document("Chapter 1\nChapter 2\nBody\nChapter 3", "Book", None);
+    let titles = document.sections.iter().map(|s| s.title.as_str()).collect::<Vec<_>>();
+    assert_eq!(titles, ["Chapter 1", "Chapter 2", "Chapter 3"]);
+    assert_eq!(document.sections[1].paragraphs, ["Body"]);
+}
+
+#[test]
 fn keeps_volume_intro_in_group_section() {
     let text = "第一卷 分组甲\n　　引言甲。\n引言乙。\n第一章 章节甲\n正文甲。\n第二卷 分组乙\n引言丙。";
     let document = parse_text_import_document(text, "测试书", None);

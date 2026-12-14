@@ -628,7 +628,7 @@ pub(super) fn parse_text_import_document<'a>(
                          current_parent: &Option<String>,
                          current_title: &Option<String>,
                          paragraphs: &mut Vec<&'a str>| {
-        if paragraphs.is_empty() {
+        if paragraphs.is_empty() && current_title.is_none() {
             return;
         }
         if current_title.is_none()
@@ -681,7 +681,7 @@ pub(super) fn parse_text_import_document<'a>(
 
     flush_section(&mut sections, &current_parent, &current_title, &mut paragraphs);
 
-    if !found_heading || sections.is_empty() {
+    if !found_heading || sections.iter().all(|s| !s.is_group && s.paragraphs.is_empty()) {
         let paragraphs = if !found_heading {
             sections.pop().map(|section| section.paragraphs).unwrap_or_default()
         } else {
