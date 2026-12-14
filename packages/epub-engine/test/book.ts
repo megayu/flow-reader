@@ -1,6 +1,5 @@
-import { createEpubZip } from './support/epub-zip'
+import { packageSource } from './support/package-source'
 import { assert } from 'vitest'
-import JSZip from 'jszip'
 
 import Book from '../src/book'
 import ePub from '../src/epub'
@@ -20,7 +19,7 @@ describe('Book', function () {
     })
     it('should filter non-readable navigation entries', async function () {
       await book.opened
-      await book.loaded.navigation
+      await book.ready
 
       assert.equal(book.navigation.get('cover.xhtml'), undefined, 'linear=no cover is not exposed in navigation')
       assert.equal(book.navigation.get('toc.xhtml'), undefined, 'linear=no toc is not exposed in navigation')
@@ -45,13 +44,8 @@ describe('Book', function () {
     var book = new Book('/fixtures/nav-relative/OPS/package.opf')
 
     it('resolves navigation above the package directory to readable chapters', async function () {
-      const zip = new JSZip()
-      zip.file('mimetype', 'application/epub+zip')
-      zip.file('META-INF/container.xml', `
-        <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
-          <rootfiles><rootfile full-path="OPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles>
-        </container>`)
-      zip.file('OPS/package.opf', `
+      const source = packageSource()
+      source.file('OPS/package.opf', `
         <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
           <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Navigation Paths</dc:title></metadata>
           <manifest>
@@ -60,20 +54,20 @@ describe('Book', function () {
           </manifest>
           <spine><itemref idref="chapter"/></spine>
         </package>`)
-      zip.file('nav.xhtml', `
+      source.file('nav.xhtml', `
         <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
           <head><title>Contents</title></head>
           <body><nav epub:type="toc"><ol><li><a href="OPS/chapter.xhtml#start">Chapter</a></li></ol></nav></body>
         </html>`)
-      zip.file('OPS/chapter.xhtml', `
+      source.file('OPS/chapter.xhtml', `
         <html xmlns="http://www.w3.org/1999/xhtml">
           <head><title>Chapter</title></head><body><p id="start">Chapter body</p></body>
         </html>`)
 
-      const book = new Book(await zip.generateAsync({ type: 'arraybuffer' }))
+      const book = source.open('OPS/package.opf')
       try {
         await book.opened
-        await book.loaded.navigation
+        await book.ready
         assert.equal(book.navigation.toc.length, 1)
         const item = book.navigation.toc[0]!
         assert.equal(item.href, 'chapter.xhtml#start')
@@ -87,7 +81,7 @@ describe('Book', function () {
 
     it('keeps nav links relative to the nav document directory', async function () {
       await book.opened
-      await book.loaded.navigation
+      await book.ready
 
       assert.equal(book.navigation.toc.length, 1)
       assert.equal(book.navigation.toc[0]!.label, 'Relative Chapter')
@@ -95,11 +89,11 @@ describe('Book', function () {
     })
 
     it('decodes package and NCX hrefs before resolving sections', async function () {
-      const zip = createEpubZip()
+      const source = packageSource()
       const sectionHref = 'Text%2Fchapter%20one.xhtml'
       const decodedSectionHref = decodeURIComponent(sectionHref)
 
-      zip.file(
+      source.file(
         'OEBPS/content.opf',
         `<?xml version="1.0" encoding="UTF-8"?>
         <package xmlns="http://www.idpf.org/2007/opf" version="2.0">
@@ -115,7 +109,7 @@ describe('Book', function () {
           <spine toc="ncx"><itemref idref="chapter"/></spine>
         </package>`,
       )
-      zip.file(
+      source.file(
         'OEBPS/toc.ncx',
         `<?xml version="1.0" encoding="UTF-8"?>
         <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
@@ -129,7 +123,7 @@ describe('Book', function () {
           </navMap>
         </ncx>`,
       )
-      zip.file(
+      source.file(
         `OEBPS/${decodedSectionHref}`,
         `<?xml version="1.0" encoding="utf-8"?>
         <html xmlns="http://www.w3.org/1999/xhtml">
@@ -138,13 +132,11 @@ describe('Book', function () {
         </html>`,
       )
 
-      const buffer = await zip.generateAsync({ type: 'arraybuffer' })
-      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/epub+zip' }))
-      const book = new Book(url, { openAs: 'epub' })
+      const book = source.open()
 
       try {
         await book.opened
-        await book.loaded.navigation
+        await book.ready
 
         assert.equal(book.navigation.toc.length, 1)
         assert.equal(book.navigation.toc[0]!.label, 'Decoded Chapter')
@@ -155,16 +147,15 @@ describe('Book', function () {
         assert.ok(output.includes('Body'))
       } finally {
         book.destroy()
-        URL.revokeObjectURL(url)
       }
     })
   })
 
   describe('Spine document media types', function () {
     it('uses direct supported fallbacks for spine documents and images', async function () {
-      const zip = createEpubZip()
+      const source = packageSource()
 
-      zip.file(
+      source.file(
         'OEBPS/content.opf',
         `<?xml version="1.0" encoding="UTF-8"?>
         <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
@@ -183,7 +174,7 @@ describe('Book', function () {
           <spine><itemref idref="data"/></spine>
         </package>`,
       )
-      zip.file(
+      source.file(
         'OEBPS/nav.xhtml',
         `<?xml version="1.0" encoding="utf-8"?>
         <html xmlns="http://www.w3.org/1999/xhtml">
@@ -195,8 +186,8 @@ describe('Book', function () {
           </body>
         </html>`,
       )
-      zip.file('OEBPS/chapter.json', '{}')
-      zip.file(
+      source.file('OEBPS/chapter.json', '{}')
+      source.file(
         'OEBPS/chapter.xhtml',
         `<?xml version="1.0" encoding="utf-8"?>
         <html xmlns="http://www.w3.org/1999/xhtml">
@@ -204,16 +195,13 @@ describe('Book', function () {
           <body><img src="art.psd" alt="fallback image"/></body>
         </html>`,
       )
-      zip.file('OEBPS/art.psd', 'unsupported')
-      zip.file('OEBPS/art.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]))
+      source.file('OEBPS/art.psd', 'unsupported')
 
-      const buffer = await zip.generateAsync({ type: 'arraybuffer' })
-      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/epub+zip' }))
-      const book = new Book(url, { openAs: 'epub' })
+      const book = source.open()
 
       try {
         await book.opened
-        await book.loaded.navigation
+        await book.ready
 
         const section = book.spine.get('chapter.json')
         assert.equal(section!.href, 'chapter.xhtml')
@@ -221,17 +209,16 @@ describe('Book', function () {
 
         const output = await section!.render(book.load.bind(book))
         assert.notInclude(output, 'art.psd')
-        assert.include(output, `src="blob:${location.origin}/`)
+        assert.include(output, `src="https://epub.localhost/book/OEBPS/art.png"`)
       } finally {
         book.destroy()
-        URL.revokeObjectURL(url)
       }
     })
 
     it('parses .html spine documents declared as XHTML with XHTML semantics', async function () {
-      const zip = createEpubZip()
+      const source = packageSource()
 
-      zip.file(
+      source.file(
         'OEBPS/content.opf',
         `<?xml version="1.0" encoding="UTF-8"?>
         <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
@@ -246,7 +233,7 @@ describe('Book', function () {
           <spine><itemref idref="chapter"/></spine>
         </package>`,
       )
-      zip.file(
+      source.file(
         'OEBPS/chapter.html',
         `<?xml version="1.0" encoding="utf-8"?>
         <html xmlns="http://www.w3.org/1999/xhtml">
@@ -257,9 +244,7 @@ describe('Book', function () {
         </html>`,
       )
 
-      const buffer = await zip.generateAsync({ type: 'arraybuffer' })
-      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/epub+zip' }))
-      const book = new Book(url, { openAs: 'epub' })
+      const book = source.open()
 
       try {
         await book.opened
@@ -274,16 +259,15 @@ describe('Book', function () {
         assert.equal(paragraph!.textContent.trim(), 'Lead database text')
       } finally {
         book.destroy()
-        URL.revokeObjectURL(url)
       }
     })
   })
 
   describe('Fixed layout metadata', function () {
     it('uses original-resolution as a fallback viewport for fixed layout books', async function () {
-      const zip = createEpubZip()
+      const source = packageSource()
 
-      zip.file(
+      source.file(
         'OEBPS/content.opf',
         `<?xml version="1.0" encoding="UTF-8"?>
         <package xmlns="http://www.idpf.org/2007/opf" version="3.0" prefix="rendition: http://www.idpf.org/vocab/rendition/#">
@@ -300,7 +284,7 @@ describe('Book', function () {
           <spine><itemref idref="page"/></spine>
         </package>`,
       )
-      zip.file(
+      source.file(
         'OEBPS/Text/page.xhtml',
         `<?xml version="1.0" encoding="utf-8"?>
         <html xmlns="http://www.w3.org/1999/xhtml">
@@ -309,9 +293,7 @@ describe('Book', function () {
         </html>`,
       )
 
-      const buffer = await zip.generateAsync({ type: 'arraybuffer' })
-      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/epub+zip' }))
-      const book = new Book(url, { openAs: 'epub' })
+      const book = source.open()
 
       try {
         await book.opened
@@ -319,33 +301,7 @@ describe('Book', function () {
         assert.equal(book.package.metadata.viewport, 'width=1200,height=1920')
       } finally {
         book.destroy()
-        URL.revokeObjectURL(url)
       }
-    })
-  })
-
-  describe('Archived EPUB', function () {
-    var book = new Book('/fixtures/alice.epub')
-
-    it('opens the archive', async function () {
-      await book.opened
-      assert.equal(book.isOpen, true, 'book is opened')
-      assert(book.archive, 'book is unarchived')
-    })
-  })
-
-  describe('Archived EPUB supplied as an ArrayBuffer', function () {
-    let book: Book | undefined
-    beforeAll(async function () {
-      const response = await fetch('/fixtures/alice.epub')
-      const buffer = await response.arrayBuffer()
-      book = new Book(buffer)
-    })
-
-    it('detects and opens the archive without explicit options', async function () {
-      await book!.opened
-      assert.equal(book!.isOpen, true, 'book is opened')
-      assert(book!.archive, 'book is unarchived')
     })
   })
 })

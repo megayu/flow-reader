@@ -1,5 +1,3 @@
-import type { NavigationJsonItem } from './navigation'
-
 export interface PackagingManifestItem {
   href: string
   type: string
@@ -36,14 +34,6 @@ export interface PackagingMetadataObject {
   spread?: string | null
   direction?: string | null
 }
-export interface PackagingJson {
-  metadata: PackagingMetadataObject
-  readingOrder?: PackagingSpineItem[]
-  spine: PackagingSpineItem[]
-  resources: PackagingManifestItem[]
-  toc: NavigationJsonItem[]
-}
-
 import { qs, qsa, qsp, indexOfElementNode } from './utils/core'
 import { decodeHref } from './utils/href'
 
@@ -61,7 +51,6 @@ class Packaging {
   declare spine: PackagingSpineItem[]
   declare metadata: PackagingMetadataObject
   declare uniqueIdentifier: string
-  declare toc: NavigationJsonItem[]
 
   constructor(packageDocument?: Document) {
     this.manifest = {}
@@ -405,51 +394,6 @@ class Packaging {
     }
 
     return ''
-  }
-
-  /**
-   * Load JSON Manifest
-   * @param  {document} packageDocument OPF XML
-   * @return {object} parsed package parts
-   */
-  load(json: PackagingJson) {
-    this.metadata = json.metadata
-
-    let spine = json.readingOrder || json.spine
-    this.spine = spine.map((item, index) => {
-      item.index = index
-      item.linear = item.linear || 'yes'
-      return item
-    })
-
-    json.resources.forEach((item, index) => {
-      this.manifest[index] = {
-        ...item,
-        href: decodeHref(item.href),
-      }
-
-      if (item.rel && item.rel[0] === 'cover') {
-        this.coverPath = decodeHref(item.href)
-      }
-    })
-
-    this.spineNodeIndex = 0
-
-    this.toc = json.toc.map((item) => {
-      item.label = item.title
-      return item
-    })
-
-    return {
-      metadata: this.metadata,
-      spine: this.spine,
-      manifest: this.manifest,
-      navPath: this.navPath,
-      ncxPath: this.ncxPath,
-      coverPath: this.coverPath,
-      spineNodeIndex: this.spineNodeIndex,
-      toc: this.toc,
-    }
   }
 
   destroy() {

@@ -189,19 +189,3 @@ export function replaceLinks(
     replaceLink(links[i]!)
   }
 }
-
-export function substitute(
-  content: string,
-  urls: string[],
-  replacements: (string | null | undefined)[],
-) {
-  urls.forEach(function (url, i) {
-    if (url && replacements[i]) {
-      // Account for special characters in the file name.
-      // See https://stackoverflow.com/a/6318729.
-      url = url.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&')
-      content = content.replace(new RegExp(url, 'g'), replacements[i]!)
-    }
-  })
-  return content
-}

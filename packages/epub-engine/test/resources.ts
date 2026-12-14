@@ -1,10 +1,8 @@
-import { createEpubZip } from './support/epub-zip'
+import { packageSource } from './support/package-source'
 import type Section from '../src/section'
-import type { PackagingManifestItem } from '../src/packaging'
 import { double } from './support/double'
 import { assert } from 'vitest'
 
-import Book from '../src/book'
 import Resources from '../src/resources'
 
 describe('Resources', function () {
@@ -47,43 +45,42 @@ describe('Resources', function () {
     )
   })
 
-  it('substitutes decoded resource links for encoded manifest hrefs', function () {
+  it('resolves a decoded stylesheet path with reserved characters', async function () {
     const sectionHref =
       'Text/%2A%2A%2A%2A%2A%3A%3A%2A%2A%3A%2A%3A%2A%2A%2A%3A%3A%3A%3A%2A%2A%2A%3A%2A%2A%3A%2A%3A%2A%2A%3A%3A%2A%3A%3A%2A%2A%2A%3A%2A%3A%3A%2A%2A%2A%3A%2A%2A%2A%2A%2A%2A%3A%2A%3A%3A%2A%2A%3A%3A%3A%2A%3A.xhtml'
     const styleHref =
       'Styles/%2A%2A%2A%3A%2A%2A%3A%3A%2A%2A%2A%3A%3A%2A%2A%3A%3A%3A%2A%2A%2A%3A%3A%2A%2A%3A%2A%2A%3A%2A%2A%3A%2A%2A%3A%2A%3A%2A%2A%3A%2A%3A%3A%2A%3A%2A%2A%2A%3A%2A%2A%2A%2A%3A%2A%2A%2A%3A%2A%3A%2A%2A%3A%3A.css'
     const decodedStyleHref = decodeURIComponent(styleHref)
-    const resources = new Resources(
-      {
-        style: double<PackagingManifestItem>({
-          href: styleHref,
-          type: 'text/css',
-        }),
+    const resources = new Resources({}, {
+      rootUrl: 'https://epub.localhost/book/OEBPS/',
+      request: async (url) => {
+        assert.equal(decodeURIComponent(url), 'https://epub.localhost/book/OEBPS/' + decodedStyleHref)
+        return 'p { color: red }'
       },
-      {
-        resolver: (href) => `/OEBPS/${href}`,
-        replacements: 'blobUrl',
-      },
+    })
+    const doc = new DOMParser().parseFromString(
+      `<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../${decodedStyleHref}"/></head></html>`,
+      'application/xhtml+xml',
     )
-
-    resources.replacementUrls = ['blob:style-one']
-
-    const output = resources.substitute(
-      `<link href="../${decodedStyleHref}" rel="stylesheet"/>`,
-      `/OEBPS/${sectionHref}`,
-    )
-
-    assert.equal(output, '<link href="blob:style-one" rel="stylesheet"/>')
+    try {
+      await resources.resolveSectionResourceUrls(doc, double<Section>({
+        href: sectionHref, url: 'https://epub.localhost/book/OEBPS/' + sectionHref,
+      }))
+      const style = await fetch(doc.querySelector('link')!.getAttribute('href')!)
+      assert.equal(await style.text(), 'p { color: red }')
+    } finally {
+      resources.destroy()
+    }
   })
 
-  it('replaces decoded stylesheet links while rendering archived sections', async function () {
-    const zip = createEpubZip()
+  it('replaces decoded stylesheet links while rendering package sections', async function () {
+    const source = packageSource()
     const sectionHref = 'Text/%2A%3Achapter%3Aone.xhtml'
     const styleHref = 'Styles/%2A%3Astyle%3Aone.css'
     const decodedSectionHref = decodeURIComponent(sectionHref)
     const decodedStyleHref = decodeURIComponent(styleHref)
 
-    zip.file(
+    source.file(
       'OEBPS/content.opf',
       `<?xml version="1.0" encoding="UTF-8"?>
       <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
@@ -99,7 +96,7 @@ describe('Resources', function () {
         <spine><itemref idref="chapter"/></spine>
       </package>`,
     )
-    zip.file(
+    source.file(
       `OEBPS/${decodedSectionHref}`,
       `<?xml version="1.0" encoding="utf-8"?>
       <html xmlns="http://www.w3.org/1999/xhtml">
@@ -109,13 +106,9 @@ describe('Resources', function () {
         <body><p>Body</p></body>
       </html>`,
     )
-    zip.file(`OEBPS/${decodedStyleHref}`, 'body { color: rgb(1, 2, 3); }')
+    source.file(`OEBPS/${decodedStyleHref}`, 'body { color: rgb(1, 2, 3); }')
 
-    const buffer = await zip.generateAsync({ type: 'arraybuffer' })
-    const url = URL.createObjectURL(
-      new Blob([buffer], { type: 'application/epub+zip' }),
-    )
-    const book = new Book(url, { openAs: 'epub' })
+    const book = source.open()
 
     try {
       await book.opened
@@ -132,7 +125,6 @@ describe('Resources', function () {
       assert.include(output, `href="blob:${location.origin}/`)
     } finally {
       book.destroy()
-      URL.revokeObjectURL(url)
     }
   })
 })

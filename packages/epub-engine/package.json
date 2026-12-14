@@ -21,7 +21,6 @@
   "license": "BSD-2-Clause",
   "devDependencies": {
     "@vitest/browser-playwright": "5.1.2",
-    "jszip": "3.10.2",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },

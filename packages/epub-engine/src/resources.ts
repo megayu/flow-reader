@@ -1,83 +1,44 @@
-import type Archive from './archive'
 import type Section from './section'
 import type { SectionRequest } from './section'
-import type {
-  PackagingManifestObject,
-  PackagingManifestItem,
-} from './packaging'
+import type { PackagingManifestObject } from './packaging'
 
 export interface ResourceOptions {
-  replacements?: string
-  archive?: Archive
-  resolver?: (url: string) => string
   request?: SectionRequest
   rootUrl?: string
   containerRootUrl?: string
   imageCandidates?: readonly string[]
 }
 type SeenUrls = Record<string, boolean>
-type ReplacementUrls = (string | null | undefined)[]
 type UrlResolver = (src: string) => string
 
 import path from './utils/posix-path'
-
-import {
-  createBase64Url,
-  createBlobUrl,
-  revokeBlobUrl,
-  blob2base64,
-} from './utils/core'
-import mime from './utils/mime'
-import Path from './utils/path'
+import { createBlobUrl, revokeBlobUrl } from './utils/core'
 import { resolveDirectFallback } from './utils/fallback'
 import { decodeHrefPathSegments, encodeHrefPathSegments, stripHrefSuffix } from './utils/href'
-import { substitute } from './utils/replacements'
 import Url from './utils/url'
 import { ImageResourceScope } from './image-resources'
 
-/**
- * Handle Package Resources
- * @class
- * @param {Manifest} manifest
- * @param {object} [options]
- * @param {string} [options.replacements="base64"]
- * @param {Archive} [options.archive]
- * @param {method} [options.resolver]
- * @param {string} [options.rootUrl]
- * @param {string} [options.containerRootUrl]
- */
 class Resources {
   readonly imageResources?: ImageResourceScope
-  declare settings: ResourceOptions & { replacements: string }
-  declare ownedBlobUrls?: Set<string>
-  declare manifest: PackagingManifestObject
-  declare resources: PackagingManifestItem[]
-  declare html: PackagingManifestItem[]
-  declare assets: PackagingManifestItem[]
-  declare css: PackagingManifestItem[]
-  declare urls: string[]
-  declare cssUrls: string[]
-  declare replacementSourceUrls: string[]
-  declare replacementUrls: ReplacementUrls
-  declare resolvedCssUrls: Record<string, string>
-  declare directImageFallbacks: Record<string, string> | undefined
-  declare fallbackUrlIndexes: Record<string, Record<string, string>> | undefined
+  readonly settings: ResourceOptions
+  private ownedBlobUrls?: Set<string> = new Set()
+  private resolvedCssUrls: Record<string, string> = Object.create(null)
+  private directImageFallbacks?: Record<string, string>
+  private fallbackUrlIndexes: Record<string, Record<string, string>> = Object.create(null)
 
-  constructor(manifest: PackagingManifestObject, options?: ResourceOptions) {
-    this.settings = {
-      replacements: (options && options.replacements) || 'base64',
-      archive: options && options.archive,
-      resolver: options && options.resolver,
-      request: options && options.request,
-      rootUrl: options && options.rootUrl,
-      containerRootUrl: options && options.containerRootUrl,
-    }
-    this.ownedBlobUrls = new Set()
-    if (options?.imageCandidates?.length) {
+  constructor(manifest: PackagingManifestObject, options: ResourceOptions = {}) {
+    this.settings = options
+    if (options.imageCandidates?.length) {
       this.imageResources = new ImageResourceScope(options.imageCandidates)
     }
-
-    this.process(manifest)
+    for (const item of Object.values(manifest)) {
+      if (!item.fallback) continue
+      const fallback = resolveDirectFallback(manifest, item, isSupportedImageMediaType)
+      if (fallback && fallback !== item && item.href && fallback.href) {
+        this.directImageFallbacks ??= Object.create(null)
+        this.directImageFallbacks![item.href] = fallback.href
+      }
+    }
   }
 
   createOwnedBlobUrl(content: BlobPart, mime: string) {
@@ -89,338 +50,6 @@ class Resources {
     return url
   }
 
-  /**
-   * Process resources
-   * @param {Manifest} manifest
-   */
-  process(manifest: PackagingManifestObject) {
-    this.manifest = manifest
-    this.resources = Object.keys(manifest).map(function (key) {
-      return manifest[key]!
-    })
-
-    this.replacementUrls = []
-
-    this.html = []
-    this.assets = []
-    this.css = []
-
-    this.urls = []
-    this.cssUrls = []
-    this.resolvedCssUrls = Object.create(null)
-
-    this.split()
-    this.splitUrls()
-    this.replacementSourceUrls = this.directImageFallbacks
-      ? this.urls.map((url) => this.directImageFallbacks![url] || url)
-      : this.urls
-    this.fallbackUrlIndexes = this.directImageFallbacks
-      ? Object.create(null)
-      : undefined
-  }
-
-  /**
-   * Split resources by type
-   * @private
-   */
-  split() {
-    this.directImageFallbacks = undefined!
-
-    this.resources.forEach((item) => {
-      if (item.type === 'application/xhtml+xml' || item.type === 'text/html') {
-        this.html.push(item)
-      } else {
-        this.assets.push(item)
-      }
-
-      if (item.type === 'text/css') {
-        this.css.push(item)
-      }
-
-      if (!item.fallback) {
-        return
-      }
-
-      var fallback = resolveDirectFallback(
-        this.manifest,
-        item,
-        isSupportedImageMediaType,
-      )
-
-      if (fallback && fallback !== item && item.href && fallback.href) {
-        this.directImageFallbacks =
-          this.directImageFallbacks || Object.create(null)
-        this.directImageFallbacks![item.href] = fallback.href
-      }
-    })
-  }
-
-  /**
-   * Convert split resources into Urls
-   * @private
-   */
-  splitUrls() {
-    // All Assets Urls
-    this.urls = this.assets.map(
-      function (this: Resources, item: PackagingManifestItem) {
-        return item.href
-      }.bind(this),
-    )
-
-    // Css Urls
-    this.cssUrls = this.css.map(function (
-      this: Resources,
-      item: PackagingManifestItem,
-    ) {
-      return item.href
-    })
-  }
-
-  /**
-   * Create a url to a resource
-   * @param {string} url
-   * @return {Promise<string>} Promise resolves with url string
-   */
-  createUrl(url: string) {
-    var parsedUrl = new Url(url)
-    var mimeType = mime.lookup(parsedUrl.filename)
-
-    if (this.settings.archive) {
-      return this.settings.archive.createUrl(url, {
-        base64: this.settings.replacements === 'base64',
-      })
-    } else {
-      if (this.settings.replacements === 'base64') {
-        return (this.settings.request!(url, 'blob') as Promise<Blob>)
-          .then((blob) => {
-            return blob2base64(blob)
-          })
-          .then((blob) => {
-            return createBase64Url(blob as string, mimeType)
-          })
-      } else {
-        return (this.settings.request!(url, 'blob') as Promise<Blob>).then(
-          (blob) => {
-            return this.createOwnedBlobUrl(blob, mimeType)
-          },
-        )
-      }
-    }
-  }
-
-  /**
-   * Create blob urls for all the assets
-   * @return {Promise}         returns replacement urls
-   */
-  replacements() {
-    if (this.settings.replacements === 'none') {
-      return new Promise<string[]>(
-        function (this: Resources, resolve: (urls: string[]) => void) {
-          resolve(this.urls)
-        }.bind(this),
-      )
-    }
-
-    var replacementsByUrl: Record<
-      string,
-      Promise<string | null | undefined>
-    > = Object.create(null)
-    var replacements = this.replacementSourceUrls.map((url) => {
-      var absolute = this.settings.resolver!(url)
-
-      if (!replacementsByUrl[absolute]) {
-        replacementsByUrl[absolute] = this.createUrl(absolute).catch((err) => {
-          console.error(err)
-          return null
-        })
-      }
-
-      return replacementsByUrl[absolute]!
-    })
-
-    return Promise.all(replacements).then((replacementUrls) => {
-      this.replacementUrls = replacementUrls
-      return replacementUrls
-    })
-  }
-
-  /**
-   * Replace URLs in CSS resources
-   * @private
-   * @param  {Archive} [archive]
-   * @param  {method} [resolver]
-   * @return {Promise}
-   */
-  replaceCss(archive?: Archive, resolver?: UrlResolver) {
-    var replaced: Promise<void>[] = []
-    archive = archive || this.settings.archive
-    resolver = resolver || this.settings.resolver
-    this.cssUrls.forEach(
-      function (this: Resources, href: string) {
-        var replacement = this.createCssFile(href, archive, resolver).then(
-          function (this: Resources, replacementUrl: string | undefined) {
-            // switch the url in the replacementUrls
-            var indexInUrls = this.urls.indexOf(href)
-            if (indexInUrls > -1) {
-              this.replacementUrls[indexInUrls] = replacementUrl
-            }
-          }.bind(this),
-        )
-
-        replaced.push(replacement)
-      }.bind(this),
-    )
-    return Promise.all(replaced)
-  }
-
-  /**
-   * Create a new CSS file with the replaced URLs
-   * @private
-   * @param  {string} href the original css file
-   * @return {Promise}  returns a BlobUrl to the new CSS file or a data url
-   */
-  createCssFile(
-    href: string,
-    archive?: Archive,
-    resolver?: UrlResolver,
-  ): Promise<string | undefined>
-  createCssFile(href: string) {
-    var newUrl
-
-    if (path.isAbsolute(href)) {
-      return new Promise<undefined>(function (resolve) {
-        resolve(undefined)
-      })
-    }
-
-    var absolute = this.settings.resolver!(href)
-
-    // Get the text of the css file from the archive
-    var textResponse
-
-    if (this.settings.archive) {
-      textResponse = this.settings.archive.getText(absolute)
-    } else {
-      textResponse = this.settings.request!(absolute, 'text') as Promise<string>
-    }
-
-    // Get asset links relative to css file
-    var relUrls = this.urls.map((assetHref) => {
-      var resolved = this.settings.resolver!(assetHref)
-      var relative = new Path(absolute).relative(resolved)
-
-      return relative
-    })
-
-    if (!textResponse) {
-      // file not found, don't replace
-      return new Promise<undefined>(function (resolve) {
-        resolve(undefined)
-      })
-    }
-
-    return textResponse.then(
-      (text) => {
-        // Replacements in the css text
-        var cssSubstitutions = createSubstitutionUrls(
-          relUrls,
-          this.replacementUrls,
-        )
-        text = substitute(
-          text,
-          cssSubstitutions.urls,
-          cssSubstitutions.replacements,
-        )
-
-        // Get the new url
-        if (this.settings.replacements === 'base64') {
-          newUrl = createBase64Url(text, 'text/css')
-        } else {
-          newUrl = this.createOwnedBlobUrl(text, 'text/css')
-        }
-
-        return newUrl
-      },
-      (err) => {
-        // handle response errors
-        return new Promise<undefined>(function (resolve) {
-          resolve(undefined)
-        })
-      },
-    )
-  }
-
-  /**
-   * Resolve all resources URLs relative to an absolute URL
-   * @param  {string} absolute to be resolved to
-   * @param  {resolver} [resolver]
-   * @return {string[]} array with relative Urls
-   */
-  relativeTo(absolute: string, resolver?: UrlResolver) {
-    resolver = resolver || this.settings.resolver
-
-    // Get Urls relative to current sections
-    return this.urls.map(
-      function (this: Resources, href: string) {
-        var resolved = resolver!(href)
-        var relative = new Path(absolute).relative(resolved)
-        return relative
-      }.bind(this),
-    )
-  }
-
-  /**
-   * Get a URL for a resource
-   * @param  {string} path
-   * @return {string} url
-   */
-  get(path: string) {
-    var indexInUrls = this.urls.indexOf(path)
-    if (indexInUrls === -1) {
-      return
-    }
-    if (this.replacementUrls.length && this.replacementUrls[indexInUrls]) {
-      return new Promise<string | null | undefined>(
-        function (
-          this: Resources,
-          resolve: (url: string | null | undefined) => void,
-          reject: (reason?: unknown) => void,
-        ) {
-          resolve(this.replacementUrls[indexInUrls])
-        }.bind(this),
-      )
-    } else {
-      return this.createUrl(this.replacementSourceUrls[indexInUrls]!)
-    }
-  }
-
-  /**
-   * Substitute urls in content, with replacements,
-   * relative to a url if provided
-   * @param  {string} content
-   * @param  {string} [url]   url to resolve to
-   * @return {string}         content with urls substituted
-   */
-  substitute(content: string, url?: string) {
-    var relUrls
-    if (url) {
-      relUrls = this.relativeTo(url)
-    } else {
-      relUrls = this.urls
-    }
-    var substitutions = createSubstitutionUrls(relUrls, this.replacementUrls)
-    return substitute(content, substitutions.urls, substitutions.replacements)
-  }
-
-  /**
-   * Resolve local resource references in a section document without preloading
-   * every manifest asset. This keeps the unarchived Tauri path lazy while
-   * preventing srcdoc iframes from resolving relative paths against
-   * asset.localhost/.
-   * @param  {document} doc section document
-   * @param  {Section} section current section
-   * @return {Promise<void>}
-   */
   resolveSectionResourceUrls(doc: Document, section: Section) {
     if (!doc || !section || !section.url) {
       return Promise.resolve(undefined)
@@ -553,7 +182,7 @@ class Resources {
     }
 
     var root = packageRootUrl.toString()
-    var index = this.fallbackUrlIndexes![root]
+    var index = this.fallbackUrlIndexes[root]
 
     if (!index) {
       index = Object.create(null)
@@ -566,7 +195,7 @@ class Resources {
           index![variant] = fallback
         })
       })
-      this.fallbackUrlIndexes![root] = index!
+      this.fallbackUrlIndexes[root] = index!
     }
 
     var suffix = getUrlSuffix(absolute)
@@ -634,57 +263,6 @@ class Resources {
     )
   }
 
-  /**
-   * Substitute media references that are present in section markup but omitted
-   * from the OPF manifest. Some EPUBs reference images directly from XHTML
-   * without declaring them as package resources, so the normal manifest-based
-   * replacement pass cannot see them.
-   * @param  {string} content
-   * @param  {string} url section url the content is relative to
-   * @return {Promise<string>}
-   */
-  substituteMissingMedia(content: string, url: string) {
-    if (!this.settings.archive || !content || !url) {
-      return Promise.resolve(content)
-    }
-
-    var sectionPath = new Path(url)
-    var urls = collectMediaUrls(content)
-
-    if (!urls.length) {
-      return Promise.resolve(content)
-    }
-
-    var replacements = urls.map((src) => {
-      var assetPath = decodeUrlPath(stripHrefSuffix(src))
-      var absolute = path.isAbsolute(assetPath)
-        ? assetPath
-        : sectionPath.resolve(assetPath)
-
-      return this.createUrl(absolute)
-        .then((replacement) => {
-          return { src, replacement }
-        })
-        .catch(() => {
-          return null
-        })
-    })
-
-    return Promise.all(replacements).then((items) => {
-      var output = content
-
-      items.forEach((item) => {
-        if (!item || !item.replacement) {
-          return
-        }
-
-        output = substitute(output, [item.src], [item.replacement])
-      })
-
-      return output
-    })
-  }
-
   destroy() {
     this.imageResources?.destroy()
     if (this.ownedBlobUrls) {
@@ -698,27 +276,13 @@ class Resources {
       this.ownedBlobUrls.clear()
     }
 
-    this.settings = undefined!
-    this.manifest = undefined!
-    this.resources = undefined!
-    this.replacementUrls = undefined!
-    this.html = undefined!
-    this.assets = undefined!
-    this.css = undefined!
-
-    this.urls = undefined!
-    this.cssUrls = undefined!
-    this.resolvedCssUrls = undefined!
-    this.directImageFallbacks = undefined!
-    this.replacementSourceUrls = undefined!
-    this.fallbackUrlIndexes = undefined!
     this.ownedBlobUrls = undefined
+    this.resolvedCssUrls = Object.create(null)
+    this.directImageFallbacks = undefined
+    this.fallbackUrlIndexes = Object.create(null)
   }
 }
 
-const MEDIA_TAG_RE = /<(?:img|image|source)\b[^>]*>/gi
-const URL_ATTR_RE = /\b(?:src|href|xlink:href)=["']([^"']+)["']/gi
-const SRCSET_ATTR_RE = /\bsrcset=["']([^"']+)["']/gi
 const ABSOLUTE_URL_RE = /^[a-z][a-z0-9+.-]*:/i
 const BLOCKED_RESOURCE_URL_RE = /^(?:file|res):/i
 const CSS_IMPORT_RE =
@@ -737,51 +301,6 @@ const SUPPORTED_IMAGE_MEDIA_TYPES = [
 function isSupportedImageMediaType(mediaType: string | undefined) {
   return SUPPORTED_IMAGE_MEDIA_TYPES.includes(
     typeof mediaType === 'string' ? mediaType.toLowerCase() : '',
-  )
-}
-
-function collectMediaUrls(content: string) {
-  var urls: string[] = []
-  var seen: SeenUrls = Object.create(null)
-  var tagMatch
-
-  while ((tagMatch = MEDIA_TAG_RE.exec(content))) {
-    var tag = tagMatch[0]
-    var attrMatch
-
-    URL_ATTR_RE.lastIndex = 0
-    while ((attrMatch = URL_ATTR_RE.exec(tag))) {
-      addMediaUrl(attrMatch[1], urls, seen)
-    }
-
-    SRCSET_ATTR_RE.lastIndex = 0
-    while ((attrMatch = SRCSET_ATTR_RE.exec(tag))) {
-      attrMatch[1]!.split(',').forEach((candidate) => {
-        addMediaUrl(candidate.trim().split(/\s+/)[0], urls, seen)
-      })
-    }
-  }
-
-  return urls
-}
-
-function addMediaUrl(src: string | undefined, urls: string[], seen: SeenUrls) {
-  if (!src || !shouldResolveMediaUrl(src) || seen[src]) {
-    return
-  }
-
-  seen[src] = true
-  urls.push(src)
-}
-
-function shouldResolveMediaUrl(src: string) {
-  var value = src.trim()
-
-  return (
-    value &&
-    value.charAt(0) !== '#' &&
-    value.indexOf('//') !== 0 &&
-    !ABSOLUTE_URL_RE.test(value)
   )
 }
 
@@ -823,35 +342,6 @@ function resourceUrlVariants(url: string) {
   addResourceUrlVariant(variants, seen, encoded + suffix)
 
   return variants
-}
-
-function createSubstitutionUrls(urls: string[], replacements: ReplacementUrls) {
-  var nextUrls: string[] = []
-  var nextReplacements: string[] = []
-  var seen: SeenUrls = Object.create(null)
-
-  urls.forEach((url, index) => {
-    var replacement = replacements[index]
-    if (!url || !replacement) {
-      return
-    }
-
-    resourceUrlVariants(url).forEach((variant) => {
-      var key = variant + '\u0000' + replacement
-      if (seen[key]) {
-        return
-      }
-
-      seen[key] = true
-      nextUrls.push(variant)
-      nextReplacements.push(replacement!)
-    })
-  })
-
-  return {
-    replacements: nextReplacements,
-    urls: nextUrls,
-  }
 }
 
 function shouldResolveUrl(src: string | null | undefined) {

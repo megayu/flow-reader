@@ -100,10 +100,8 @@ export type Rendition = Readonly<
 }
 export type Book = Omit<
   InternalBook,
-  'rendition' | 'renderTo' | 'opened' | 'opening' | 'on' | 'off'
+  'rendition' | 'renderTo' | 'opened'
 > & {
-  on(type: 'openFailed', listener: (error: Error) => unknown): void
-  off(type: 'openFailed', listener?: (error: Error) => unknown): void
   readonly rendition: Rendition | undefined
   readonly opened: Promise<Book>
   renderTo(...args: Parameters<InternalBook['renderTo']>): Promise<Rendition>

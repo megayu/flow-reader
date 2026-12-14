@@ -756,7 +756,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
           if (!path) return null
           const opfRootEnd = path.lastIndexOf('/OPS/')
           return {
-            mode: path.toLowerCase().endsWith('.epub') ? 'epub' : 'opf',
+            mode: 'opf',
             path,
             rootPath: opfRootEnd < 0 ? undefined : path.slice(0, opfRootEnd + 1),
           }

@@ -281,8 +281,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
     if (this.destroyed) return
     if (
       !this.settings.layout &&
-      (this.book.package.metadata.layout === 'pre-paginated' ||
-        this.book.displayOptions.fixedLayout === 'true')
+      this.book.package.metadata.layout === 'pre-paginated'
     ) {
       this.settings.layout = 'pre-paginated'
     }
@@ -1119,7 +1118,7 @@ class Rendition extends EventEmitter<RenditionEvents> {
   injectIdentifier(doc: Document, section: Section) {
     const head = ensureHtmlHead(doc)
     if (!head) return
-    let ident = this.book.packaging.metadata.identifier
+    let ident = this.book.package.metadata.identifier
     let meta = doc.createElement('meta')
     meta.setAttribute('name', 'dc.relation.ispartof')
     if (ident) {

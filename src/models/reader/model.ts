@@ -2184,16 +2184,12 @@ export class BookTab {
     let epub: RuntimeRef<Book>
     let openingBook: Book | undefined
     try {
-      openingBook = ePub(
-        source.mode === 'epub'
-          ? undefined
-          : {
-              requestMethod: createRevisionedEpubRequest(() => this.book),
-              containerRootUrl: source.rootUrl,
-              imageCandidates: source.imageCandidates,
-            },
-      )
-      await openingBook.open(source.url, source.mode === 'epub' ? 'epub' : undefined)
+      openingBook = ePub(source.url, {
+        requestMethod: createRevisionedEpubRequest(() => this.book),
+        containerRootUrl: source.rootUrl,
+        imageCandidates: source.imageCandidates,
+      })
+      await openingBook.opened
       epub = ref(openingBook)
       openingBook = undefined
     } catch (error) {
@@ -2276,7 +2272,7 @@ export class BookTab {
     this.rendition = rendition
     this._el = ref(el)
     clearRendering()
-    void this.epub.loaded.navigation
+    void this.epub.ready
       .then((nav) => {
         if (generation !== this.renderGeneration) return
         const previousTocVersion = this.tocVersion
@@ -2289,7 +2285,7 @@ export class BookTab {
         if (generation === this.renderGeneration) this.reportOpenError('toc', error, false)
       })
     try {
-      const spine = await this.epub.loaded.spine
+      const spine = this.epub.spine
       if (generation !== this.renderGeneration) return
       const sections = spine.spineItems as ISection[]
       sections.forEach((s) => {

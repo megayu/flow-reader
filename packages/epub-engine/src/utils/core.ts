@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import {
   repairUndeclaredXlinkNamespace,
   repairXhtmlTags,
@@ -376,29 +377,6 @@ export function revokeBlobUrl(url: string) {
 }
 
 /**
- * Create a new base64 encoded url
- * @param {any} content
- * @param {string} mime
- * @returns {string} url
- * @memberof Core
- */
-export function createBase64Url(content: string, mime: string) {
-  var data
-  var datauri
-
-  if (typeof content !== 'string') {
-    // Only handles strings
-    return
-  }
-
-  data = btoa(content)
-
-  datauri = 'data:' + mime + ';base64,' + data
-
-  return datauri
-}
-
-/**
  * Get type of an object
  * @param {object} obj
  * @returns {string} type
@@ -602,22 +580,6 @@ export function walk(
       node = node.nextSibling
     } while (node)
   }
-}
-
-/**
- * Convert a blob to a base64 encoded string
- * @param {Blog} blob
- * @returns {string}
- * @memberof Core
- */
-export function blob2base64(blob: Blob) {
-  return new Promise<string | ArrayBuffer | null>(function (resolve, reject) {
-    var reader = new FileReader()
-    reader.readAsDataURL(blob)
-    reader.onloadend = function () {
-      resolve(reader.result)
-    }
-  })
 }
 
 /**

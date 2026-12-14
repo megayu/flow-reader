@@ -1,8 +1,8 @@
 import InternalBook from './book'
-import type { BookInput, BookOptions } from './book'
+import type { BookOptions } from './book'
 import type { Book as PublicBook } from './public-rendition'
 const Book: new (
-  url?: BookInput | BookOptions,
+  url: string,
   options?: BookOptions,
 ) => PublicBook = InternalBook
 type Book = PublicBook

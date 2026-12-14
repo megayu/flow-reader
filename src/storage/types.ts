@@ -58,7 +58,7 @@ export interface ReadingMetrics {
 }
 
 export interface BookReaderSource {
-  mode: 'opf' | 'epub'
+  mode: 'opf'
   url: string
   rootUrl?: string
   readingMetrics?: ReadingMetrics
