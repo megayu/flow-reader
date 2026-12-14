@@ -1,51 +1,51 @@
 # Flow Reader EPUB Engine
 
-## Origin and License
+Flow Reader maintains `@flow/epub-engine` as an independent TypeScript fork of FuturePress's **epub.js**. The engine supports horizontal and vertical text, right-to-left page progression, fixed layouts, and continuous scrolling. See [public-rendition.ts](./src/public-rendition.ts) for the application-facing API and [license](./license) for the original copyright notice and BSD-2-Clause license.
 
-`@flow/epub-engine` is derived from FuturePress's **epub.js**. Flow Reader maintains this fork independently, with application-specific APIs, a reduced feature set, and a TypeScript implementation. It is not a drop-in replacement for upstream epub.js.
+## Opening a book
 
-The original FuturePress copyright notice and BSD-2-Clause license are retained in [license](./license). Upstream issue and pull-request links in source comments preserve the context of inherited fixes. Internal DOM markers use the `flow-epub-` prefix, while `navigator.epubReadingSystem` reports `Flow Reader EPUB Engine` and the package version.
-
-## Scope
-
-This package is Flow Reader's internal EPUB engine. Its scope follows the capabilities used by the application and the engine's internal call chains; it does not preserve the full upstream epub.js API. Horizontal and vertical text, RTL page progression, fixed layouts, and continuous scrolling are supported reading modes.
-
-## Engine and Application Boundaries
-
-- TypeScript in `src/` owns EPUB parsing, sections and resources, CFI, pagination, iframe layout, zoom adaptation, annotation rendering, and the lifecycle of these objects.
-- Package entry points expose types derived from the TypeScript implementation. `public-rendition.ts` restricts the application to the reader contract; managers, queues, request counters, and view pagination internals remain private to the engine. There are no separately maintained implementation declarations.
-- Application TypeScript owns reading preferences, content styling policy, editing and dictionary workflows, UI snapshots, history, and persistence. Application layout transactions coordinate container dimensions and UI commits; the engine executes the layout operations within those transactions.
-
-Create and attach a rendering session with `await book.renderTo(element, options)`. Use `rendition.session` for reading operations:
+The native resource layer reads packed and unpacked EPUBs and exposes the OPF file and publication resources through URLs. The application can pass the container root URL and candidate image paths as `containerRootUrl` and `imageCandidates`. The engine parses the OPF, builds the spine, and resolves resource references in each section.
 
 ```ts
+import { Book } from '@flow/epub-engine'
+
+const book = new Book(opfUrl)
+await book.opened
+const rendition = await book.renderTo(host, { width, height })
 const operation = rendition.session.display(target)
-const location = await operation.finished
+const snapshot = await operation.finished
 ```
 
-The engine generates `requestId`, which the application can use to associate an operation with its UI and persistence intent. `finished` returns the location after location reporting completes, resolves to `undefined` when a later request supersedes the operation or the session closes, and rejects on failure. The application does not modify request IDs or invoke manager operations, view pagination caches, or location reporting steps directly.
+The application can display content as soon as `book.opened` resolves. Handle the table of contents separately through `book.ready` so a broken NAV or NCX document cannot block reading. Calling `renderTo` again destroys the previous rendering session.
 
-`refreshSection(section)` handles view layout and location reporting after a content edit. `Section.invalidateRender()` makes the next load read the updated content while retaining the document used by active views. The application clears only its own derived caches, such as search and body text detection caches.
+## Reader operations and snapshots
 
-`captureSpread()` determines the spread restoration anchor and reading order. The application converts the result into a record with a storage version and style signature. `layout` and `currentSpread` return descriptors. `ReaderView` exposes the information needed for content extensions and overlays, without exposing view size expansion or pagination cache operations.
+The application measures the container, selects reading styles, and saves progress. Use `session.setBeforeLayout` to register a styling callback and its style signature. Call `session.resize` when the container changes size. The engine manages iframes, pagination, cross-section spreads, location tracking, and annotation rendering.
 
-## Internal Responsibilities
+[ReaderSession](./src/reader-session.ts) queues `display`, `next`, `prev`, `restoreSpread`, `resize`, and `refreshSection` together. A new jump can supersede an earlier destination. The queue still applies pending size changes and edits in order.
 
-| Module | Owned state and operations |
-| --- | --- |
-| `reader-session.ts` | Application operations, completion results, and cancellation on session close |
-| `rendition.ts` | Rendering queue, request validity, location events, and extension hooks |
-| `managers/default/index.ts` | View collection, pagination across sections, scrolling, and layout state |
-| `managers/helpers/section-measurements.ts` | Section page count caches and temporary measurement views |
-| `managers/views/iframe.ts` | Loading, layout, sizing, and cleanup of an individual iframe |
-| `content-zoom.ts` | Physical dimensions, media constraints, and WebKit adaptation during zoom |
-| `page-backgrounds.ts` | Background adaptation, original style restoration, image size caches, and pending image callbacks |
-| `managers/helpers/annotation-marks.ts` | Underline shapes and geometry calculations |
+Await `operation.finished` to get the result after rendering, asynchronous hooks, and location calculation finish.
 
-`Book.destroy()` closes the rendering session before releasing sections and resources. Closing a rendering session stops its queue, invalidates older location reports, removes hooks and event listeners, and destroys its views, themes, and annotation state. A queue task failure rejects that operation while allowing later tasks to execute. Synchronous hook exceptions and asynchronous rejections follow the same failure contract.
+- On success, the promise resolves to a read-only `ReaderSnapshot` containing `requestId`, `location`, `layout`, `pagination`, `visibleSectionIndexes`, and an optional `spread`.
+- If a later request supersedes the operation or the session closes, the promise resolves to `undefined`. Skip the update in this case.
+- If the current operation fails, the promise rejects. Later operations can still run.
+
+Check that the rendition is still active and the request ID matches before updating the UI and saving progress from the same snapshot. Treat `relocated` as a notification to avoid committing the result twice.
+
+For reflowable spreads, `snapshot.spread` records the section and page indexes of the physical left and right pages, along with a restoration anchor. At a section boundary, the engine chooses the terminal page in reading order and sets `exact` to `false`. The application adds a storage version and style signature when saving the spread.
+
+## Section documents and resources
+
+Concurrent calls to `load()` on the same section share one request. The document becomes available once the content hooks finish. Use `ensureDocument()` to reuse a document edited in place. Use `loadNoteDocument()` to prepare a separate document for notes without changing the reading view.
+
+After an in-place edit, clear application caches such as search results. Call `section.invalidateRender()` to keep the active document available while forcing the next full render to load the updated content. Then call `session.refreshSection(section)` to update the current layout and location.
+
+Each book has a [SectionCache](./src/section-cache.ts) that evicts the least recently used documents first. When the cache exceeds 48 sections or 32 MiB, it checks again after five seconds. If still over budget, it evicts eligible documents until at most 32 sections and 16 MiB remain. The byte count comes from available source text and does not measure DOM heap usage.
+
+Call `book.updateResourceActivity(foreground, Date.now())` when a tab enters or leaves the foreground. After more than 60 seconds in the background, the cache targets four sections. These limits are soft because eviction skips sections that are loading, mounted, or at either end of the current reading range. Use `onSectionEvicted` to clear related application caches.
+
+If closing a tab requires asynchronous cleanup, call `book.beginClose()` first to stop cache timers and prevent new image requests. Finally, call `book.destroy()` to close the rendering session and release views, sections, and resources.
 
 ## Verification
 
-Browser tests in `test/` and `vitest.config.ts` are TypeScript. `pnpm check:epub-engine` runs the browser cases and strictly type-checks the engine, test fixtures and mocks, and runner configuration together. `pnpm --filter @flow/epub-engine typecheck` runs only the type check. Application type checking validates the package entry points through real imports and usage.
-
-Run `pnpm check` for application boundary changes and `pnpm check:epub-engine` for engine changes. Changes involving layout, iframes, or lifecycle also require the relevant browser cases and compiled client verification described by the repository skills. Before removing a capability, inspect application calls, engine internals, events, hooks, type declarations, and dedicated tests.
+From the repository root, preview the checks with `pnpm verify --plan`, then run `pnpm verify`. Use `pnpm check:epub-engine` for the engine tests and type checks, or `pnpm --filter @flow/epub-engine typecheck` for type checking alone. For layout, iframe, or lifecycle changes, follow the repository guidelines to verify the relevant browser scenarios and the compiled client.
