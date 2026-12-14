@@ -290,7 +290,10 @@ mod tests {
             *byte ^= KEY[index % KEY.len()];
         }
         let font_path = root.join("OEBPS/fonts/Test.ttf");
-        fs::write(&font_path, encrypted).unwrap();
+        fs::write(&font_path, &encrypted).unwrap();
+        fs::write(root.join("mimetype"), "application/epub+zip").unwrap();
+        let original = root.with_extension("epub");
+        write_epub_from_unpacked_dir(&root, &original, None).unwrap();
 
         assert!(normalize_unpacked_epub_structure(&root).unwrap());
         assert_eq!(fs::read(&font_path).unwrap(), clear);
@@ -301,6 +304,26 @@ mod tests {
         );
         assert!(!normalize_unpacked_epub_structure(&root).unwrap());
         assert_eq!(fs::read(&font_path).unwrap(), clear);
+
+        let output = root.with_extension("export.epub");
+        write_epub_from_original_and_unpacked(&original, &root, &output).unwrap();
+        let mut archive = ZipArchive::new(Cursor::new(fs::read(&output).unwrap())).unwrap();
+        let mut font = Vec::new();
+        archive
+            .by_name("OEBPS/fonts/Test.ttf")
+            .unwrap()
+            .read_to_end(&mut font)
+            .unwrap();
+        let mut xml = String::new();
+        archive
+            .by_name("META-INF/encryption.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert_eq!(font, encrypted);
+        assert!(xml.contains("EncryptedData"));
+        fs::remove_file(original).unwrap();
+        fs::remove_file(output).unwrap();
 
         fs::remove_dir_all(root).unwrap();
     }

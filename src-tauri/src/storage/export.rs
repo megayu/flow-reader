@@ -252,8 +252,10 @@ pub(super) fn write_epub_from_original_and_unpacked(
                 .and_then(|ext| ext.to_str())
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            let compare = documents.contains(&relative)
-                || matches!(ext.as_str(), "htm" | "html" | "xht" | "xhtml" | "xml" | "opf" | "ncx");
+            // Original fonts are copied verbatim, so keep their original obfuscation declarations too.
+            let compare = relative != "META-INF/encryption.xml"
+                && (documents.contains(&relative)
+                    || matches!(ext.as_str(), "htm" | "html" | "xht" | "xhtml" | "xml" | "opf" | "ncx"));
             if changed_cover.as_ref() != Some(&relative) && (!compare || matches_original(&unpacked_path, &mut entry)?)
             {
                 drop(entry);
