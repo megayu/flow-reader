@@ -165,9 +165,21 @@ impl Drop for PreparedTarget {
     }
 }
 
-fn prepare_target(target: &Path, create_directory: bool) -> Result<PreparedTarget, String> {
+fn prepare_target(
+    target: &Path,
+    create_directory: bool,
+    source: &Path,
+    pointer: &Path,
+) -> Result<PreparedTarget, String> {
     if create_directory {
         fs::create_dir(target).map_err(|error| error.to_string())?;
+    } else {
+        let target = fs::canonicalize(target).map_err(|error| error.to_string())?;
+        let source = fs::canonicalize(source).map_err(|error| error.to_string())?;
+        let pointer = fs::canonicalize(pointer).ok();
+        if !directory_is_available(&target, &source, pointer.as_deref())? {
+            return Err("The selected storage folder is no longer available".into());
+        }
     }
     Ok(PreparedTarget {
         directory: target.into(),
@@ -224,12 +236,12 @@ pub(crate) async fn migrate_storage(
         let mut migration = StorageMigration::begin()?;
         persist_app_close_state(&window, &storage, close_state)?;
         storage.flush_all_derived_caches()?;
-        app.state::<DictionarySessionManager>().release_all()?;
-        let prepared_target = prepare_target(&directory, create_directory)?;
-        let target = &prepared_target.directory;
         let default = default_data_root(&app)?;
         fs::create_dir_all(&default).map_err(|error| error.to_string())?;
         let pointer = default.join(LOCATION_FILE);
+        let prepared_target = prepare_target(&directory, create_directory, storage.root(), &pointer)?;
+        let target = &prepared_target.directory;
+        app.state::<DictionarySessionManager>().release_all()?;
         storage
             .inner
             .archive_resources
@@ -567,7 +579,7 @@ mod tests {
             let (resolved, create_directory) = resolve_target(&source, &selected, &pointer).unwrap();
             assert_eq!(resolved, fs::canonicalize(&selected).unwrap().join(folder));
             assert_eq!(expected.exists(), !occupied_parent || child_state == Some(false));
-            let prepared = prepare_target(&resolved, create_directory).unwrap();
+            let prepared = prepare_target(&resolved, create_directory, &source, &pointer).unwrap();
             assert_eq!(
                 fs::canonicalize(&prepared.directory).unwrap(),
                 fs::canonicalize(&expected).unwrap()
@@ -591,6 +603,23 @@ mod tests {
     }
 
     #[test]
+    fn migration_rejects_a_target_occupied_after_selection() {
+        let root = crate::storage::temp_root("migration-target-changed");
+        let source = root.join("source");
+        let target = root.join("target");
+        let pointer = root.join(LOCATION_FILE);
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(source.join("settings.json"), b"app").unwrap();
+        let (target, create_directory) = resolve_target(&source, &target, &pointer).unwrap();
+        fs::write(target.join("settings.json"), b"other").unwrap();
+        assert!(prepare_target(&target, create_directory, &source, &pointer).is_err());
+        assert_eq!(fs::read(target.join("settings.json")).unwrap(), b"other");
+        assert_eq!(fs::read(source.join("settings.json")).unwrap(), b"app");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn migration_back_to_default_removes_pointer_only_on_success() {
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let workspace = std::env::temp_dir().join(format!("flow-storage-return-{}-{unique}", std::process::id()));
@@ -601,7 +630,7 @@ mod tests {
             fs::write(default.join("book.epub"), b"book data").unwrap();
             let pointer = default.join(LOCATION_FILE);
             let (custom, create_directory) = resolve_target(&default, &default, &pointer).unwrap();
-            let prepared = prepare_target(&custom, create_directory).unwrap();
+            let prepared = prepare_target(&custom, create_directory, &default, &pointer).unwrap();
             let custom = portable_path(&prepared.directory);
             relocate_directory(
                 &default,
