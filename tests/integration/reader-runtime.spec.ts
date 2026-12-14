@@ -118,7 +118,7 @@ async function installReaderBooksMock(
         sections: [
           {
             index: 0,
-            href: 'cover.xhtml',
+            href: book === books[0] ? '%63over.xhtml' : 'cover.xhtml',
             images: [
               {
                 src: 'images/cover_th.jpg',

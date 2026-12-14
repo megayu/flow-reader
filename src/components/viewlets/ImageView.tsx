@@ -15,6 +15,7 @@ import {
   useState,
 } from 'react'
 
+import { decodeHref } from '@flow/epub-engine/href'
 import { LIST_ITEM_SIZE } from '@/hooks/useList'
 import { useScrollViewport } from '@/hooks/useScrollViewport'
 import { useStringSet } from '@/hooks/useStringSet'
@@ -125,11 +126,19 @@ function applyImageIndexCache(
   sections: ISection[],
   cache: BookImageIndexCache,
 ) {
+  let sectionsByHref: Map<string, ISection> | undefined
   const matchedSections = cache.sections.map((cachedSection) => {
     const indexedSection = sections[cachedSection.index]
-    return indexedSection?.href === cachedSection.href
-      ? indexedSection
-      : sections.find((section) => section.href === cachedSection.href)
+    if (indexedSection?.href === cachedSection.href) return indexedSection
+    const href = decodeHref(cachedSection.href)
+    if (indexedSection?.href === href) return indexedSection
+    if (!sectionsByHref) {
+      sectionsByHref = new Map()
+      for (const section of sections) {
+        if (!sectionsByHref.has(section.href)) sectionsByHref.set(section.href, section)
+      }
+    }
+    return sectionsByHref.get(href)
   })
   if (matchedSections.some((section) => !section)) return false
 
