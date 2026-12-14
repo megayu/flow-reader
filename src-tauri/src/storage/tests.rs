@@ -4203,6 +4203,48 @@ fn replaces_selected_xhtml_text_node_by_dom_index() {
 }
 
 #[test]
+fn edits_and_searches_resolve_parent_paths_from_the_package() {
+    let root = temp_root("opf-parent");
+    let storage = test_storage_with_book(&root, test_library_book(BookSourceFormat::Epub));
+    let unpacked = storage.book_dir("book").join(UNPACKED_DIR);
+    fs::create_dir_all(unpacked.join("META-INF")).unwrap();
+    fs::create_dir_all(unpacked.join("OPS")).unwrap();
+    fs::write(
+        unpacked.join("META-INF/container.xml"),
+        r#"<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#,
+    )
+    .unwrap();
+    fs::write(
+        unpacked.join("OPS/book.opf"),
+        r#"<package><manifest><item id="a" href="../a.xhtml" media-type="application/xhtml+xml"/></manifest>
+        <spine><itemref idref="a"/></spine></package>"#,
+    )
+    .unwrap();
+    let text = "<html><body><p>old</p></body></html>";
+    fs::write(unpacked.join("a.xhtml"), text).unwrap();
+    fs::write(unpacked.join("OPS/a.xhtml"), text).unwrap();
+    replace_book_text_impl(
+        &storage,
+        "book".into(),
+        BookTextReplaceTarget {
+            section_href: "../a.xhtml".into(),
+            text_node_index: 0,
+            text_node_text: "old".into(),
+            start_offset: 0,
+            end_offset: 3,
+            paragraph_index: None,
+        },
+        "old".into(),
+        "new".into(),
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(unpacked.join("OPS/a.xhtml")).unwrap(), text);
+    let sections = read_search_text_sections_from_unpacked(&unpacked).unwrap();
+    assert_eq!(sections[0].text.trim(), "new");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn epub_replacement_updates_unique_xhtml_heading_without_updating_navigation() {
     let root = temp_root("flow-reader-epub-heading-replace-test");
     let storage = test_storage_with_book(&root, test_library_book(BookSourceFormat::Epub));

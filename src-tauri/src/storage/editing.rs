@@ -1,4 +1,4 @@
-use super::publication::{normalize_zip_path, percent_decode_path};
+use super::publication::{normalize_relative_href, normalize_zip_path, percent_decode_path};
 use super::*;
 
 #[cfg(test)]
@@ -867,7 +867,7 @@ fn resolve_unpacked_resource_path(unpacked_dir: &Path, href: &str) -> Result<Pat
     let opf_dir = opf_path.parent().unwrap_or(unpacked_dir);
     let href = href.split('#').next().unwrap_or("").replace('\\', "/");
     let href = percent_decode_path(&href);
-    let normalized = normalize_zip_path(href);
+    let normalized = normalize_relative_href(href);
     if normalized.is_empty() {
         return Err("Selected section has an invalid href".to_string());
     }

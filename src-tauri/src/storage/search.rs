@@ -19,7 +19,7 @@ use crate::{
 use super::epub_import::EPUB_MAX_SEARCH_TEXT_BYTES;
 use super::publication::{
     ArchivePublicationSource, PublicationSource, UnpackedPublicationSource, href_without_fragment, join_zip_path,
-    normalize_zip_path, parent_zip_path, read_package_document,
+    normalize_relative_href, normalize_zip_path, parent_zip_path, read_package_document,
 };
 use super::*;
 
@@ -536,7 +536,7 @@ fn visit_derived_spine_documents(
             continue;
         }
 
-        let normalized_href = normalize_zip_path(href_without_fragment(&item.href).replace('\\', "/"));
+        let normalized_href = normalize_relative_href(href_without_fragment(&item.href).replace('\\', "/"));
         if normalized_href.is_empty() {
             continue;
         }
@@ -954,7 +954,7 @@ fn read_epub3_search_nav_items(
     opf_dir: &str,
     nav_href: &str,
 ) -> Result<Vec<SearchTextNavItem>, String> {
-    let normalized_href = normalize_zip_path(href_without_fragment(nav_href).replace('\\', "/"));
+    let normalized_href = normalize_relative_href(href_without_fragment(nav_href).replace('\\', "/"));
     if normalized_href.is_empty() {
         return Ok(Vec::new());
     }
@@ -1043,7 +1043,7 @@ fn read_ncx_search_nav_items(
     opf_dir: &str,
     ncx_href: &str,
 ) -> Result<Vec<SearchTextNavItem>, String> {
-    let normalized_href = normalize_zip_path(href_without_fragment(ncx_href).replace('\\', "/"));
+    let normalized_href = normalize_relative_href(href_without_fragment(ncx_href).replace('\\', "/"));
     if normalized_href.is_empty() {
         return Ok(Vec::new());
     }
@@ -1109,7 +1109,7 @@ fn collect_ncx_search_nav_items(
 }
 
 fn normalize_nav_href(base_href: &str, href: &str) -> String {
-    normalize_zip_path(join_zip_path(
+    normalize_relative_href(join_zip_path(
         base_href,
         &href_without_fragment(href).replace('\\', "/"),
     ))

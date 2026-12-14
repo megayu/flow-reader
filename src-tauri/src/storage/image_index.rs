@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::publication::{join_zip_path, normalize_zip_path, parent_zip_path, percent_decode_path};
+use super::publication::{join_zip_path, normalize_relative_href, parent_zip_path, percent_decode_path};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -388,7 +388,7 @@ fn resolve_image_src(section_href: &str, src: &str) -> String {
         return src.to_string();
     }
     let path = src.split(['?', '#']).next().unwrap_or(src).replace('\\', "/");
-    normalize_zip_path(join_zip_path(parent_zip_path(section_href), &path))
+    normalize_relative_href(join_zip_path(parent_zip_path(section_href), &path))
 }
 
 fn mark_duplicate(image: &mut ImageIndexEntry) {

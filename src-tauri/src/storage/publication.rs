@@ -162,10 +162,20 @@ pub(super) fn join_zip_path(parent: &str, child: &str) -> String {
 }
 
 pub(super) fn normalize_zip_path(path: String) -> String {
+    normalize_segments(&path, false)
+}
+
+// An OPF-relative href can refer to siblings of the package directory.
+pub(super) fn normalize_relative_href(path: String) -> String {
+    normalize_segments(&path, true)
+}
+
+fn normalize_segments(path: &str, relative: bool) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {
             "" | "." => {}
+            ".." if relative && parts.last().is_none_or(|part| *part == "..") => parts.push(part),
             ".." => {
                 parts.pop();
             }

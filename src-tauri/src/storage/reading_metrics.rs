@@ -10,7 +10,7 @@ use super::{
     model::{BookReaderSourceMode, ReadingMetrics, ReadingMetricsSection},
     publication::{
         ArchivePublicationSource, PublicationSource, UnpackedPublicationSource, href_without_fragment, join_zip_path,
-        normalize_zip_path, parent_zip_path, read_package_document,
+        normalize_relative_href, normalize_zip_path, parent_zip_path, read_package_document,
     },
 };
 
@@ -85,7 +85,7 @@ fn parse_spine_lengths(
         let Some(href) = itemref.attribute("idref").and_then(|idref| manifest.get(idref)) else {
             continue;
         };
-        let normalized_href = normalize_zip_path(href_without_fragment(href).replace('\\', "/"));
+        let normalized_href = normalize_relative_href(href_without_fragment(href).replace('\\', "/"));
         if normalized_href.is_empty() {
             continue;
         }
