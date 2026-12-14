@@ -2042,38 +2042,7 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       next = this.views.last()!.section.next()
     }
 
-    if (next) {
-      this.clear()
-      // The new section may have a different writing-mode from the old section. Thus, we need to update layout.
-      this.updateLayout()
-
-      let forceRight = false
-      if (
-        this.layout.name === 'pre-paginated' &&
-        this.layout.divisor === 2 &&
-        next.properties.includes('page-spread-right')
-      ) {
-        forceRight = true
-      }
-
-      return this.append(next, forceRight)
-        .then(
-          function (this: DefaultViewManager) {
-            return this.handleNextPrePaginated(forceRight, next!, this.append)
-          }.bind(this),
-          (err) => {
-            return err
-          },
-        )
-        .then(
-          function (this: DefaultViewManager) {
-            if (!this.isPaginated && this.settings.axis === 'horizontal') {
-              this.scrollHorizontalToReadingBoundary(false, true)
-            }
-            this.views.show()
-          }.bind(this),
-        )
-    }
+    if (next) return this.turnSection(next, false)
   }
 
   prev() {
@@ -2153,68 +2122,38 @@ class DefaultViewManager extends EventEmitter<ManagerEvents> {
       prev = this.views.first()!.section.prev()
     }
 
-    if (prev) {
-      this.clear()
-      // The new section may have a different writing-mode from the old section. Thus, we need to update layout.
-      this.updateLayout()
+    if (prev) return this.turnSection(prev, true)
+  }
 
-      let forceRight = false
-      if (
-        this.layout.name === 'pre-paginated' &&
-        this.layout.divisor === 2 &&
-        typeof prev.prev() !== 'object'
-      ) {
-        forceRight = true
-      }
-
-      return this.prepend(prev, forceRight)
-        .then(
-          function (this: DefaultViewManager) {
-            var left
-            if (
-              this.layout.name === 'pre-paginated' &&
-              this.layout.divisor > 1
-            ) {
-              left = prev!.prev()
-              if (left) {
-                return this.prepend(left)
-              }
-            }
-          }.bind(this),
-          (err) => {
-            return err
-          },
-        )
-        .then(
-          function (this: DefaultViewManager) {
-            if (this.isPaginated && this.settings.axis === 'horizontal') {
-              if (this.settings.direction === 'rtl') {
-                if (this.settings.rtlScrollType === 'default') {
-                  this.scrollTo(0, 0, true)
-                } else {
-                  this.scrollTo(
-                    this.container.scrollWidth * -1 + this.layout.delta,
-                    0,
-                    true,
-                  )
-                }
-              } else {
-                this.scrollTo(
-                  this.container.scrollWidth - this.layout.delta,
-                  0,
-                  true,
-                )
-              }
-            } else if (
-              !this.isPaginated &&
-              this.settings.axis === 'horizontal'
-            ) {
-              this.scrollHorizontalToReadingBoundary(true, true)
-            }
-            this.views.show()
-          }.bind(this),
-        )
+  private async turnSection(section: Section, backward: boolean) {
+    await this.replaceSingleView(section)
+    if (!this.isPaginated && this.settings.axis === 'horizontal') {
+      this.scrollHorizontalToReadingBoundary(backward, true)
+    } else if (backward && this.isPaginated && this.settings.axis === 'horizontal') {
+      const distance = this.container.scrollWidth - this.layout.delta
+      const rtl = this.settings.direction === 'rtl'
+      this.scrollTo(rtl ? (this.settings.rtlScrollType === 'default' ? 0 : -distance) : distance, 0, true)
     }
+    this.views.show()
+  }
+
+  private async replaceSingleView(section: Section) {
+    const views = this.views
+    const previous = views.all().slice()
+    const view = this.createView(section)
+    // Mount in place so a failed load leaves the last committed iframe intact.
+    view.element.style.position = 'absolute'
+    views.append(view)
+    await this.displayNewView(view)
+    if (this.destroyed || this.views !== views || views.indexOf(view) < 0) {
+      throw new Error('View was removed during display')
+    }
+    for (const old of previous) views.remove(old)
+    view.element.style.position = 'relative'
+    this.resetReflowablePageState(false)
+    this.updateLayout()
+    this.scrollTo(0, 0, true)
+    return view
   }
 
   current() {

@@ -1678,6 +1678,7 @@ class IframeView extends EventEmitter<ViewEvents> {
     className = 'flow-epub-hl',
     styles: AnnotationStyles = {},
     resolvedRange?: Range | null,
+    key = cfiRange,
   ) {
     if (!this.contents) {
       return
@@ -1696,7 +1697,7 @@ class IframeView extends EventEmitter<ViewEvents> {
     this.ensureAnnotationPane()
 
     let mark = new Highlight(range!, className, data, attributes)
-    return this.registerMark(this.highlights, cfiRange, mark, cb)
+    return this.registerMark(this.highlights, cfiRange, mark, cb, key)
   }
 
   underline(
@@ -1740,14 +1741,16 @@ class IframeView extends EventEmitter<ViewEvents> {
     cfiRange: string,
     mark: Highlight,
     cb?: AnnotationCallback,
+    key = cfiRange,
   ) {
+    this.unregisterMark(marks, key)
     let data = mark.data
     let emitter = () => {
       this.emit(EVENTS.VIEWS.MARK_CLICKED, cfiRange, data)
     }
     let h = this.pane!.addMark(mark)
     let listeners = [emitter, cb]
-    marks[cfiRange] = { mark: h, element: h.element, listeners }
+    marks[key] = { mark: h, element: h.element, listeners }
 
     h.element!.setAttribute('ref', h.className!)
     this.applyMarkCursor(h, h.attributes.cursor)

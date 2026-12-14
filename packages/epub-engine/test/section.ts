@@ -17,6 +17,29 @@ async function loadFixtureSection() {
   return { book, section }
 }
 
+it('renders only the fully prepared document during a concurrent section load', async () => {
+  const book = ePub(fixtureUrl)
+  try {
+    await book.ready
+    const section = book.section('chapter.xhtml')!
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    section.hooks.content.register(async (doc) => {
+      started.resolve()
+      await resume.promise
+      doc.body.dataset.prepared = 'yes'
+    })
+    const loading = section.load()
+    await started.promise
+    const output = section.render()
+    resume.resolve()
+    await loading
+    assert.include(await output, 'data-prepared="yes"')
+  } finally {
+    book.destroy()
+  }
+})
+
 describe('Section search', function () {
   it('resolves ordered cross-node matches with literal whitespace', async function () {
     const { book, section } = await loadFixtureSection()

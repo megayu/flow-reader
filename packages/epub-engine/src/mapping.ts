@@ -212,10 +212,32 @@ class Mapping {
 
   private findTextRange(node: Node, start: number, end: number, edge: 'start' | 'end') {
     const range = node.ownerDocument!.createRange()
-    const text = node.nodeType === Node.TEXT_NODE ? (node.textContent || '').trim() : ''
+    const text = node.nodeType === Node.TEXT_NODE ? node.textContent || '' : ''
     const firstEnd = text.indexOf(' ')
     if (firstEnd === -1) {
       range.selectNodeContents(node)
+      if (text.length < 2) return range
+      // One unbroken text node may span many pages. Locate the boundary in
+      // original UTF-16 offsets, using a non-collapsed range on both engines.
+      const rtl = this.horizontal && this.direction === 'rtl'
+      const boundary = (edge === 'start') !== rtl ? start : end
+      const bounds = range.getBoundingClientRect()
+      const min = this.horizontal ? bounds.left : bounds.top
+      const max = this.horizontal ? bounds.right : bounds.bottom
+      if (min >= boundary || max <= boundary) return range
+      let lo = 0
+      let hi = text.length
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        range.setStart(node, mid)
+        range.setEnd(node, mid + 1)
+        const box = range.getBoundingClientRect()
+        const center = this.horizontal ? (box.left + box.right) / 2 : (box.top + box.bottom) / 2
+        if (rtl ? center > boundary : center < boundary) lo = mid + 1
+        else hi = mid
+      }
+      range.setStart(node, lo)
+      range.collapse(true)
       return range
     }
 

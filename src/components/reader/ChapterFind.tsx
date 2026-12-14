@@ -166,8 +166,8 @@ export const ChapterFindHighlights: React.FC<ChapterFindHighlightsProps> = ({ ac
         try {
           annotations.highlight(
             match.cfi,
+            { layer: 'chapter' },
             undefined,
-            () => {},
             undefined,
             {
               fill: 'rgba(234, 179, 8, 0.3)',
@@ -186,7 +186,7 @@ export const ChapterFindHighlights: React.FC<ChapterFindHighlightsProps> = ({ ac
       annotations.batch(() => {
         installed.forEach((cfi) => {
           try {
-            annotations.remove(cfi, 'highlight')
+            annotations.remove(cfi, 'highlight', 'chapter')
           } catch (_error) {
             // ignore removed views
           }
@@ -199,10 +199,10 @@ export const ChapterFindHighlights: React.FC<ChapterFindHighlightsProps> = ({ ac
     const annotations = rendition?.annotations
     if (!active || !find.open || !annotations) return
     if (previousActive.current) {
-      annotations.updateHighlightStyles(previousActive.current, { fill: 'rgba(234, 179, 8, 0.3)' })
+      annotations.updateHighlightStyles(previousActive.current, { fill: 'rgba(234, 179, 8, 0.3)' }, false, 'chapter')
     }
     if (activeCfi) {
-      annotations.updateHighlightStyles(activeCfi, { fill: 'rgba(59, 130, 246, 0.46)' }, true)
+      annotations.updateHighlightStyles(activeCfi, { fill: 'rgba(59, 130, 246, 0.46)' }, true, 'chapter')
     }
     previousActive.current = activeCfi
   }, [active, activeCfi, find.open, find.results, rendition?.annotations, viewVersion])

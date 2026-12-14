@@ -56,7 +56,7 @@ const FindMatches: React.FC<FindMatchProps> = ({ active, tab }) => {
     rendition?.annotations.batch(() => {
       matches.forEach((m) => {
         try {
-          rendition.annotations.highlight(m.cfi, undefined, () => {}, undefined, {
+          rendition.annotations.highlight(m.cfi, { layer: 'search' }, undefined, undefined, {
             // tailwind yellow-500
             fill: 'rgba(234, 179, 8, 0.3)',
             'fill-opacity': 'unset',
@@ -71,7 +71,7 @@ const FindMatches: React.FC<FindMatchProps> = ({ active, tab }) => {
       rendition?.annotations.batch(() => {
         matches.forEach((m) => {
           try {
-            rendition.annotations.remove(m.cfi, 'highlight')
+            rendition.annotations.remove(m.cfi, 'highlight', 'search')
           } catch (_error) {
             // ignore removed views
           }

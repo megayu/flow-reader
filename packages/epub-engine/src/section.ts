@@ -22,7 +22,6 @@ export interface SectionHooks {
 }
 
 import EpubCFI from './epubcfi'
-import { defer } from './utils/core'
 import Hook from './utils/hook'
 import { replaceBase } from './utils/replacements'
 import Request from './utils/request'
@@ -223,53 +222,33 @@ class Section {
     this.output = undefined!
   }
 
-  /**
-   * Load the section from its url
-   * @param  {method} [_request] a request method to use for loading
-   * @return {document} a promise with the xml document
-   */
-  load(_request?: SectionRequest) {
-    var request = _request || this.request || Request
-    var loading = new defer<Element>()
-    var loaded = loading.promise
+  private pending?: Promise<Element>
 
-    if (this.contents) {
-      loading.resolve(this.contents!)
-    } else if (isBitmapMediaType(this.type)) {
-      this.document = createBitmapDocument(this.url)
-      this.contents = this.document.documentElement
+  load(request: SectionRequest = this.request || Request): Promise<Element> {
+    if (this.contents) return Promise.resolve(this.contents)
+    if (this.pending) return this.pending
 
-      this.hooks.content
-        .trigger(this.document, this)
-        .then(() => loading.resolve(this.contents!))
-        .catch((error) => loading.reject(error))
-    } else {
-      request(this.url, requestType(this.type))
-        .then(
-          function (this: Section, xml: unknown) {
-            // var directory = new Url(this.url).directory;
+    // Only a fully prepared document may be used for rendering or search.
+    const pending = this.prepareDocument(request).then((doc) => {
+      if (this.pending !== pending) throw new Error('Section load invalidated')
+      this.document = doc
+      this.contents = doc.documentElement
+      return this.contents
+    }).finally(() => {
+      if (this.pending === pending) this.pending = undefined
+    })
+    this.pending = pending
+    return pending
+  }
 
-            this.document = xml as Document
-            this.contents = (xml as Document).documentElement
-
-            if (this.type === 'image/svg+xml') {
-              preserveSvgXmlStylesheets(this.document, this.contents)
-            }
-
-            return this.hooks.content.trigger(this.document, this)
-          }.bind(this),
-        )
-        .then(
-          function (this: Section) {
-            loading.resolve(this.contents!)
-          }.bind(this),
-        )
-        .catch(function (error) {
-          loading.reject(error)
-        })
-    }
-
-    return loaded
+  private async prepareDocument(request: SectionRequest) {
+    const doc = isBitmapMediaType(this.type)
+      ? createBitmapDocument(this.url)
+      : await request(this.url, requestType(this.type)) as Document
+    if (!this.hooks) throw new Error('Section closed')
+    if (this.type === 'image/svg+xml') preserveSvgXmlStylesheets(doc, doc.documentElement)
+    await this.hooks.content.trigger(doc, this)
+    return doc
   }
 
   /**
@@ -371,6 +350,7 @@ class Section {
 
   /** Reload serialized inputs on the next render while retaining the active document. */
   invalidateRender() {
+    this.pending = undefined
     this.contents = undefined!
     this.output = undefined!
   }
