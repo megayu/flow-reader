@@ -1195,6 +1195,13 @@ fn referenced_text_import_materializes_on_epub_export() {
     .unwrap_err();
     assert!(txt_error.contains("referenced TXT"));
 
+    let container = book_dir.join(UNPACKED_DIR).join("META-INF");
+    fs::create_dir_all(&container).unwrap();
+    fs::write(
+        container.join("container.xml"),
+        r#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
+    )
+    .unwrap();
     let output = root.join("referenced.epub");
     let exported = export_book_impl(&storage, book.id.clone(), BookExportFormat::Epub, output.clone())
         .unwrap()

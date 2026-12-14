@@ -1562,7 +1562,7 @@ pub(super) fn update_book_impl(
     let cover = create_text_cover_input(metadata, Path::new(&name).file_stem().and_then(|name| name.to_str()));
     if format == BookSourceFormat::Txt
         && let Some(cover) = &cover
-        && let Err(error) = write_text_cover_to_unpacked(storage, &id, cover)
+        && let Err(error) = write_text_cover_to_unpacked(&storage.book_dir(&id).join(UNPACKED_DIR), cover)
     {
         eprintln!("Failed to update the generated publication cover for {id}: {error}");
     }

@@ -287,7 +287,7 @@ pub(super) fn export_book_impl(
             return Err("Book source is unavailable".to_string());
         }
     } else if initial.source_format == BookSourceFormat::Txt {
-        if !unpacked.exists() {
+        if find_unpacked_opf_path(&unpacked).is_err() {
             materialize_library_text_publication(storage, &initial)?;
         }
         write_epub_from_unpacked_dir(&unpacked, &output_path, Some(TXT_EPUB_DEFLATE_LEVEL))?;

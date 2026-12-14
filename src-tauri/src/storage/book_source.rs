@@ -39,34 +39,25 @@ fn ensure_book_package_path_with(
         return Ok(opf_path);
     }
 
-    let key = book_materialize_task_key(book);
-    let storage = storage.clone();
-    let book = book.clone();
-    let diagnostics_storage = storage.clone();
-    let diagnostics_book_id = book.id.clone();
-    let task_runner = tasks.clone();
-    // Acquire the book before joining materialization work: callers can already own
-    // this reentrant lock, and must not wait for a task that is waiting for them.
+    // The second check runs under the per-book lock, including for reentrant callers.
     let result = tasks.run_book_exclusive(&book.id, TaskPriority::Foreground, || {
-        if !book_content_still_current(&storage, &book)? {
+        if !book_content_still_current(storage, book)? {
             return Err("Unpacked package is stale".to_string());
         }
         if let Ok(path) = find_unpacked_opf_path(&storage.book_dir(&book.id).join(UNPACKED_DIR)) {
             return Ok(path);
         }
-        task_runner.get_or_run(key, TaskPriority::Foreground, || {
-            task_runner.run_io_observed(storage.root(), book.size, TaskPriority::Foreground, || {
-                materialize(&storage, &book)
-            })
+        tasks.run_io_observed(storage.root(), book.size, TaskPriority::Foreground, || {
+            materialize(storage, book)
         })
     });
     if result.is_ok() {
         let mut fields = vec![
-            ("book", diagnostics_book_id),
+            ("book", book.id.clone()),
             ("cache", "miss".to_string()),
             (
                 "search_memory_caches",
-                diagnostics_storage.search_text_memory_cache_len().to_string(),
+                storage.search_text_memory_cache_len().to_string(),
             ),
         ];
         fields.extend(tasks.diagnostic_fields());
@@ -235,7 +226,7 @@ pub(super) fn switch_book_content_mode_impl(
             enable(false)?
         } else {
             tasks.run_io_observed(storage.root(), book.size, TaskPriority::Foreground, || {
-                with_unpacked_epub(storage, &book, materialize_epub_package, |_, repaired| enable(repaired))
+                with_unpacked_package(storage, &book, materialize_epub_package, |_, repaired| enable(repaired))
             })?
         };
         storage.release_archive_resource(&id);
@@ -505,12 +496,12 @@ pub(super) fn get_book_reader_source_impl(
     })
 }
 
-fn publish_unpacked_book_package_with(
+pub(super) fn publish_unpacked_book_package_with(
     storage: &AppStorage,
     book: &StoredBook,
     materialize: impl FnOnce(&Path, &Path) -> Result<bool, String>,
 ) -> Result<PathBuf, String> {
-    with_unpacked_epub(storage, book, materialize, |path, changed| {
+    with_unpacked_package(storage, book, materialize, |path, changed| {
         if changed {
             mark_library_book_content_updated(storage, &book.id)?;
         }
@@ -518,7 +509,7 @@ fn publish_unpacked_book_package_with(
     })
 }
 
-fn with_unpacked_epub<T>(
+fn with_unpacked_package<T>(
     storage: &AppStorage,
     book: &StoredBook,
     materialize: impl FnOnce(&Path, &Path) -> Result<bool, String>,
@@ -553,13 +544,6 @@ fn with_unpacked_epub<T>(
         eprintln!("Failed to remove {}: {error}", temp_dir.display());
     }
     result
-}
-
-fn book_materialize_task_key(book: &StoredBook) -> TaskKey {
-    TaskKey::new(
-        TaskKind::BookMaterialize,
-        format!("{}:{}:{}", book.id, book.source_revision, book.revision),
-    )
 }
 
 fn unpack_temp_dir(unpacked_dir: &Path) -> PathBuf {

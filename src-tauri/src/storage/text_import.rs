@@ -1332,8 +1332,7 @@ fn run_text_prepare<T: Clone + Send + Sync + 'static>(
 }
 
 fn materialize_text_publication(
-    storage: &AppStorage,
-    id: &str,
+    unpacked_dir: &Path,
     prepared: &PreparedTextImport,
     metadata: &Value,
     rules: Option<&TextImportRulesInput>,
@@ -1343,11 +1342,6 @@ fn materialize_text_publication(
     let creator = metadata.get("creator").and_then(Value::as_str).unwrap_or_default();
     let document = parse_text_import_document(&prepared.decoded.text, title, rules);
     let language = text_language_from_encoding(&prepared.decoded.encoding);
-    let unpacked_dir = storage.book_dir(id).join(UNPACKED_DIR);
-    if unpacked_dir.exists() {
-        fs::remove_dir_all(&unpacked_dir).map_err(|error| error.to_string())?;
-    }
-
     let meta_inf = unpacked_dir.join("META-INF");
     let oebps = unpacked_dir.join("OEBPS");
     let images_dir = oebps.join("Images");
@@ -1376,7 +1370,7 @@ fn materialize_text_publication(
             .map_err(|error| error.to_string())?;
     }
     if let Some(cover) = cover {
-        write_text_cover_to_unpacked(storage, id, cover)?;
+        write_text_cover_to_unpacked(unpacked_dir, cover)?;
     }
 
     let mut volume_number = None;
@@ -1399,28 +1393,26 @@ fn materialize_text_publication(
 }
 
 pub(super) fn materialize_library_text_publication(storage: &AppStorage, book: &StoredBook) -> Result<PathBuf, String> {
-    let source_path = available_book_source_path(storage, book)?;
-    let encoding = source_encoding_id_from_metadata(&book.metadata);
-    let rules = Some(storage.text_import_rules()?);
-    let key = text_import_prepared_key(&source_path, encoding.as_deref(), rules.as_ref())?;
-    let prepared = prepare_text_import_entry(&source_path, encoding.as_deref(), rules.as_ref(), key, false)?;
-    let cover = fs::read(storage.book_dir(&book.id).join("cover.svg"))
-        .ok()
-        .filter(|data| !data.is_empty())
-        .map(|data| CoverInput {
-            mime_type: "image/svg+xml".to_string(),
-            extension: "svg".to_string(),
-            data,
-        })
-        .or_else(|| create_text_cover_input(&book.metadata, None));
-    materialize_text_publication(
-        storage,
-        &book.id,
-        &prepared,
-        &book.metadata,
-        rules.as_ref(),
-        cover.as_ref(),
-    )
+    if book.revision > book.source_revision && storage.book_dir(&book.id).join(UNPACKED_DIR).exists() {
+        return Err("Edited TXT package is incomplete".to_string());
+    }
+    publish_unpacked_book_package_with(storage, book, |source_path, unpacked_dir| {
+        let encoding = source_encoding_id_from_metadata(&book.metadata);
+        let rules = Some(storage.text_import_rules()?);
+        let key = text_import_prepared_key(source_path, encoding.as_deref(), rules.as_ref())?;
+        let prepared = prepare_text_import_entry(source_path, encoding.as_deref(), rules.as_ref(), key, false)?;
+        let cover = fs::read(storage.book_dir(&book.id).join("cover.svg"))
+            .ok()
+            .filter(|data| !data.is_empty())
+            .map(|data| CoverInput {
+                mime_type: "image/svg+xml".to_string(),
+                extension: "svg".to_string(),
+                data,
+            })
+            .or_else(|| create_text_cover_input(&book.metadata, None));
+        materialize_text_publication(unpacked_dir, &prepared, &book.metadata, rules.as_ref(), cover.as_ref())?;
+        Ok(false)
+    })
 }
 
 pub(super) fn text_import_css() -> &'static str {
@@ -1755,12 +1747,11 @@ pub(super) fn text_content_opf(document: &TextImportDocument, creator: &str, lan
     )
 }
 
-pub(super) fn write_text_cover_to_unpacked(storage: &AppStorage, id: &str, cover: &CoverInput) -> Result<(), String> {
+pub(super) fn write_text_cover_to_unpacked(unpacked_dir: &Path, cover: &CoverInput) -> Result<(), String> {
     if cover.mime_type != "image/svg+xml" || cover.data.is_empty() {
         return Ok(());
     }
 
-    let unpacked_dir = storage.book_dir(id).join(UNPACKED_DIR);
     if !unpacked_dir.exists() {
         return Ok(());
     }
@@ -1990,7 +1981,13 @@ fn import_text_path_locked(
                         .map_err(|error| error.to_string())?;
                 }
                 if *materialize {
-                    materialize_text_publication(storage, &id, document, &effective_metadata, rules, cover.as_ref())?;
+                    materialize_text_publication(
+                        &storage.book_dir(&id).join(UNPACKED_DIR),
+                        document,
+                        &effective_metadata,
+                        rules,
+                        cover.as_ref(),
+                    )?;
                 }
             }
             write_cover(storage, &id, cover)?;

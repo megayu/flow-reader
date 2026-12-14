@@ -41,7 +41,6 @@ impl TaskKey {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum TaskKind {
     SearchIndex,
-    BookMaterialize,
     TxtPreview,
     TxtManaged,
     TxtReference,
@@ -52,7 +51,6 @@ impl TaskKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::SearchIndex => "search-index",
-            Self::BookMaterialize => "book-materialize",
             Self::TxtPreview => "txt-preview",
             Self::TxtManaged => "txt-managed",
             Self::TxtReference => "txt-reference",

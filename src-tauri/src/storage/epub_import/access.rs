@@ -227,5 +227,9 @@ pub(in crate::storage) fn find_unpacked_opf_path(unpacked_dir: &Path) -> Result<
         return Err("EPUB container has invalid rootfile".to_string());
     }
 
-    Ok(unpacked_dir.join(normalized))
+    let path = unpacked_dir.join(normalized);
+    if !path.is_file() {
+        return Err("EPUB package document is missing".to_string());
+    }
+    Ok(path)
 }
