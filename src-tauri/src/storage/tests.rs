@@ -3286,6 +3286,8 @@ fn txt_entity_edits_preserve_source_positions_and_rendered_text() {
     let source_path = root.join("source.txt");
     for (encoding, raw) in [
         ("utf-8", "A👀Z"),
+        ("utf-16le", "A👀Z"),
+        ("utf-16be", "A👀Z"),
         ("utf-8", "A&#x1F440;Z"),
         ("utf-8", "A&#128064;Z"),
         ("gb18030", "A👀Z"),
@@ -3334,7 +3336,6 @@ fn txt_entity_edits_preserve_source_positions_and_rendered_text() {
             super::editing::write_source_text_update(&source_path, &update).unwrap();
             let bytes = fs::read(&source_path).unwrap();
             let updated_source = decode_text_bytes(&bytes, Some(encoding)).text;
-            let updated_source = updated_source.trim_start_matches('\u{feff}');
             let updated_raw = updated_source
                 .strip_prefix(prefix)
                 .unwrap()

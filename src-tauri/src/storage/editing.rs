@@ -386,16 +386,6 @@ struct SourceTextLine {
     offset: u64,
 }
 
-fn source_bom_len(bytes: &[u8]) -> usize {
-    if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
-        3
-    } else if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
-        2
-    } else {
-        0
-    }
-}
-
 fn streaming_source_encoding(metadata: &Value) -> Result<String, String> {
     source_encoding_id_from_metadata(metadata).ok_or_else(|| "TXT_SOURCE_ENCODING_MISSING".to_string())
 }
@@ -452,8 +442,12 @@ fn strip_encoded_line_end<'a>(bytes: &'a [u8], encoding: &str) -> &'a [u8] {
 
 fn decode_source_line(bytes: &[u8], encoding: &str, first_line: bool) -> Result<Option<SourceTextLine>, String> {
     let line_end = strip_encoded_line_end(bytes, encoding);
-    let bom_len = if first_line { source_bom_len(line_end) } else { 0 };
-    let decoded = decode_text_bytes(&line_end[bom_len..], Some(encoding)).text;
+    let (_, _, codec) =
+        super::text_import::text_encoding_by_id(encoding).ok_or_else(|| "TXT_SOURCE_ENCODING_MISSING".to_string())?;
+    let bom_len = encoding_rs::Encoding::for_bom(line_end)
+        .filter(|(bom, _)| first_line && *bom == codec)
+        .map_or(0, |(_, len)| len);
+    let (decoded, _) = codec.decode_without_bom_handling(&line_end[bom_len..]);
     let trimmed_start = decoded.len() - decoded.trim_start().len();
     let trimmed_end = decoded.trim_end().len();
     if trimmed_start >= trimmed_end {

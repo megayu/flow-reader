@@ -252,9 +252,11 @@ pub(super) fn text_import_encoding_options() -> Vec<TextImportEncodingOption> {
     .collect()
 }
 
-fn text_encoding_by_id(id: &str) -> Option<(&'static str, &'static str, &'static Encoding)> {
+pub(super) fn text_encoding_by_id(id: &str) -> Option<(&'static str, &'static str, &'static Encoding)> {
     match id {
         "utf-8" => Some(("utf-8", "UTF-8", UTF_8)),
+        "utf-16le" => Some(("utf-16le", "UTF-16LE", UTF_16LE)),
+        "utf-16be" => Some(("utf-16be", "UTF-16BE", UTF_16BE)),
         "gb18030" => Some(("gb18030", "GB18030", GB18030)),
         "big5" => Some(("big5", "Big5", BIG5)),
         "shift_jis" => Some(("shift_jis", "Shift_JIS", SHIFT_JIS)),
@@ -305,9 +307,9 @@ pub(super) fn decode_text_bytes(bytes: &[u8], encoding: Option<&str>) -> Decoded
     if let Some(encoding) = encoding.filter(|encoding| *encoding != "auto")
         && let Some((id, label, encoding)) = text_encoding_by_id(encoding)
     {
-        let (text, had_errors) = decode_with_encoding(bytes, encoding);
+        let (text, had_errors) = encoding.decode_with_bom_removal(bytes);
         return DecodedText {
-            text,
+            text: text.into_owned(),
             encoding: id.to_string(),
             encoding_label: label.to_string(),
             confidence: if had_errors {
