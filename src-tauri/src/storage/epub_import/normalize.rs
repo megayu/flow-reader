@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use super::*;
 use crate::storage::publication::{
@@ -196,14 +196,15 @@ pub(in crate::storage) fn normalize_unpacked_epub_structure(unpacked_dir: &Path)
     let updated_opf = rewrite_current_package_link_values(&updated_opf, &opf_parent, &split_sections);
     roxmltree::Document::parse(&updated_opf).map_err(|error| format!("Invalid split EPUB package: {error}"))?;
 
+    let targets = split_link_targets(&split_sections);
     rewrite_current_package_html_links(unpacked_dir, &split_sections)?;
     if let Some((nav_path, nav_xml, nav_parent, _)) = nav_context {
-        let updated_nav = rewrite_navigation_link_values(&nav_xml, &nav_parent, &split_sections);
-        fs::write(nav_path, updated_nav).map_err(|error| error.to_string())?;
+        let updated_nav = rewrite_split_links(&nav_xml, &nav_parent, &targets);
+        fs::write(nav_path, updated_nav.as_bytes()).map_err(|error| error.to_string())?;
     }
     if let Some((ncx_file_path, ncx_xml, ncx_parent)) = ncx_context {
-        let updated_ncx = rewrite_navigation_link_values(&ncx_xml, &ncx_parent, &split_sections);
-        fs::write(ncx_file_path, updated_ncx).map_err(|error| error.to_string())?;
+        let updated_ncx = rewrite_split_links(&ncx_xml, &ncx_parent, &targets);
+        fs::write(ncx_file_path, updated_ncx.as_bytes()).map_err(|error| error.to_string())?;
     }
     fs::write(&opf_path, updated_opf).map_err(|error| error.to_string())?;
 
@@ -213,7 +214,13 @@ pub(in crate::storage) fn normalize_unpacked_epub_structure(unpacked_dir: &Path)
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
-            fs::write(path, item.content.as_bytes()).map_err(|error| error.to_string())?;
+            // Only now are the destinations in other split chapters known.
+            let content = if split_sections.len() > 1 {
+                rewrite_split_links(&item.content, parent_zip_path(&item.abs_path), &targets)
+            } else {
+                Cow::Borrowed(item.content.as_str())
+            };
+            fs::write(path, content.as_bytes()).map_err(|error| error.to_string())?;
         }
         if split.original_file_path.exists() {
             fs::remove_file(&split.original_file_path).map_err(|error| error.to_string())?;
@@ -1279,46 +1286,51 @@ pub(super) fn rewrite_current_package_link_values(
     replace_quoted_values_by_lookup(text, &replacements)
 }
 
-fn rewrite_navigation_link_values(text: &str, parent: &str, splits: &[SplitSection]) -> String {
-    static LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?is)\b(?:href|src)\s*=\s*['"]([^'"]+)['"]"#).expect("valid navigation link regex")
-    });
-    // Navigation links resolve against their own document, never a basename alias.
+fn split_link_targets(splits: &[SplitSection]) -> HashMap<String, &str> {
     let mut targets = HashMap::new();
     for split in splits {
         let original = percent_decode_zip_path(&split.original_abs_path);
         if let Some(first) = split.split_items.first() {
-            targets.insert(original.clone(), relative_zip_path(parent, &first.abs_path));
+            targets.insert(original.clone(), first.abs_path.as_str());
         }
         for (fragment, target) in &split.link_targets {
-            targets.insert(format!("{original}#{fragment}"), relative_zip_path(parent, target));
+            targets.insert(format!("{original}#{fragment}"), target.as_str());
         }
     }
-    let replacements = LINK_REGEX
-        .captures_iter(text)
-        .filter_map(|capture| {
-            let value = capture.get(1)?.as_str();
-            let (path, fragment) = split_href_fragment(value);
-            if path.is_empty() || path.starts_with("//") || is_absolute_url(&path) {
-                return None;
-            }
-            let path = percent_decode_zip_path(&normalize_zip_path(join_zip_path(parent, &path)));
-            let key = if fragment.is_empty() {
-                path
-            } else {
-                format!("{path}#{}", percent_decode_path(&fragment))
-            };
-            let target = targets.get(&key)?;
-            // Decode only for lookup; preserve the authored fragment's URL encoding.
-            let replacement = if fragment.is_empty() {
-                target.clone()
-            } else {
-                format!("{target}#{fragment}")
-            };
-            Some((value.to_string(), replacement))
-        })
-        .collect();
-    replace_quoted_values_by_lookup(text, &replacements)
+    targets
+}
+
+fn rewrite_split_links<'a>(text: &'a str, parent: &str, targets: &HashMap<String, &str>) -> Cow<'a, str> {
+    static LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?is)\s(?:xlink:)?(?:href|src)\s*=\s*['"]([^'"]+)['"]"#).expect("valid split link regex")
+    });
+    let mut updated = String::new();
+    let mut cursor = 0;
+    for capture in LINK_REGEX.captures_iter(text) {
+        let value = capture.get(1).unwrap();
+        let (path, fragment) = split_href_fragment(value.as_str());
+        if path.is_empty() || path.starts_with("//") || is_absolute_url(&path) {
+            continue;
+        }
+        // Resolve from the linking file. Different directories may contain the same filename.
+        let mut key = percent_decode_zip_path(&normalize_zip_path(join_zip_path(parent, &path)));
+        if !fragment.is_empty() {
+            key.push('#');
+            key.push_str(&percent_decode_path(&fragment));
+        }
+        let Some(target) = targets.get(&key) else {
+            continue;
+        };
+        updated.push_str(&text[cursor..value.start()]);
+        updated.push_str(&escape_xml_attr_local(&relative_zip_path(parent, target)));
+        // Only replace the path, preserving the author's fragment encoding.
+        cursor = value.start() + path.len();
+    }
+    if cursor == 0 {
+        return Cow::Borrowed(text);
+    }
+    updated.push_str(&text[cursor..]);
+    Cow::Owned(updated)
 }
 
 fn populate_current_package_link_replacements(

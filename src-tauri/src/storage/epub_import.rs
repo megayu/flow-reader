@@ -356,6 +356,46 @@ mod tests {
     }
 
     #[test]
+    fn normalize_preserves_cross_chapter_footnotes_when_both_chapters_split() {
+        let root = split_test_root("split-footnotes");
+        let base = root.join("OEBPS");
+        fs::create_dir(base.join("Notes")).unwrap();
+        fs::write(
+            base.join("content.opf"),
+            r#"<package><manifest>
+            <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+            <item id="main" href="Text/part.xhtml" media-type="application/xhtml+xml"/>
+            <item id="notes" href="Notes/part.xhtml" media-type="application/xhtml+xml"/>
+            </manifest><spine toc="ncx"><itemref idref="main"/><itemref idref="notes"/></spine></package>"#,
+        )
+        .unwrap();
+        let mut nav = String::from("<ncx><navMap>");
+        let filler = "x".repeat(EPUB_SECTION_SPLIT_MIN_BYTES as usize);
+        for (dir, id, href) in [
+            ("Text", "ref", "../Notes/part.xhtml#%6Eote"),
+            ("Notes", "note", "../Text/part.xhtml#ref"),
+        ] {
+            for anchor in ["start", "end"] {
+                nav.push_str(&format!(
+                    r#"<navPoint><content src="{dir}/part.xhtml#{anchor}"/></navPoint>"#
+                ));
+            }
+            fs::write(base.join(dir).join("part.xhtml"), format!(
+                r#"<html><body><h1 id="start">Start</h1><p>{filler}</p><h1 id="end">End</h1><p id="{id}"><a href="{href}">Link</a></p></body></html>"#
+            )).unwrap();
+        }
+        nav.push_str("</navMap></ncx>");
+        fs::write(base.join("toc.ncx"), nav).unwrap();
+
+        assert!(normalize_unpacked_epub_structure(&root).unwrap());
+        let main = fs::read_to_string(base.join("Text/part-flow-split-0002.xhtml")).unwrap();
+        let notes = fs::read_to_string(base.join("Notes/part-flow-split-0002.xhtml")).unwrap();
+        assert!(main.contains(r#"href="../Notes/part-flow-split-0002.xhtml#%6Eote""#));
+        assert!(notes.contains(r#"href="../Text/part-flow-split-0002.xhtml#ref""#));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn normalize_splits_two_anchor_oversized_section() {
         let root = split_test_root("split-two-anchors");
         write_split_fixture(&root, 2);
