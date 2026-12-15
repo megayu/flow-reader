@@ -829,13 +829,14 @@ fn cache_clear_preserves_working_content_without_relying_on_saved_edit_revisions
 }
 
 #[test]
-fn cache_clear_deletes_only_external_books_with_missing_sources() {
+fn cache_clear_preserves_annotated_external_books_with_missing_sources() {
     let root = temp_root("flow-reader-cache-missing");
     let books = [
         "missing-external",
         "existing-external",
         "missing-library",
         "open-external",
+        "annotated-external",
     ]
     .map(|id| {
         let mut book = test_library_book_with_id(id, BookSourceFormat::Epub);
@@ -846,9 +847,13 @@ fn cache_clear_deletes_only_external_books_with_missing_sources() {
         book
     });
     let storage = test_storage_with_books(&root, books.to_vec());
+    let note = json!({"text": "excerpt", "notes": "keep this note"});
     for book in &books {
-        fs::create_dir_all(storage.book_dir(&book.id)).unwrap();
-        fs::write(storage.book_dir(&book.id).join(STATE_FILE), b"reading state").unwrap();
+        let mut state = BookState::default();
+        if book.id == "annotated-external" {
+            state.annotations.push(note.clone());
+        }
+        storage.write_book_state(&book.id, &state).unwrap();
     }
     fs::write(&books[1].source_path, b"external source").unwrap();
     storage.mark_library_dirty();
@@ -859,16 +864,23 @@ fn cache_clear_deletes_only_external_books_with_missing_sources() {
     let remaining = storage.inner.state.lock().unwrap().library.books.clone();
     assert_eq!(
         remaining.iter().map(|book| book.id.as_str()).collect::<Vec<_>>(),
-        ["existing-external", "missing-library", "open-external"]
+        [
+            "existing-external",
+            "missing-library",
+            "open-external",
+            "annotated-external"
+        ]
     );
     assert!(!storage.book_dir("missing-external").exists());
     assert!(storage.book_dir("existing-external").join(STATE_FILE).exists());
     assert!(storage.book_dir("missing-library").join(STATE_FILE).exists());
     assert!(storage.book_dir("open-external").join(STATE_FILE).exists());
     assert!(books[1].source_path.exists());
-    let persisted: Library = read_json_or_default(&library_path(&root).unwrap()).unwrap();
-    assert_eq!(persisted.books.len(), 3);
-    assert!(persisted.books.iter().all(|book| book.id != "missing-external"));
+    let persisted = test_storage_from_disk(&root);
+    assert_eq!(persisted.lock_state().unwrap().library.books.len(), remaining.len());
+    let annotated = persisted.stored_book("annotated-external").unwrap();
+    assert_eq!(persisted.compose_book(&annotated).unwrap().annotations, [note]);
+    assert!(persisted.stored_book("missing-external").is_err());
     let _ = fs::remove_dir_all(root);
 }
 

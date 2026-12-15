@@ -144,9 +144,16 @@ pub(super) fn clear_book_caches_impl(
             if book.scope == BookScope::External && !open {
                 match fs::metadata(&book.source_path) {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        missing_external_ids.push(id);
-                        permits.push(permit);
-                        continue;
+                        // A moved source can be reopened by hash. Keep its highlights and notes,
+                        // including when unreadable state prevents us from ruling them out.
+                        if storage
+                            .read_book_state(&id)
+                            .is_ok_and(|state| state.annotations.is_empty())
+                        {
+                            missing_external_ids.push(id);
+                            permits.push(permit);
+                            continue;
+                        }
                     }
                     Err(error) => return Err(error.to_string()),
                     Ok(_) => {}
@@ -180,7 +187,8 @@ pub(super) fn clear_book_caches_impl(
                     }
                     restored.insert(id, (hash, size));
                 } else if book.scope == BookScope::External {
-                    cleanup_external_book_heavy_files(storage, &id)?;
+                    // The import lock keeps the checked scope stable throughout this batch.
+                    remove_external_book_heavy_files(&storage.book_dir(&id))?;
                 } else {
                     let unpacked = storage.book_dir(&id).join(UNPACKED_DIR);
                     if unpacked.exists() {
@@ -539,8 +547,10 @@ pub(super) fn delete_books_impl(storage: &AppStorage, tasks: &TaskService, ids: 
 
 pub(super) fn cleanup_external_book_heavy_files(storage: &AppStorage, id: &str) -> Result<(), String> {
     storage.ensure_external_book(id)?;
+    remove_external_book_heavy_files(&storage.book_dir(id))
+}
 
-    let dir = storage.book_dir(id);
+fn remove_external_book_heavy_files(dir: &Path) -> Result<(), String> {
     let book_path = dir.join(BOOK_FILE);
     if book_path.exists() {
         fs::remove_file(book_path).map_err(|error| error.to_string())?;
