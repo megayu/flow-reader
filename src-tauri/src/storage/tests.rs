@@ -4121,30 +4121,78 @@ fn editing_untitled_txt_does_not_treat_the_book_name_as_a_heading() {
     let dir = root.join("Text");
     fs::create_dir_all(&dir).unwrap();
     let source = root.join("source.txt");
-    let text = "repeat\nNotebook\nrepeat\n";
-    let document = parse_text_import_document(text, "Notebook", None);
-    fs::write(&source, text).unwrap();
-    fs::write(dir.join("part0001.xhtml"), text_section_xhtml(&document.sections[0])).unwrap();
+    for (text, section, old, expected) in [
+        ("repeat\nNotebook\nrepeat\n", 1, "repeat", "changed\nNotebook\nrepeat\n"),
+        ("Notebook", 1, "Notebook", "changed"),
+        ("Notebook\nNotebook\nbody", 1, "Notebook", "changed\nNotebook\nbody"),
+        (
+            "Notebook\n\nChapter 1\nbody",
+            2,
+            "body",
+            "Notebook\n\nChapter 1\nchanged",
+        ),
+    ] {
+        let document = parse_text_import_document(text, "Notebook", None);
+        fs::write(&source, text).unwrap();
+        for (index, part) in document.sections.iter().enumerate() {
+            fs::write(
+                dir.join(format!("part{:04}.xhtml", index + 1)),
+                text_section_xhtml(part),
+            )
+            .unwrap();
+        }
+        let target = BookTextReplaceTarget {
+            section_href: format!("Text/part{section:04}.xhtml"),
+            text_node_index: 0,
+            text_node_text: old.into(),
+            start_offset: 0,
+            end_offset: old.encode_utf16().count(),
+            paragraph_index: Some(0),
+        };
+        let update = super::editing::generated_txt_source_update_streaming(
+            &source,
+            &json!({"sourceEncodingId":"utf-8"}),
+            &dir,
+            &target,
+            old,
+            "changed",
+            None,
+        )
+        .unwrap();
+        super::editing::write_source_text_update(&source, &update).unwrap();
+        assert_eq!(fs::read_to_string(&source).unwrap(), expected);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn txt_edit_rejects_a_title_match_when_the_following_body_is_stale() {
+    let root = temp_root("txt-stale-title");
+    fs::create_dir_all(&root).unwrap();
+    let source = root.join("source.txt");
+    let document = parse_text_import_document("Notebook\nbody", "Notebook", None);
+    fs::write(root.join("part0001.xhtml"), text_section_xhtml(&document.sections[0])).unwrap();
     let target = BookTextReplaceTarget {
         section_href: "Text/part0001.xhtml".into(),
         text_node_index: 0,
-        text_node_text: "repeat".into(),
+        text_node_text: "Notebook".into(),
         start_offset: 0,
-        end_offset: 6,
+        end_offset: 8,
         paragraph_index: Some(0),
     };
-    let update = super::editing::generated_txt_source_update_streaming(
-        &source,
-        &json!({"sourceEncodingId":"utf-8"}),
-        &dir,
-        &target,
-        "repeat",
-        "changed",
-        None,
-    )
-    .unwrap();
-    super::editing::write_source_text_update(&source, &update).unwrap();
-    assert_eq!(fs::read_to_string(source).unwrap(), "changed\nNotebook\nrepeat\n");
+    for text in ["Notebook\nother", "Notebook\nNotebook\nbody", "Notebook"] {
+        fs::write(&source, text).unwrap();
+        let result = super::editing::generated_txt_source_update_streaming(
+            &source,
+            &json!({"sourceEncodingId":"utf-8"}),
+            &root,
+            &target,
+            "Notebook",
+            "changed",
+            None,
+        );
+        assert_eq!(result.err().as_deref(), Some("TEXT_REPLACE_NODE_STALE"));
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

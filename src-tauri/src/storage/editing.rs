@@ -581,19 +581,19 @@ pub(super) fn generated_txt_source_update_streaming(
     let mut bytes = Vec::new();
     let mut offset = 0u64;
     let stale = || TEXT_REPLACE_NODE_STALE_ERROR.to_string();
-    let mut next_line = || -> Result<SourceTextLine, String> {
+    let mut read_line = || -> Result<Option<SourceTextLine>, String> {
         loop {
             bytes.clear();
             let read =
                 read_until_encoded_newline(&mut reader, &encoding, &mut bytes).map_err(|error| error.to_string())?;
             if read == 0 {
-                return Err(stale());
+                return Ok(None);
             }
             let start = offset;
             offset += read as u64;
             if let Some(mut line) = decode_source_line(&bytes, &encoding, start == 0)? {
                 line.offset += start;
-                return Ok(line);
+                return Ok(Some(line));
             }
         }
     };
@@ -628,7 +628,7 @@ pub(super) fn generated_txt_source_update_streaming(
             .peekable();
         let (line, value) = match lookahead.take() {
             Some(pair) => pair,
-            None => candidate(next_line()?),
+            None => candidate(read_line()?.ok_or_else(stale)?),
         };
         // Legacy publications combined the volume and chapter in the title.
         let legacy_chapter = title.strip_prefix(&value).and_then(|s| s.strip_prefix(' '));
@@ -639,7 +639,7 @@ pub(super) fn generated_txt_source_update_streaming(
         {
             // A cleared chapter may have only a generated title. Do not consume the next chapter's body.
             lookahead = Some(if title == value {
-                let next = candidate(next_line()?);
+                let next = candidate(read_line()?.ok_or_else(stale)?);
                 if next.1 == value {
                     return Err(stale());
                 }
@@ -653,15 +653,37 @@ pub(super) fn generated_txt_source_update_streaming(
         let first_matches = paragraphs
             .peek()
             .is_some_and(|&(_, raw)| paragraph_chars(raw).eq(value.chars()));
-        let mut pending = if first_matches {
-            if title == value {
+        let mut pending = if first_matches && title == value {
+            // A source heading would add an extra title line. Defer the edit until
+            // the first distinct paragraph or section boundary confirms alignment.
+            let mut selected = None;
+            lookahead = Some((line, value));
+            for (paragraph_index, raw) in paragraphs.by_ref() {
+                let (body, text) = lookahead.take().ok_or_else(stale)?;
+                if !paragraph_chars(raw).eq(text.chars()) {
+                    return Err(stale());
+                }
+                if index == target_section_index && target.paragraph_index == Some(paragraph_index) {
+                    selected = Some(body);
+                }
+                if text != title {
+                    break;
+                }
+                lookahead = read_line()?.map(candidate);
+            }
+            if lookahead.as_ref().is_some_and(|(_, text)| text == title) {
                 return Err(stale());
             }
+            if let Some(line) = selected {
+                return source_update_for_streamed_line(line, old_text, new_text, &encoding, target);
+            }
+            None
+        } else if first_matches {
             Some(line)
         } else {
             if title != value {
                 let chapter = legacy_chapter.ok_or_else(stale)?;
-                let chapter_line = next_line()?;
+                let chapter_line = read_line()?.ok_or_else(stale)?;
                 if chapter != chapter_line.text {
                     return Err(stale());
                 }
@@ -679,7 +701,7 @@ pub(super) fn generated_txt_source_update_streaming(
         for (paragraph_index, paragraph) in paragraphs {
             let line = match pending.take() {
                 Some(line) => line,
-                None => next_line()?,
+                None => read_line()?.ok_or_else(stale)?,
             };
             if index == target_section_index && target.paragraph_index == Some(paragraph_index) {
                 return source_update_for_streamed_line(line, old_text, new_text, &encoding, target);
