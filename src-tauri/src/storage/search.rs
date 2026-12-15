@@ -1943,6 +1943,7 @@ mod tests {
             content_edited_at: None,
             word_count: None,
             source_hash: format!("hash-{revision}"),
+            archive_fingerprint: None,
             source_revision: revision,
             revision,
             latest_export_revision: None,

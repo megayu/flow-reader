@@ -242,14 +242,8 @@ pub(crate) async fn migrate_storage(
         let prepared_target = prepare_target(&directory, create_directory, storage.root(), &pointer)?;
         let target = &prepared_target.directory;
         app.state::<DictionarySessionManager>().release_all()?;
-        storage
-            .inner
-            .archive_resources
-            .lock()
-            .map_err(|_| "archive resource lock poisoned")?
-            .clear();
-        relocate_directory(
-            storage.root(),
+        relocate_storage(
+            &storage,
             target,
             &pointer,
             |progress| {
@@ -262,6 +256,43 @@ pub(crate) async fn migrate_storage(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+pub(super) fn relocate_storage(
+    storage: &AppStorage,
+    target: &Path,
+    pointer: &Path,
+    report: impl FnMut(MigrationProgress),
+    publish: impl FnOnce() -> Result<bool, String>,
+) -> Result<(), String> {
+    // Release handles before moving files. On rollback the existing reader URLs must still work.
+    let mut sessions = storage
+        .inner
+        .archive_resources
+        .lock()
+        .map_err(|_| "archive resource lock poisoned")?;
+    let paths = sessions
+        .drain()
+        .map(|(id, session)| (id, session.path))
+        .collect::<Vec<_>>();
+    drop(sessions);
+    if let Err(mut error) = relocate_directory(storage.root(), target, pointer, report, publish) {
+        let mut sessions = storage
+            .inner
+            .archive_resources
+            .lock()
+            .map_err(|_| format!("{error}; archive resource lock poisoned"))?;
+        for (id, path) in paths {
+            match super::archive_resource::ArchiveResourceSession::open(&path) {
+                Ok((session, _)) => {
+                    sessions.insert(id, session);
+                }
+                Err(reason) => error.push_str(&format!("; cannot reopen EPUB {id}: {reason}")),
+            }
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 struct Entry {

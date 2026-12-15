@@ -47,6 +47,7 @@ const EPUB_SECTION_SPLIT_MIN_NAV_POINTS: usize = 2;
 const EPUB_MISSING_SPINE_MIN_NAV_TARGETS: usize = 2;
 const EPUB_MISSING_SPINE_MAX_SMALL_READABLE_SPINE: usize = 2;
 struct ParsedEpubInfo {
+    archive_fingerprint: String,
     metadata: Value,
     cover: Option<ParsedEpubCover>,
     generated_cover: bool,

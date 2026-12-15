@@ -8,10 +8,13 @@ use std::{
 use zip::{ZipArchive, read::ZipArchiveMetadata};
 
 use super::{
-    AppStorage,
+    AppStorage, BookScope, SourceStorage, StoredBook,
+    epub_import::access::{archive_fingerprint, inspect_epub_archive},
+    hash_reader,
     publication::{
         ArchivePublicationSource, image_candidates, percent_decode_path, read_package_document, zip_path_candidates,
     },
+    record_referenced_archive,
 };
 
 #[derive(Clone)]
@@ -64,8 +67,22 @@ fn read_file_at(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize
 
 #[derive(Clone)]
 pub(super) struct ArchiveResourceSession {
+    pub(super) path: Arc<Path>,
     reader: PositionedFile,
     metadata: Arc<ZipArchiveMetadata>,
+}
+
+impl ArchiveResourceSession {
+    pub(super) fn open(path: &Path) -> Result<(Self, ZipArchive<PositionedFile>), String> {
+        let reader = PositionedFile::open(path).map_err(|error| error.to_string())?;
+        let archive = ZipArchive::new(reader.clone()).map_err(|error| error.to_string())?;
+        let session = Self {
+            path: path.into(),
+            reader,
+            metadata: archive.metadata(),
+        };
+        Ok((session, archive))
+    }
 }
 
 pub(super) struct ArchiveResourceUrls {
@@ -75,14 +92,30 @@ pub(super) struct ArchiveResourceUrls {
 }
 
 impl AppStorage {
-    pub(super) fn register_archive_resource(&self, book_id: &str, path: &Path) -> Result<ArchiveResourceUrls, String> {
-        let reader = PositionedFile::open(path).map_err(|error| error.to_string())?;
-        let archive = ZipArchive::new(reader.clone()).map_err(|error| error.to_string())?;
-        let metadata = archive.metadata();
+    pub(super) fn register_archive_resource(
+        &self,
+        book: &StoredBook,
+        path: &Path,
+    ) -> Result<ArchiveResourceUrls, String> {
+        let book_id = &book.id;
+        let (session, mut archive) = ArchiveResourceSession::open(path)?;
+        let reader = &session.reader;
+        let reference = if book.scope == BookScope::Library && book.source_storage == SourceStorage::Referenced {
+            let fingerprint = archive_fingerprint(&archive)?;
+            if reader.len != book.size || book.archive_fingerprint.as_ref() != Some(&fingerprint) {
+                Some((fingerprint, inspect_epub_archive(&mut archive)?))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let mut publication = ArchivePublicationSource::new(archive);
         let (package_path, opf) = read_package_document(&mut publication)?;
+        if let Some((fingerprint, mode)) = reference {
+            record_referenced_archive(self, book, fingerprint, mode, hash_reader(reader.clone())?, reader.len)?;
+        }
         let candidates = image_candidates(&package_path, &opf, &mut publication);
-        let session = ArchiveResourceSession { reader, metadata };
         self.inner
             .archive_resources
             .lock()

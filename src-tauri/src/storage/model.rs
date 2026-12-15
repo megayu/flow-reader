@@ -65,6 +65,8 @@ pub(super) struct StoredBook {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) word_count: Option<u64>,
     pub(super) source_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) archive_fingerprint: Option<String>,
     /// Monotonic event number for the last accepted source file.
     pub(super) source_revision: u32,
     /// Monotonic event number for the last App edit to unpacked content.

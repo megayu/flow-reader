@@ -42,7 +42,22 @@ pub(in crate::storage) fn inspect_epub_access(path: &Path) -> Result<BookContent
     inspect_epub_archive(&mut archive)
 }
 
-pub(super) fn inspect_epub_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<BookContentMode, String> {
+// Use the in-memory ZIP directory so unchanged references need no second pass over the file.
+pub(in crate::storage) fn archive_fingerprint<R: Read + Seek>(archive: &ZipArchive<R>) -> Result<String, String> {
+    let mut digest = Sha256::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index_data(index).map_err(|error| error.to_string())?;
+        digest.update((entry.name_raw().len() as u64).to_le_bytes());
+        digest.update(entry.name_raw());
+        digest.update(entry.size().to_le_bytes());
+        digest.update(entry.crc32().to_le_bytes());
+    }
+    Ok(hex::encode(digest.finalize()))
+}
+
+pub(in crate::storage) fn inspect_epub_archive<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<BookContentMode, String> {
     if archive.len() > EPUB_MAX_ENTRY_COUNT {
         return Err("EPUB contains too many archive entries".to_string());
     }

@@ -1849,6 +1849,75 @@ fn referenced_archive_only_epub_fails_after_source_disappears() {
 }
 
 #[test]
+fn failed_storage_migration_restores_open_archive_resources() {
+    let root = temp_root("migration-open-archive");
+    let source = root.join("source");
+    let target = root.join("target");
+    fs::create_dir_all(&target).unwrap();
+    let path = root.join("original.epub");
+    write_minimal_epub_file(&path, "Book", "still readable");
+    let storage = test_storage_with_books(&source, Vec::new());
+    let id = import_single_epub_for_test(&storage, &path).unwrap().id;
+    let book = storage.library_book(&id).unwrap();
+    get_book_reader_source_impl(&storage, &TaskService::default(), &book).unwrap();
+    let chapter = storage.read_archive_resource(&id, "OEBPS/chapter.xhtml").unwrap();
+
+    let error = super::migration::relocate_storage(
+        &storage,
+        &target,
+        &root.join("location.json"),
+        |_| {},
+        || Err("publish failed".into()),
+    )
+    .unwrap_err();
+    assert_eq!(error, "publish failed");
+    assert_eq!(
+        storage.read_archive_resource(&id, "OEBPS/chapter.xhtml").unwrap(),
+        chapter
+    );
+    storage.release_archive_resource(&id);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reopening_a_revised_reference_searches_the_current_archive() {
+    let root = temp_root("epub-reference-revised");
+    let path = root.join("revised.epub");
+    write_minimal_epub_file(&path, "Book", "old paragraph");
+    let storage = test_storage_with_books(&root, Vec::new());
+    use_referenced_import_sources(&storage);
+    let tasks = TaskService::default();
+    let imported = import_single_epub_for_test(&storage, &path).unwrap();
+    let id = &imported.id;
+    let original = storage.library_book(id).unwrap();
+    get_book_reader_source_impl(&storage, &tasks, &original).unwrap();
+    let cache = load_or_build_search_text_cache(&storage, &tasks, &original).unwrap();
+    assert_eq!(search_text_in_cache(&cache, "old paragraph", None).len(), 1);
+    storage.set_derived_cache_active(id, false).unwrap();
+    storage.release_archive_resource(id);
+    storage.flush_content_dirty().unwrap();
+
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    write_minimal_epub_file(&path, "Book", "new paragraph");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let disk = test_storage_from_disk(&root);
+    let opened = get_book_reader_source_impl(&disk, &tasks, &disk.library_book(id).unwrap()).unwrap();
+    let current = disk.library_book(id).unwrap();
+    let cache = load_or_build_search_text_cache(&disk, &tasks, &current).unwrap();
+    assert_eq!(search_text_in_cache(&cache, "new paragraph", None).len(), 1);
+    assert!(search_text_in_cache(&cache, "old paragraph", None).is_empty());
+    assert_eq!(opened.updated_book.unwrap().source_hash, hash_file(&path).unwrap());
+    assert!(current.source_revision > original.source_revision);
+    disk.release_archive_resource(id);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn referenced_archive_only_epub_accepts_changed_source() {
     let root = temp_root("flow-reader-archive-reference-changed-test");
     let source = root.join("archive-only.epub");
@@ -1913,6 +1982,39 @@ fn external_epub_cleanup_keeps_metadata_and_state_for_later_promotion() {
     assert!(storage.book_dir(&imported.id).join(BOOK_FILE).exists());
 
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn external_open_relinks_a_moved_reference_without_redirecting_a_healthy_copy() {
+    let root = temp_root("epub-moved-reference");
+    let original = root.join("original.epub");
+    let moved = root.join("moved.epub");
+    write_minimal_epub_file(&original, "Book", "original body");
+    let storage = test_storage_with_books(&root, Vec::new());
+    use_referenced_import_sources(&storage);
+    let imported = import_single_epub_for_test(&storage, &original).unwrap();
+    let state = external_promotion_state();
+    storage.write_book_state(&imported.id, &state).unwrap();
+
+    fs::copy(&original, &moved).unwrap();
+    open_external_epub_path_impl(&storage, &moved).unwrap();
+    assert_eq!(storage.library_book(&imported.id).unwrap().source_path, original);
+
+    fs::remove_file(&original).unwrap();
+    let opened = open_external_epub_path_impl(&storage, &moved).unwrap();
+    assert_eq!(opened.id, imported.id);
+    assert_eq!(opened.annotations, state.annotations);
+    let disk = test_storage_from_disk(&root);
+    let book = disk.library_book(&opened.id).unwrap();
+    assert_eq!(book.source_path, moved);
+    get_book_reader_source_impl(&disk, &TaskService::default(), &book).unwrap();
+    disk.release_archive_resource(&opened.id);
+
+    fs::rename(&moved, &original).unwrap();
+    write_minimal_epub_file(&moved, "Other", "unrelated body");
+    open_external_epub_path_impl(&storage, &original).unwrap();
+    assert_eq!(storage.library_book(&imported.id).unwrap().source_path, original);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -6020,6 +6122,7 @@ fn test_library_book(source_format: BookSourceFormat) -> StoredBook {
         content_edited_at: None,
         word_count: None,
         source_hash: "hash".to_string(),
+        archive_fingerprint: None,
         source_revision: 1,
         revision: 1,
         latest_export_revision: None,

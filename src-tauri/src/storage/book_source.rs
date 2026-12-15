@@ -413,6 +413,55 @@ pub(super) fn check_book_source_statuses_impl(
         .collect())
 }
 
+pub(super) fn record_referenced_archive(
+    storage: &AppStorage,
+    book: &StoredBook,
+    fingerprint: String,
+    mode: BookContentMode,
+    hash: String,
+    size: u64,
+) -> Result<(), String> {
+    // Libraries without a fingerprint only need a baseline if the full hash still matches.
+    let changed = hash != book.source_hash;
+    // An import keeps its hash index for the entire batch. Never wait for its lock
+    // while holding the book lock, since imports acquire these in the opposite order.
+    let _import = if changed {
+        Some(
+            storage
+                .inner
+                .import_lock
+                .try_lock()
+                .map_err(|_| "EPUB changed during import. Reopen it when the import finishes.")?,
+        )
+    } else {
+        None
+    };
+    storage.writer()?.commit(|library| {
+        let current = library
+            .books
+            .iter_mut()
+            .find(|b| b.id == book.id)
+            .ok_or("Book not found")?;
+        if current.source_revision != book.source_revision
+            || current.revision != book.revision
+            || current.source_path != book.source_path
+            || current.editable != book.editable
+        {
+            return Err("Book changed while opening its source".into());
+        }
+        if changed {
+            adopt_book_source_fields(current, hash, size)?;
+            apply_content_access(current, mode);
+        }
+        current.archive_fingerprint = Some(fingerprint);
+        Ok(())
+    })?;
+    if changed {
+        storage.remove_derived_memory_cache_data(&book.id);
+    }
+    Ok(())
+}
+
 pub(super) fn get_book_reader_source_impl(
     storage: &AppStorage,
     tasks: &TaskService,
@@ -423,14 +472,9 @@ pub(super) fn get_book_reader_source_impl(
     let content_mode = inspect_and_store_book_content_access(storage, book)?;
     let reads_archive = book.source_format == BookSourceFormat::Epub
         && (!book.editable || content_mode == BookContentMode::ArchiveOnly);
-    let (mode, source_path, root_path, updated_book, mut image_candidates) = if reads_archive {
+    let (mode, source_path, root_path, mut image_candidates) = if reads_archive {
         let book_path = available_book_source_path(storage, book)?;
-        let current_book = storage.stored_book(&book.id)?;
-        let updated_book = (current_book.content_mode != book.content_mode || current_book.editable != book.editable)
-            .then(|| commands::get_book_impl(storage, book.id.clone()))
-            .transpose()?
-            .flatten();
-        (BookReaderSourceMode::Epub, book_path, None, updated_book, Vec::new())
+        (BookReaderSourceMode::Epub, book_path, None, Vec::new())
     } else {
         let opf_path = ensure_book_package_path(storage, tasks, book)?;
         let mut candidates = Vec::new();
@@ -450,31 +494,26 @@ pub(super) fn get_book_reader_source_impl(
                 .collect();
             }
         }
-        let current_book = storage.stored_book(&book.id)?;
-        let updated_book = (current_book.source_revision != book.source_revision
-            || current_book.revision != book.revision)
-            .then(|| commands::get_book_impl(storage, book.id.clone()))
-            .transpose()?
-            .flatten();
-        (
-            BookReaderSourceMode::Opf,
-            opf_path,
-            Some(unpacked_dir),
-            updated_book,
-            candidates,
-        )
+        (BookReaderSourceMode::Opf, opf_path, Some(unpacked_dir), candidates)
     };
 
     let archive_urls = (mode == BookReaderSourceMode::Epub)
-        .then(|| storage.register_archive_resource(&book.id, &source_path))
+        .then(|| storage.register_archive_resource(book, &source_path))
         .transpose()?;
 
-    let metrics_book = storage.stored_book(&book.id)?;
+    let current = storage.stored_book(&book.id)?;
+    let updated_book = (current.source_revision != book.source_revision
+        || current.revision != book.revision
+        || current.content_mode != book.content_mode
+        || current.editable != book.editable)
+        .then(|| commands::get_book_impl(storage, book.id.clone()))
+        .transpose()?
+        .flatten();
     let reading_metrics = super::reading_metrics::load_or_build_reading_metrics(
         storage,
         tasks,
         &book.id,
-        metrics_book.source_revision,
+        current.source_revision,
         mode,
         root_path.as_deref(),
     )

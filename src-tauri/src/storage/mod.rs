@@ -238,6 +238,7 @@ fn has_unexported_book_changes(book: &StoredBook) -> bool {
 fn adopt_book_source_fields(book: &mut StoredBook, source_hash: String, size: u64) -> Result<(), String> {
     book.source_revision = next_book_revision(book)?;
     book.source_hash = source_hash;
+    book.archive_fingerprint = None;
     book.size = size;
     book.word_count = None;
     Ok(())
@@ -741,7 +742,10 @@ fn path_to_client_string(path: &Path) -> String {
 }
 
 fn hash_file(path: &Path) -> Result<String, String> {
-    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    hash_reader(fs::File::open(path).map_err(|error| error.to_string())?)
+}
+
+fn hash_reader(mut file: impl Read) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0; 64 * 1024];
 

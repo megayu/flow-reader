@@ -237,6 +237,7 @@ pub(in crate::storage) fn commit_prepared_epub_import(
                         content_edited_at: None,
                         word_count: None,
                         source_hash: hash.clone(),
+                        archive_fingerprint: None,
                         source_revision: 1,
                         revision: 1,
                         latest_export_revision: None,
@@ -258,6 +259,11 @@ pub(in crate::storage) fn commit_prepared_epub_import(
                 (book, id, refresh_content, false, true, external_promotion)
             }
         };
+        if source_storage == SourceStorage::Referenced
+            && let Some((parsed, _)) = &inspection
+        {
+            book.archive_fingerprint = Some(parsed.archive_fingerprint.clone());
+        }
         let normalize_new_cover = refresh_content && is_new;
         let mut publication_changed = false;
 
@@ -385,6 +391,18 @@ pub(in crate::storage) fn open_external_epub_path_unflushed_impl(
     let now = now_ms();
     if let Some(mut book) = existing {
         if book.scope == BookScope::Library {
+            // Opening a duplicate must keep a working reference. A moved file can
+            // reclaim its book ID even if a different EPUB now occupies the old path.
+            if book.source_storage == SourceStorage::Referenced
+                && book.source_format == BookSourceFormat::Epub
+                && !book.editable
+                && book.source_hash == hash
+                && book.source_path != source_path
+                && !hash_file(&book.source_path).is_ok_and(|old_hash| old_hash == hash)
+            {
+                let relinked = import_support::same_content_book(&book, &name, size, &source_path);
+                return batch.index.publish_book(storage, relinked, Some(BookScope::Library));
+            }
             return storage.compose_book(&book);
         }
         book.name = name;
@@ -410,6 +428,7 @@ pub(in crate::storage) fn open_external_epub_path_unflushed_impl(
             content_edited_at: None,
             word_count: None,
             source_hash: hash,
+            archive_fingerprint: None,
             source_revision: 1,
             revision: 1,
             latest_export_revision: None,

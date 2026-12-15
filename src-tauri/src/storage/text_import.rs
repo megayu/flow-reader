@@ -1944,6 +1944,7 @@ fn import_text_path_locked(
                 content_edited_at: None,
                 word_count: None,
                 source_hash: hash.clone(),
+                archive_fingerprint: None,
                 source_revision: 1,
                 revision: 1,
                 latest_export_revision: None,

@@ -5,8 +5,7 @@ pub(super) fn inspect_epub_info(path: &Path) -> Result<(ParsedEpubInfo, BookCont
     let file = fs::File::open(path).map_err(|error| error.to_string())?;
     let mut archive = ZipArchive::new(file).map_err(|error| error.to_string())?;
     let content_mode = inspect_epub_archive(&mut archive)?;
-    let inspection = flow_epub_cover::inspect_epub_cover_archive(&mut archive).map_err(|error| error.to_string())?;
-    let parsed = parse_epub_info(inspection, path)?;
+    let parsed = parse_epub_info_from_archive(&mut archive, path)?;
     Ok((parsed, content_mode))
 }
 
@@ -15,10 +14,6 @@ fn parse_epub_info_from_archive<R: Read + Seek>(
     path: &Path,
 ) -> Result<ParsedEpubInfo, String> {
     let inspection = flow_epub_cover::inspect_epub_cover_archive(archive).map_err(|error| error.to_string())?;
-    parse_epub_info(inspection, path)
-}
-
-fn parse_epub_info(inspection: flow_epub_cover::EpubCoverInspection, path: &Path) -> Result<ParsedEpubInfo, String> {
     let opf_doc = roxmltree::Document::parse(&inspection.opf_xml).map_err(|error| error.to_string())?;
     let metadata = parse_opf_metadata(&opf_doc);
     let cover = inspection.cover.map(|asset| ParsedEpubCover {
@@ -40,6 +35,7 @@ fn parse_epub_info(inspection: flow_epub_cover::EpubCoverInspection, path: &Path
     });
 
     Ok(ParsedEpubInfo {
+        archive_fingerprint: access::archive_fingerprint(archive)?,
         metadata,
         cover,
         generated_cover,
