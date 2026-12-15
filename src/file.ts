@@ -189,6 +189,8 @@ export async function applyFolderImportTagsToResult(result: BookImportResult, se
     selection.candidates.map((candidate) => [candidate.path.replaceAll('\\', '/'), candidate]),
   )
   const tagNamesByBookId = new Map<string, string[]>()
+  // Identical copies share one book. Folder tags intentionally follow the retained
+  // source path, even when the other copies were selected from different folders.
   for (const book of result.books) {
     const candidate = candidateByPath.get(book.sourcePath.replaceAll('\\', '/'))
     if (!candidate) continue

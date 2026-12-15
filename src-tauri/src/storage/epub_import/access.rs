@@ -193,6 +193,8 @@ pub(in crate::storage) fn unpack_epub(path: &Path, dest: &Path) -> Result<(), St
             }
 
             let entry_limit = file.size();
+            // Known limitation: on case-insensitive filesystems, entries differing only
+            // in case can overwrite each other. Collision handling is deferred.
             let mut outfile = fs::File::create(&outpath).map_err(|error| error.to_string())?;
             let copied = std::io::copy(&mut file.take(entry_limit.saturating_add(1)), &mut outfile)
                 .map_err(|error| error.to_string())?;
