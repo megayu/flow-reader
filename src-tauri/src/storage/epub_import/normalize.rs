@@ -192,8 +192,9 @@ pub(in crate::storage) fn normalize_unpacked_epub_structure(unpacked_dir: &Path)
         return Ok(changed);
     }
 
-    let mut updated_opf = replace_split_opf_items(opf_xml, &split_sections)?;
-    updated_opf = rewrite_current_package_link_values(&updated_opf, &opf_parent, &split_sections);
+    let updated_opf = replace_split_opf_items(&opf_doc, &split_sections)?;
+    let updated_opf = rewrite_current_package_link_values(&updated_opf, &opf_parent, &split_sections);
+    roxmltree::Document::parse(&updated_opf).map_err(|error| format!("Invalid split EPUB package: {error}"))?;
 
     rewrite_current_package_html_links(unpacked_dir, &split_sections)?;
     if let Some((nav_path, nav_xml, nav_parent, _)) = nav_context {
@@ -1070,114 +1071,63 @@ pub(in crate::storage) fn relative_zip_path(from_parent: &str, target: &str) -> 
     relative.join("/")
 }
 
-fn split_manifest_replacement(split: &SplitSection, indent: &str) -> String {
-    split
-        .split_items
+fn replace_split_opf_items(doc: &roxmltree::Document, splits: &[SplitSection]) -> Result<String, String> {
+    let opf = doc.input_text();
+    let by_id = splits
         .iter()
-        .map(|item| {
-            format!(
-                r#"{indent}<item id="{}" href="{}" media-type="application/xhtml+xml"/>"#,
-                escape_xml_attr_local(&item.id),
-                escape_xml_attr_local(&item.href)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-pub(super) fn replace_manifest_item(opf: &str, split: &SplitSection) -> Result<String, String> {
-    let Some((start, end)) = find_xml_start_tag_range(opf, "item", "id", &split.original_id) else {
-        return Ok(opf.to_string());
-    };
-    let replacement = split_manifest_replacement(split, line_indent_before(opf, start));
-    let mut updated = String::with_capacity(opf.len() + replacement.len());
-    updated.push_str(&opf[..start]);
-    updated.push_str(&replacement);
-    updated.push_str(&opf[end..]);
-    Ok(updated)
-}
-
-fn split_spine_replacement(split: &SplitSection, indent: &str) -> String {
-    split
-        .split_items
-        .iter()
-        .map(|item| format!(r#"{indent}<itemref idref="{}"/>"#, escape_xml_attr_local(&item.id)))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-pub(super) fn replace_spine_itemref(opf: &str, split: &SplitSection) -> Result<String, String> {
-    let Some((start, end)) = find_xml_start_tag_range(opf, "itemref", "idref", &split.original_id) else {
-        return Ok(opf.to_string());
-    };
-    let replacement = split_spine_replacement(split, line_indent_before(opf, start));
-    let mut updated = String::with_capacity(opf.len() + replacement.len());
-    updated.push_str(&opf[..start]);
-    updated.push_str(&replacement);
-    updated.push_str(&opf[end..]);
-    Ok(updated)
-}
-
-fn replace_split_opf_items(opf: String, splits: &[SplitSection]) -> Result<String, String> {
-    if let Some(edits) = plan_split_opf_edits(&opf, splits) {
-        let removed: usize = edits.iter().map(|(start, end, _)| end - start).sum();
-        let added: usize = edits.iter().map(|(_, _, text)| text.len()).sum();
-        let mut updated = String::with_capacity(opf.len() - removed + added);
-        let mut cursor = 0;
-        for (start, end, replacement) in edits {
-            updated.push_str(&opf[cursor..start]);
-            updated.push_str(&replacement);
-            cursor = end;
-        }
-        updated.push_str(&opf[cursor..]);
-        return Ok(updated);
-    }
-
-    let mut updated = opf;
-    for split in splits {
-        updated = replace_manifest_item(&updated, split)?;
-        updated = replace_spine_itemref(&updated, split)?;
-    }
-    Ok(updated)
-}
-
-fn plan_split_opf_edits(opf: &str, splits: &[SplitSection]) -> Option<Vec<(usize, usize, String)>> {
-    if splits.len() < 2 || splits.iter().any(|split| !split.original_id.is_ascii()) {
-        return None;
-    }
-    let original_ids = splits
-        .iter()
-        .map(|split| split.original_id.to_ascii_lowercase())
-        .collect::<HashSet<_>>();
-    // Sequential matching is case-insensitive; generated IDs must not become later targets.
-    if splits
-        .iter()
-        .flat_map(|split| &split.split_items)
-        .any(|item| original_ids.contains(&item.id.to_ascii_lowercase()))
-    {
-        return None;
-    }
-
-    let lower = opf.to_ascii_lowercase();
-    let mut edits = Vec::with_capacity(splits.len() * 2);
-    for split in splits {
-        for (tag, attr) in [("item", "id"), ("itemref", "idref")] {
-            if let Some((start, end)) = find_xml_start_tag_range_in_lower(opf, &lower, tag, attr, &split.original_id) {
-                let indent = line_indent_before(opf, start);
-                let replacement = if tag == "item" {
-                    split_manifest_replacement(split, indent)
+        .map(|split| (split.original_id.as_str(), split))
+        .collect::<HashMap<_, _>>();
+    let mut manifest = HashSet::new();
+    let mut spine = HashSet::new();
+    let mut updated = String::with_capacity(opf.len());
+    let mut cursor = 0;
+    // Use the full element range for both self-closing and paired XML tags.
+    for parent in doc.root_element().children().filter(|node| node.is_element()) {
+        let (tag, attr) = match parent.tag_name().name() {
+            "manifest" => ("item", "id"),
+            "spine" => ("itemref", "idref"),
+            _ => continue,
+        };
+        for node in parent.children().filter(|node| node.has_tag_name(tag)) {
+            let Some(split) = node.attribute(attr).and_then(|id| by_id.get(id)) else {
+                continue;
+            };
+            let range = node.range();
+            let before = &opf[cursor..range.start];
+            updated.push_str(before);
+            let indent = line_indent_before(before, before.len());
+            let name = opf[range.start + 1..range.end]
+                .split_ascii_whitespace()
+                .next()
+                .unwrap_or(tag);
+            for (i, item) in split.split_items.iter().enumerate() {
+                if i > 0 {
+                    updated.push('\n');
+                    updated.push_str(indent);
+                }
+                let id = escape_xml_attr_local(&item.id);
+                if tag == "item" {
+                    updated.push_str(&format!(
+                        r#"<{name} id="{id}" href="{}" media-type="application/xhtml+xml"/>"#,
+                        escape_xml_attr_local(&item.href)
+                    ));
                 } else {
-                    split_spine_replacement(split, indent)
-                };
-                edits.push((start, end, replacement));
+                    updated.push_str(&format!(r#"<{name} idref="{id}"/>"#));
+                }
             }
+            if tag == "item" {
+                manifest.insert(&split.original_id);
+            } else {
+                spine.insert(&split.original_id);
+            }
+            cursor = range.end;
         }
     }
-    edits.sort_unstable_by_key(|(start, _, _)| *start);
-    if edits.windows(2).any(|pair| pair[0].1 > pair[1].0) {
-        return None;
+    if manifest.len() != by_id.len() || spine.len() != by_id.len() {
+        return Err("Missing EPUB manifest or spine entry for a split chapter".into());
     }
-    Some(edits)
+    updated.push_str(&opf[cursor..]);
+    Ok(updated)
 }
 
 pub(super) fn find_xml_start_tag_range(
@@ -1187,16 +1137,6 @@ pub(super) fn find_xml_start_tag_range(
     attr_value: &str,
 ) -> Option<(usize, usize)> {
     let lower = xml.to_ascii_lowercase();
-    find_xml_start_tag_range_in_lower(xml, &lower, tag, attr_name, attr_value)
-}
-
-fn find_xml_start_tag_range_in_lower(
-    xml: &str,
-    lower: &str,
-    tag: &str,
-    attr_name: &str,
-    attr_value: &str,
-) -> Option<(usize, usize)> {
     let needle = format!("<{}", tag.to_ascii_lowercase());
     let pattern = format!(
         r#"(?is)\b{}\s*=\s*['"]{}['"]"#,

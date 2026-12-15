@@ -5543,12 +5543,12 @@ fn normalizes_large_ncx_anchored_spine_section() {
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0">
   <metadata/>
   <manifest>
-    <item id="big" href="text00000.html" media-type="application/xhtml+xml"/>
+    <item id="big" href="text00000.html" media-type="application/xhtml+xml"></item>
     <item id="tocpage" href="text00001.html" media-type="application/xhtml+xml"/>
     <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
   </manifest>
   <spine toc="ncx">
-    <itemref idref="big"/>
+    <itemref idref="big"></itemref>
     <itemref idref="tocpage"/>
   </spine>
 </package>"#,
@@ -5613,6 +5613,20 @@ fn normalizes_large_ncx_anchored_spine_section() {
     assert!(archive.by_name("OEBPS/text00000.html").is_err());
     assert!(archive.by_name("OEBPS/text00000-flow-split-0001.html").is_ok());
     assert!(archive.by_name("OEBPS/text00000-flow-split-0009.html").is_ok());
+    let mut exported_opf = String::new();
+    archive
+        .by_name("OEBPS/content.opf")
+        .unwrap()
+        .read_to_string(&mut exported_opf)
+        .unwrap();
+    let package = roxmltree::Document::parse(&exported_opf).expect("exported OPF must remain well-formed");
+    assert_eq!(
+        package
+            .descendants()
+            .filter(|node| node.has_tag_name("itemref"))
+            .count(),
+        10
+    );
 
     fs::remove_dir_all(&root).unwrap();
     fs::remove_file(output).unwrap();
