@@ -30,8 +30,7 @@ export function shiftedAnnotationCfis(candidates: ReadonlySet<string>, edit: Tex
   const path = nodePath(selection, 'start')
   const { startOffset, endOffset } = edit.target
   const delta = edit.newText.length - edit.oldText.length
-  const shifts = new Map<string, string>()
-  const destinations = new Map<string, string>()
+  const sourceByDestination = new Map<string, string | null>()
   for (const value of candidates) {
     const cfi = parseRange(value)
     if (!cfi || cfi.spinePos !== edit.sectionIndex) continue
@@ -47,15 +46,22 @@ export function shiftedAnnotationCfis(candidates: ReadonlySet<string>, edit: Tex
     if (start?.offset === from && end?.offset === to) continue
     if (start && end && start.offset === end.offset) continue
     const next = cfi.toString()
-    // CFIs are also note identifiers. Deletion can bring two ranges to the same destination.
-    if (candidates.has(next)) continue
-    const other = destinations.get(next)
-    if (other) {
-      shifts.delete(other)
-      continue
+    // CFIs identify notes. A shared destination must stay unavailable to all contenders.
+    sourceByDestination.set(next, sourceByDestination.has(next) ? null : value)
+  }
+
+  // Start at each free CFI and follow the positions vacated by accepted moves.
+  // Each source has one destination, so these chains cannot overlap.
+  const shifts = new Map<string, string>()
+  for (const destination of sourceByDestination.keys()) {
+    if (candidates.has(destination)) continue
+    let next = destination
+    let source = sourceByDestination.get(next)
+    while (source) {
+      shifts.set(source, next)
+      next = source
+      source = sourceByDestination.get(next)
     }
-    destinations.set(next, value)
-    shifts.set(value, next)
   }
   return shifts
 }

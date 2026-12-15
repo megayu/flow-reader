@@ -140,6 +140,42 @@ test('a saved text edit keeps highlight endpoints and notes when the view has go
   }
 })
 
+test('adjacent notes follow their text through consecutive edits regardless of creation order', async () => {
+  const range = (start: number) => `epubcfi(/6/2!/4/2,/1:${start},/1:${start + 1})`
+  const original = 'abcdef'
+  const spine = { href: 'chapter.xhtml', index: 0 }
+  const persist = vi.spyOn(db.books, 'persistState').mockResolvedValue(undefined)
+  try {
+    for (const order of ['cde', 'edc']) {
+      const reader = proxy(new readerModel.Reader())
+      const book = createTestBook()
+      reader.addTab(book)
+      const tab = reader.focusedBookTab
+      for (const letter of order) {
+        await tab.putAnnotation(range(original.indexOf(letter)), 'yellow', letter, `note on ${letter}`, spine)
+      }
+      for (const [step, text] of [original, original.slice(1)].entries()) {
+        await reader.applyBookContentEdit({ ...book, revision: step + 2 }, spine.href, tab, {
+          target: { sectionHref: spine.href, textNodeText: text, textNodeIndex: 0, startOffset: 0, endOffset: 1 },
+          sectionIndex: spine.index,
+          selectionCfi: range(0),
+          oldText: text[0]!,
+          newText: '',
+        })
+        const saved = persist.mock.calls.at(-1)![0].state.annotations
+        const remaining = text.slice(1)
+        assert.deepEqual(
+          saved.map(({ cfi, notes }) => [cfi, notes]),
+          Array.from(order, (letter) => [range(remaining.indexOf(letter)), `note on ${letter}`]),
+        )
+        assert.deepEqual(tab.overlayState.annotations, saved)
+      }
+    }
+  } finally {
+    persist.mockRestore()
+  }
+})
+
 test('deleting text cannot merge two distinct notes under the same highlight identifier', async () => {
   const reader = proxy(new readerModel.Reader())
   const spine = { href: 'chapter.xhtml', index: 0 }

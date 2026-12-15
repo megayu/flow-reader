@@ -129,13 +129,17 @@ export class BookPersistenceController {
     const shifts = shiftedAnnotationCfis(candidates, edit)
     if (!shifts?.size) return false
 
+    // Remove all old keys before indexing any note that reuses one of them.
+    const moved: Annotation[] = []
     const updated = host.getBook().annotations.map((before) => {
       const cfi = shifts.get(before.cfi)
       if (!cfi) return before
       const after = { ...before, cfi }
-      this.annotationChanges.recordChange(before, after)
+      this.annotationChanges.recordChange(before, undefined)
+      moved.push(after)
       return after
     })
+    for (const after of moved) this.annotationChanges.recordChange(undefined, after)
     this.revision += 1
     this.apply(host, { annotations: updated })
     return true
