@@ -48,6 +48,7 @@ import { type BodyTextDetectionCache, defaultStyle, getBodyTypographyBaseline } 
 
 import { dfs, type INode } from '../tree'
 
+import type { TextEdit } from './annotationEdit'
 import { BookLayoutTransactionController } from './layoutTransaction'
 import { BookNavigationController, displayFromSelector, displayImage, pageIndexForCfi } from './navigation'
 import {
@@ -697,6 +698,11 @@ export class BookTab {
 
     this.reloadContentAfterEdit({ ...libraryBook, scope: 'library' }, reloadTarget)
     return true
+  }
+
+  shiftAnnotations(edit: TextEdit) {
+    if (edit.oldText.length === edit.newText.length || !this.book.annotations.length) return false
+    return this.persistence.shiftAnnotations(this.persistenceHost(), edit)
   }
 
   async applyRenderedTextEdit(book: BookRecord, patch: BookContentEditPatch) {
@@ -2077,10 +2083,7 @@ export class BookTab {
   }
 }
 
-interface BookContentEditPatch {
-  target: BookTextReplaceTarget
-  oldText: string
-  newText: string
+interface BookContentEditPatch extends TextEdit {
   document?: Document
   textNode?: Text
 }
@@ -2373,7 +2376,9 @@ export class Reader {
     const isNewer = () =>
       Math.max(tab.book.sourceRevision, tab.book.revision) > Math.max(book.sourceRevision, book.revision)
     if (isNewer()) return
+    let shifted = false
     if (tab === editedTab && patch) {
+      shifted = tab.shiftAnnotations(patch)
       let patched = false
       try {
         patched = await tab.applyRenderedTextEdit(book, patch)
@@ -2388,6 +2393,7 @@ export class Reader {
       if (isNewer() || this.findBookTab(book.id)?.tab !== tab) return
     }
     tab.reloadContentAfterEdit(book, tab.getCurrentDisplayTarget() ?? reloadTarget)
+    if (shifted) await tab.checkpointContentEdit().catch(console.error)
   }
 
   refreshImportedBooks(books: BookRecord[]) {

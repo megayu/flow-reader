@@ -3,6 +3,7 @@ import { db } from '../../storage/client'
 import type { BookRecord, BookStateCheckpointInput } from '../../storage/types'
 
 import { AnnotationChanges, normalizedAnnotationNotes, sameSemanticAnnotation } from './annotationChanges'
+import { shiftedAnnotationCfis, type TextEdit } from './annotationEdit'
 
 export const ANNOTATION_CHECKPOINT_NET_LIMIT = 20
 
@@ -112,9 +113,7 @@ export class BookPersistenceController {
     }
 
     this.advanceState(host, { annotations })
-    const id = after?.cfi ?? before?.cfi
-    if (!id) return Promise.resolve()
-    this.annotationChanges.record(id, after)
+    this.annotationChanges.recordChange(before, after)
 
     if (normalizedAnnotationNotes(before) || normalizedAnnotationNotes(after)) {
       return this.checkpoint(host)
@@ -122,6 +121,24 @@ export class BookPersistenceController {
 
     this.maybeCheckpointAnnotationThreshold(host)
     return Promise.resolve()
+  }
+
+  shiftAnnotations(host: BookPersistenceHost, edit: TextEdit) {
+    const candidates = this.annotationChanges.sectionCfis(edit.sectionIndex)
+    if (!candidates?.size) return false
+    const shifts = shiftedAnnotationCfis(candidates, edit)
+    if (!shifts?.size) return false
+
+    const updated = host.getBook().annotations.map((before) => {
+      const cfi = shifts.get(before.cfi)
+      if (!cfi) return before
+      const after = { ...before, cfi }
+      this.annotationChanges.recordChange(before, after)
+      return after
+    })
+    this.revision += 1
+    this.apply(host, { annotations: updated })
+    return true
   }
 
   private maybeCheckpointAnnotationThreshold(host: BookPersistenceHost) {

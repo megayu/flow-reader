@@ -44,16 +44,40 @@ export function sameSemanticAnnotation(left: Annotation | undefined, right: Anno
   return sameAnnotation(left ? semanticAnnotation(left) : undefined, right ? semanticAnnotation(right) : undefined)
 }
 
-function annotationMap(annotations: readonly Annotation[]) {
-  return new Map(annotations.map((annotation) => [annotation.cfi, semanticAnnotation(annotation)]))
-}
-
 export class AnnotationChanges {
-  private baseline: Map<string, SemanticAnnotation>
+  private readonly baseline = new Map<string, SemanticAnnotation>()
   private readonly changedIds = new Set<string>()
+  private readonly bySection = new Map<number, Set<string>>()
 
   constructor(annotations: readonly Annotation[]) {
-    this.baseline = annotationMap(annotations)
+    for (const annotation of annotations) {
+      this.baseline.set(annotation.cfi, semanticAnnotation(annotation))
+      this.index(annotation)
+    }
+  }
+
+  private index({ cfi, spine }: Annotation) {
+    const entries = this.bySection.get(spine.index)
+    if (entries) entries.add(cfi)
+    else this.bySection.set(spine.index, new Set([cfi]))
+  }
+
+  sectionCfis(sectionIndex: number): ReadonlySet<string> | undefined {
+    return this.bySection.get(sectionIndex)
+  }
+
+  // The index follows live edits, including changes made while a checkpoint is in flight.
+  recordChange(before: Annotation | undefined, after: Annotation | undefined) {
+    if (before && before.cfi !== after?.cfi) {
+      const entries = this.bySection.get(before.spine.index)
+      entries?.delete(before.cfi)
+      if (!entries?.size) this.bySection.delete(before.spine.index)
+      this.record(before.cfi, undefined)
+    }
+    if (after) {
+      if (!before || before.cfi !== after.cfi) this.index(after)
+      this.record(after.cfi, after)
+    }
   }
 
   get size() {
@@ -70,7 +94,8 @@ export class AnnotationChanges {
   }
 
   replaceBaseline(captured: readonly Annotation[], current: readonly Annotation[]) {
-    this.baseline = annotationMap(captured)
+    this.baseline.clear()
+    for (const annotation of captured) this.baseline.set(annotation.cfi, semanticAnnotation(annotation))
     this.changedIds.clear()
 
     const currentIds = new Set<string>()

@@ -104,6 +104,70 @@ test('a committed edit reloads the saved revision when the selected view is gone
   assert.equal(tab.contentReloadTarget, 'chapter.xhtml')
 })
 
+test('a saved text edit keeps highlight endpoints and notes when the view has gone away', async () => {
+  const range = (start: number, end: number) => `epubcfi(/6/2!/4/2,/1:${start},/1:${end})`
+  const spine = { href: 'chapter.xhtml', index: 0 }
+  const persist = vi.spyOn(db.books, 'persistState').mockResolvedValue(undefined)
+  try {
+    for (const [before, after] of [
+      [range(0, 2), range(0, 2)],
+      [range(4, 6), range(3, 5)],
+      [range(1, 6), range(1, 5)],
+      [range(2, 4), range(2, 3)],
+      [range(3, 6), range(3, 6)],
+      ['epubcfi(/6/2!/4,/2/1:4,/4/1:6)', 'epubcfi(/6/2!/4,/2/1:3,/4/1:6)'],
+    ] as const) {
+      const reader = proxy(new readerModel.Reader())
+      const book = createTestBook()
+      reader.addTab(book)
+      const tab = reader.focusedBookTab
+      await tab.putAnnotation(before, 'yellow', 'excerpt', 'note', spine)
+      await reader.applyBookContentEdit({ ...book, revision: 2 }, spine.href, tab, {
+        target: { sectionHref: spine.href, textNodeText: 'abcdef', textNodeIndex: 0, startOffset: 2, endOffset: 4 },
+        sectionIndex: spine.index,
+        selectionCfi: range(2, 4),
+        oldText: 'cd',
+        newText: 'X',
+      })
+      const saved = persist.mock.calls.at(-1)?.[0].state.annotations
+      assert.equal(saved?.[0]?.cfi, after)
+      assert.equal(saved?.[0]?.notes, 'note')
+      assert.equal(saved?.[0]?.text, 'excerpt')
+      assert.equal(tab.overlayState.annotations[0].cfi, after)
+    }
+  } finally {
+    persist.mockRestore()
+  }
+})
+
+test('deleting text cannot merge two distinct notes under the same highlight identifier', async () => {
+  const reader = proxy(new readerModel.Reader())
+  const spine = { href: 'chapter.xhtml', index: 0 }
+  const book = createTestBook()
+  reader.addTab(book)
+  const tab = reader.focusedBookTab
+  const persist = vi.spyOn(db.books, 'persistState').mockResolvedValue(undefined)
+  try {
+    await tab.putAnnotation('epubcfi(/6/2!/4/2,/1:2,/1:6)', 'blue', 'cdef', 'first', spine)
+    await tab.putAnnotation('epubcfi(/6/2!/4/2,/1:4,/1:6)', 'yellow', 'ef', 'second', spine)
+    await reader.applyBookContentEdit({ ...book, revision: 2 }, spine.href, tab, {
+      target: { sectionHref: spine.href, textNodeText: 'abcdef', textNodeIndex: 0, startOffset: 2, endOffset: 4 },
+      sectionIndex: spine.index,
+      selectionCfi: 'epubcfi(/6/2!/4/2,/1:2,/1:4)',
+      oldText: 'cd',
+      newText: '',
+    })
+    const annotations = persist.mock.calls.at(-1)![0].state.annotations
+    assert.equal(new Set(annotations.map((item) => item.cfi)).size, 2)
+    assert.deepEqual(
+      annotations.map((item) => item.notes),
+      ['first', 'second'],
+    )
+  } finally {
+    persist.mockRestore()
+  }
+})
+
 test('app close captures changes completed by pending writes', async () => {
   const reader = proxy(new readerModel.Reader())
   reader.addTab(createTestBook())

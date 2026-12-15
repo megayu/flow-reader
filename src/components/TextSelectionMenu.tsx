@@ -89,8 +89,30 @@ function serializeCopyText(contents: DocumentFragment) {
 }
 
 interface TextReplaceTarget extends BookTextReplaceTarget {
+  sectionIndex: number
   selectedText: string
   textNode: Text
+}
+
+interface TextEditSnapshot extends TextReplaceTarget {
+  expectedRevision: number
+  selectionCfi: string
+}
+
+function saveTextReplacement(tab: BookTab, snapshot: TextEditSnapshot, newText: string) {
+  const { selectedText: oldText, textNode, expectedRevision, sectionIndex, selectionCfi, ...target } = snapshot
+  return replaceBookText({ id: tab.book.id, expectedRevision, target, oldText, newText }, async (result) => {
+    if (!result.changed) return
+    await reader.applyBookContentEdit(result.book, result.sectionHref, tab, {
+      target,
+      sectionIndex,
+      selectionCfi,
+      oldText,
+      newText,
+      document: textNode.ownerDocument,
+      textNode,
+    })
+  })
 }
 
 function resolveTextSelection(range: Range) {
@@ -169,6 +191,7 @@ function createTextReplaceTarget(
       const textNodeText = node.textContent ?? ''
       return {
         sectionHref: section.href,
+        sectionIndex: section.index,
         textNodeIndex,
         textNodeText,
         startOffset,
@@ -391,7 +414,7 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     () => (bookEditRestriction ? undefined : createTextReplaceTarget(range, section)),
     [bookEditRestriction, range, section],
   )
-  const replacementSnapshotRef = useRef<(TextReplaceTarget & { expectedRevision: number }) | undefined>(undefined)
+  const replacementSnapshotRef = useRef<TextEditSnapshot | undefined>(undefined)
   const [editing, setEditing] = useState(false)
   const [editorChanged, setEditorChanged] = useState(false)
   const [savingReplacement, setSavingReplacement] = useState(false)
@@ -429,22 +452,13 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     const snapshot = replacementSnapshotRef.current
     if (!snapshot || savingReplacementRef.current) return
 
-    const { selectedText, textNode, expectedRevision, ...target } = snapshot
-    const newText = replacementRef.current?.value ?? selectedText
-    if (newText === selectedText) return
+    const newText = replacementRef.current?.value ?? snapshot.selectedText
+    if (newText === snapshot.selectedText) return
 
     savingReplacementRef.current = true
     setSavingReplacement(true)
     setReplacementError(undefined)
-    void replaceBookText({ id: tab.book.id, expectedRevision, target, oldText: selectedText, newText }, (result) =>
-      reader.applyBookContentEdit(result.book, result.sectionHref, tab, {
-        target,
-        oldText: selectedText,
-        newText,
-        document: range.startContainer.ownerDocument ?? undefined,
-        textNode,
-      }),
-    )
+    void saveTextReplacement(tab, snapshot, newText)
       .then(
         () => hide(),
         (error) => setReplacementError(textReplacementErrorMessage(error, t)),
@@ -467,6 +481,7 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     if (!currentReplaceTarget) return
     replacementSnapshotRef.current = {
       ...currentReplaceTarget,
+      selectionCfi: cfi,
       expectedRevision: Math.max(tab.book.sourceRevision, tab.book.revision),
     }
     setEditorChanged(false)
