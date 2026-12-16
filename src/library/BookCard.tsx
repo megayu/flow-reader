@@ -25,7 +25,6 @@ import { readerPageTooltipContentStyle } from '../components/appTooltipStyles'
 import { BookTooltipContent } from '../components/BookTooltipContent'
 import { ReadingStatusIcon } from '../components/ReadingStatusIcon'
 import { Button } from '../components/ui/button'
-import { ConfirmDialog } from '../components/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import {
   ContextMenu,
@@ -607,7 +606,7 @@ function BookModeDialog({ book, onClose }: { book: BookRecord; onClose: () => vo
   const t = useTranslation()
   const notify = useNotify()
   const [busy, setBusy] = useState(false)
-  const [step, setStep] = useState<BookModeSwitchConflict | 'discard'>()
+  const [step, setStep] = useState<BookModeSwitchConflict>()
   const primaryActionRef = useRef<HTMLButtonElement>(null)
   const toUnpacked = !book.editable
 
@@ -622,10 +621,6 @@ function BookModeDialog({ book, onClose }: { book: BookRecord; onClose: () => vo
         const conflict = await db.books.checkContentModeSwitch(book.id, false)
         if (conflict) return setStep(conflict)
       }
-      if (resolution === 'adopt' && step === 'changed' && (await reader.hasBookAnnotations(book.id))) {
-        return setStep('discard')
-      }
-
       const result = await reader.switchBookContentMode(book.id, toUnpacked, resolution)
       if (result.conflict) return setStep(result.conflict)
       onClose()
@@ -646,23 +641,10 @@ function BookModeDialog({ book, onClose }: { book: BookRecord; onClose: () => vo
     }
   }
 
-  if (step === 'discard') {
-    return (
-      <ConfirmDialog
-        title={t('home.content_mode.discard_title')}
-        description={t('home.content_mode.discard_description')}
-        cancelLabel={t('action.cancel')}
-        confirmLabel={t('home.content_mode.adopt_source')}
-        busy={busy}
-        onClose={() => setStep('changed')}
-        onConfirm={() => onSwitch('adopt')}
-      />
-    )
-  }
-
   const title = step
     ? t(`home.${step === 'missing' ? 'content_mode.source_missing_title' : 'content_mode.source_conflict_title'}`)
     : t(`home.${toUnpacked ? 'content_mode.to_unpacked' : 'content_mode.to_archive'}`)
+  // Automatic chapter splitting can invalidate reading positions on revert even without manual edits.
   const description = step
     ? t(`home.${step === 'missing' ? 'content_mode.source_missing' : 'content_mode.source_changed'}`)
     : t(`home.${toUnpacked ? 'content_mode.enable_description' : 'content_mode.readonly_description'}`)

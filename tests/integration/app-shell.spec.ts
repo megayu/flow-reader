@@ -201,6 +201,22 @@ test('uses original-file references by default and persists the import mode', as
     .toBe('referenced')
 })
 
+test('warns about cache cleanup only when discarding unexported edits', async ({ page }) => {
+  const settings = await openSettings(page)
+  await settings.getByRole('button', { name: msg('settings.tabs.storage') }).click()
+  await settings.getByRole('button', { name: msg('settings.book_cache.clear') }).click()
+
+  const dialog = page.getByRole('dialog', { name: msg('settings.book_cache.confirm') })
+  const discard = dialog.getByRole('checkbox', { name: msg('settings.book_cache.discard_edits') })
+  const warning = dialog.getByText(msg('settings.book_cache.discard_warning'))
+  await expect(discard).not.toBeChecked()
+  await expect(warning).toBeHidden()
+  await discard.click()
+  await expect(warning).toBeVisible()
+  await discard.click()
+  await expect(warning).toBeHidden()
+})
+
 test('keeps zen mode unavailable in library mode', async ({ page }) => {
   const zenButton = page.getByRole('button', {
     name: msg('zen.enter'),

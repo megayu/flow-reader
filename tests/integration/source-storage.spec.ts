@@ -219,7 +219,7 @@ test('keeps the reading tab open until a changed-source mode switch is resolved'
   expect(state.contentModeSwitchOperations).toEqual([{ editable: false, id: book.id, resolution: 'overwrite' }])
 })
 
-test('discarding EPUB edits requires confirmation only when annotations are present', async ({ page }) => {
+test('the save dialog warns before discarding EPUB edits with or without annotations', async ({ page }) => {
   const annotated = createTestBook({
     ...editableManagedBook,
     annotations: [
@@ -245,31 +245,17 @@ test('discarding EPUB edits requires confirmation only when annotations are pres
     await expect(confirm).toBeFocused()
     await expect(confirm).toHaveCSS('box-shadow', /inset/)
     await confirm.click()
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: msg('home.content_mode.adopt_source') })
-      .click()
+    const conflict = page.getByRole('dialog', { name: msg('home.content_mode.source_conflict_title') })
+    await expect(conflict).toContainText(msg('home.content_mode.source_changed'))
+    const save = conflict.getByRole('button', { name: msg('action.save') })
+    await expect(save).toBeFocused()
+    await expect(save).toHaveCSS('box-shadow', /inset/)
+    await conflict.getByRole('button', { name: msg('home.content_mode.adopt_source') }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
   }
   const operations = () => page.evaluate(() => (window as any).__FLOW_TEST_TAURI__.contentModeSwitchOperations)
   await discard('Editable EPUB')
-  const warning = page.getByRole('dialog', { name: msg('home.content_mode.discard_title') })
-  await expect(warning).toContainText(msg('home.content_mode.discard_description'))
-  await expect(warning.getByRole('button', { name: msg('action.cancel') })).toBeFocused()
-  const conflict = page.getByRole('dialog', { name: msg('home.content_mode.source_conflict_title') })
-  const discardEdits = conflict.getByRole('button', { name: msg('home.content_mode.adopt_source') })
-  const save = conflict.getByRole('button', { name: msg('action.save') })
-  await page.keyboard.press('Enter')
-  await expect(save).toBeVisible()
-  await discardEdits.click()
-  await warning.getByRole('button', { name: msg('action.cancel') }).click()
-  await expect(save).toBeFocused()
-  await expect(save).toHaveCSS('box-shadow', /inset/)
-  expect(await operations()).toEqual([])
-  await discardEdits.click()
-  await warning.getByRole('button', { name: msg('home.content_mode.adopt_source') }).click()
-  await expect(warning).toHaveCount(0)
   await discard('Referenced Book')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(await operations()).toEqual(
     [annotated, referencedBook].map(({ id }) => ({ id, editable: false, resolution: 'adopt' })),
   )

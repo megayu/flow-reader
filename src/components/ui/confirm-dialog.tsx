@@ -42,8 +42,10 @@ function ConfirmDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        {description && <div className="text-muted-foreground leading-relaxed">{description}</div>}
-        {children}
+        <div className="grid gap-2">
+          {children}
+          {description && <div className="text-muted-foreground leading-relaxed">{description}</div>}
+        </div>
         <DialogFooter>
           <Button
             ref={cancelRef}

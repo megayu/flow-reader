@@ -60,6 +60,7 @@ export function BookCacheSetting() {
       {confirmOpen && (
         <ConfirmDialog
           title={t('settings.book_cache.confirm')}
+          description={discardUnexportedEdits && t('settings.book_cache.discard_warning')}
           cancelLabel={t('action.cancel')}
           confirmLabel={t('settings.book_cache.clear')}
           onClose={closeConfirm}
