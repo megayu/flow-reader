@@ -197,18 +197,26 @@ pub(super) fn switch_book_content_mode_impl(
     if book.source_format != BookSourceFormat::Epub {
         return Err("TXT books do not support content mode switching".to_string());
     }
+    if let Some(BookModeSwitchResolution::Split { revision, .. }) = &resolution
+        && (!editable || book.editable || current_book_revision(&book) != *revision)
+    {
+        return Err("Book changed during EPUB split".into());
+    }
+    if editable && book.content_mode == BookContentMode::ArchiveOnly {
+        return Err("Archive-only EPUBs cannot be unpacked".to_string());
+    }
+    let complete = |book| BookModeSwitchResult {
+        book: Some(book),
+        ..Default::default()
+    };
+    if editable == book.editable {
+        return storage.compose_book(&book).map(complete);
+    }
     if editable {
-        if book.content_mode == BookContentMode::ArchiveOnly {
-            return Err("Archive-only EPUBs cannot be unpacked".to_string());
-        }
-        if book.editable {
-            return Ok(BookModeSwitchResult {
-                book: Some(storage.compose_book(&book)?),
-                conflict: None,
-            });
-        }
-        let enable = |repaired| {
-            storage.writer()?.commit(|library| {
+        let enable = |repaired, locations: Option<model::SplitLocations>| {
+            let mut writer = storage.writer()?;
+            let mut files = Vec::new();
+            let result = writer.commit(|library| {
                 let current = library
                     .books
                     .iter_mut()
@@ -220,34 +228,78 @@ pub(super) fn switch_book_content_mode_impl(
                 }
                 current.editable = true;
                 current.updated_at = current.updated_at.max(Some(now));
-                storage.compose_book(current)
-            })
+                if let Some(locations) = locations {
+                    let mut state = storage.read_existing_book_state(&id)?.unwrap_or_else(|| BookState {
+                        percentage: current.percentage,
+                        ..BookState::default()
+                    });
+                    if state.annotations.len() != locations.annotations.len() {
+                        return Err("Book changed during EPUB split".into());
+                    }
+                    for (note, (cfi, spine)) in state.annotations.iter_mut().zip(locations.annotations) {
+                        note["cfi"] = Value::String(cfi);
+                        note["spine"] = spine;
+                    }
+                    if let Some(Value::Object(config)) = &mut state.configuration {
+                        config.remove("spread");
+                    }
+                    state.cfi = locations.cfi;
+                    state.updated_at = current.updated_at;
+                    current.cfi = state.cfi.clone();
+                    current.percentage = state.percentage;
+                    files.push(BookFileTransaction::begin_state(storage, &id)?);
+                    storage.write_book_state(&id, &state)?;
+                }
+                storage.compose_book(current).map(complete)
+            });
+            BookFileTransaction::finish(files, result)
         };
-        let record = if find_unpacked_opf_path(&storage.book_dir(&id).join(UNPACKED_DIR)).is_ok() {
-            enable(false)?
+        let unpacked = storage.book_dir(&id).join(UNPACKED_DIR);
+        let result = if let Some(BookModeSwitchResolution::Split { state, .. }) = resolution {
+            find_unpacked_opf_path(&unpacked)?;
+            let result = match state {
+                Some(state) => enable(true, Some(state)),
+                None => Err("Invalid EPUB split result".into()),
+            };
+            if result.is_err() {
+                fs::remove_dir_all(&unpacked).map_err(|error| error.to_string())?;
+            }
+            result?
+        } else if resolution.is_none() && find_unpacked_opf_path(&unpacked).is_ok() {
+            enable(false, None)?
         } else {
+            // A leftover copy has no confirmed locations. Plan from the archive on every retry.
+            let protected = match resolution {
+                Some(BookModeSwitchResolution::Protect(ranges)) => ranges,
+                _ => Some(Default::default()),
+            };
             tasks.run_io_observed(storage.root(), book.size, TaskPriority::Foreground, || {
-                with_unpacked_package(storage, &book, materialize_epub_package, |_, repaired| enable(repaired))
+                with_unpacked_package(
+                    storage,
+                    &book,
+                    |src, dir| epub_import::materialize_with_splits(src, dir, protected),
+                    |_, repaired, splits| {
+                        if splits.is_empty() {
+                            return enable(repaired, None);
+                        }
+                        // The engine must relocate existing positions before editing can be enabled.
+                        Ok(BookModeSwitchResult {
+                            splits,
+                            ..Default::default()
+                        })
+                    },
+                )
             })?
         };
         storage.release_archive_resource(&id);
-        return Ok(BookModeSwitchResult {
-            book: Some(record),
-            conflict: None,
-        });
-    }
-    if !book.editable {
-        return Ok(BookModeSwitchResult {
-            book: Some(storage.compose_book(&book)?),
-            conflict: None,
-        });
+        return Ok(result);
     }
 
     let (source_path, source) = read_mode_switch_source(storage, &book);
     if let Some(conflict) = mode_switch_conflict(&book, source.as_ref()).filter(|_| resolution.is_none()) {
         return Ok(BookModeSwitchResult {
-            book: None,
             conflict: Some(conflict),
+            ..Default::default()
         });
     }
 
@@ -300,10 +352,7 @@ pub(super) fn switch_book_content_mode_impl(
         finish(adopted)?
     };
     storage.remove_derived_memory_caches(&id);
-    Ok(BookModeSwitchResult {
-        book: Some(record),
-        conflict: None,
-    })
+    Ok(complete(record))
 }
 
 pub(super) fn inspect_book_content_access(storage: &AppStorage, book: &StoredBook) -> Result<BookContentMode, String> {
@@ -546,19 +595,24 @@ pub(super) fn publish_unpacked_book_package_with(
     book: &StoredBook,
     materialize: impl FnOnce(&Path, &Path) -> Result<bool, String>,
 ) -> Result<PathBuf, String> {
-    with_unpacked_package(storage, book, materialize, |path, changed| {
-        if changed {
-            mark_library_book_content_updated(storage, &book.id)?;
-        }
-        Ok(path)
-    })
+    with_unpacked_package(
+        storage,
+        book,
+        |src, dir| materialize(src, dir).map(|changed| (changed, ())),
+        |path, changed, ()| {
+            if changed {
+                mark_library_book_content_updated(storage, &book.id)?;
+            }
+            Ok(path)
+        },
+    )
 }
 
-fn with_unpacked_package<T>(
+fn with_unpacked_package<T, P>(
     storage: &AppStorage,
     book: &StoredBook,
-    materialize: impl FnOnce(&Path, &Path) -> Result<bool, String>,
-    publish: impl FnOnce(PathBuf, bool) -> Result<T, String>,
+    materialize: impl FnOnce(&Path, &Path) -> Result<(bool, P), String>,
+    publish: impl FnOnce(PathBuf, bool, P) -> Result<T, String>,
 ) -> Result<T, String> {
     let book_dir = storage.book_dir(&book.id);
     let unpacked_dir = book_dir.join(UNPACKED_DIR);
@@ -566,7 +620,7 @@ fn with_unpacked_package<T>(
 
     let temp_dir = unpack_temp_dir(&unpacked_dir);
     let result = (|| {
-        let changed = materialize(&book_path, &temp_dir)?;
+        let (changed, payload) = materialize(&book_path, &temp_dir)?;
         let opf = find_unpacked_opf_path(&temp_dir)?;
         let relative = opf.strip_prefix(&temp_dir).map_err(|error| error.to_string())?;
         if !book_content_still_current(storage, book)? {
@@ -579,7 +633,7 @@ fn with_unpacked_package<T>(
         let files = BookFileTransaction::begin_working_copy(storage, &book.id, false)?;
         let result = fs::rename(&temp_dir, &unpacked_dir)
             .map_err(|error| error.to_string())
-            .and_then(|()| publish(unpacked_dir.join(relative), changed));
+            .and_then(|()| publish(unpacked_dir.join(relative), changed, payload));
         BookFileTransaction::finish(vec![files], result)
     })();
     if result.is_err()

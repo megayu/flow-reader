@@ -38,13 +38,22 @@ pub(super) fn remove_epub_import_temp(path: &Path) {
 }
 
 pub(in crate::storage) fn materialize_epub_package(source_path: &Path, unpacked_dir: &Path) -> Result<bool, String> {
+    materialize_with_splits(source_path, unpacked_dir, Some(Default::default())).map(|(changed, _)| changed)
+}
+
+pub(in crate::storage) fn materialize_with_splits(
+    source_path: &Path,
+    unpacked_dir: &Path,
+    protected: Option<model::EpubRanges>,
+) -> Result<(bool, Vec<Value>), String> {
     unpack_epub(source_path, unpacked_dir)?;
-    let mut changed = normalize_unpacked_epub_structure(unpacked_dir)?;
+    let mut splits = Vec::new();
+    let mut changed = normalize_with_splits(unpacked_dir, &mut splits, protected)?;
     if let Some((archive_path, data)) = read_epub_cover_png_repair(source_path)? {
         fs::write(unpacked_resource_path(unpacked_dir, &archive_path), data).map_err(|error| error.to_string())?;
         changed = true;
     }
-    Ok(changed)
+    Ok((changed, splits))
 }
 
 pub(in crate::storage) struct PreparedEpubImport {

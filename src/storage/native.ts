@@ -3,6 +3,7 @@ import { type Channel, convertFileSrc, invoke as invokeNative } from '@tauri-app
 import type { Settings } from '../settings/configuration'
 import type { SettingsBootstrap } from '../settings/sync'
 
+import type { EpubRanges, EpubSplit, remapEpubPositions } from './epubSplit'
 import type {
   BookCacheClearProgress,
   BookExportFormat,
@@ -99,8 +100,11 @@ interface StorageCommands {
   switch_book_content_mode(args: {
     id: string
     editable: boolean
-    resolution?: BookModeSwitchResolution
-  }): BookModeSwitchResult
+    resolution?:
+      | BookModeSwitchResolution
+      | { protect: EpubRanges | null }
+      | { split: { revision: number; state: ReturnType<typeof remapEpubPositions> } }
+  }): BookModeSwitchResult & { splits?: EpubSplit[] }
   update_book(args: { id: string; changes: Pick<BookRecord, 'metadata'> & { updatedAt?: number } }): CoverRecord | null
   update_book_reading_status(args: { ids: string[]; readingStatus: ReadingStatus | null }): void
   update_book_tags(args: { ids: string[]; addTagIds: string[]; removeTagIds: string[] }): BookRecord[]
