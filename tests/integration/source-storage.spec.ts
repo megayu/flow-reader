@@ -4,7 +4,7 @@ import type { BookRecord } from '../../src/storage'
 import { createTestBook } from '../support/book-fixtures'
 import { epubFixturePackageUrl, installEpubFixtureRoutes } from '../support/epub-fixture'
 import { msg } from '../support/i18n'
-import { installTauriMock } from '../support/tauri-mock'
+import { installTauriMock, setBookSourceStatus } from '../support/tauri-mock'
 
 const missingArchiveBook: BookRecord = createTestBook({
   id: 'missing-archive',
@@ -104,6 +104,26 @@ test('replaces the archive badge and warns when its referenced source is missing
   await expect(alert).toContainText(msg('home.source_unavailable'))
   await expect(alert).toContainText('moved or deleted')
   await expect(page.locator('[data-flow-reader]')).toHaveCount(0)
+})
+
+test('opens a restored referenced archive without leaving the library first', async ({ page }) => {
+  const book = createTestBook({ ...missingArchiveBook, cfi: 'chapter_001.xhtml' })
+  await installEpubFixtureRoutes(page)
+  await installTauriMock(page, {
+    books: [book],
+    readerSources: { [book.id]: epubFixturePackageUrl },
+    sourceStatuses: { [book.id]: 'missing' },
+  })
+  await page.goto('/')
+  const card = page.locator('[data-flow-library-book-card]')
+  await expect(card.locator('svg.lucide-book-x')).toBeVisible()
+
+  await setBookSourceStatus(page, book.id, 'available')
+  await card.click()
+  const frame = page.locator('[data-flow-reader-pane] iframe').filter({ visible: true }).first().contentFrame()
+  await expect(frame.locator('body')).toContainText('Rabbit-Hole')
+  await page.keyboard.press('v')
+  await expect(card.locator('svg.lucide-archive')).toBeVisible()
 })
 
 test('closes a referenced archive tab and notifies when its source is unreadable during open', async ({ page }) => {

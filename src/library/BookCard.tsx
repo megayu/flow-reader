@@ -169,11 +169,16 @@ const BookCardComponent: React.FC<BookCardProps> = ({
   const showNewBookMarker = isNewBook(book)
 
   const openBook = useCallback(
-    (activate = true) => {
-      if (isBookSourceUnavailable(sourceStatus)) {
+    async (activate = true) => {
+      let status = sourceStatus
+      if (isBookSourceUnavailable(status)) {
+        const [source] = await db.books.checkSourceStatuses([book.id]).catch(() => [])
+        status = source?.status ?? status
+      }
+      if (isBookSourceUnavailable(status)) {
         notify({
           autoCloseMs: false,
-          description: t(bookSourceDescriptionKey(sourceStatus)),
+          description: t(bookSourceDescriptionKey(status)),
           title: t('home.source_unavailable'),
           type: 'error',
         })

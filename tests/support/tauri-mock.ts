@@ -89,6 +89,7 @@ type TauriEventInternals = {
 }
 
 interface TauriMockState {
+  sourceStatuses: Record<string, BookSourceStatus>
   exports: Array<{ format: string; id: string; outputPath: string }>
   fullscreen: boolean
   cancelledDictionarySessions: number[]
@@ -265,6 +266,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
       }
 
       globalWindow.__FLOW_TEST_TAURI__ = {
+        sourceStatuses: fixtureSourceStatuses,
         bookImportOperations: [],
         contentModeSwitchOperations: [],
         cancelledDictionarySessions: [],
@@ -919,6 +921,16 @@ export async function installTauriMock(page: Page, options: TauriMockOptions = {
       }
     },
     { ...options, windowUiState: testWindowUiState },
+  )
+}
+
+export async function setBookSourceStatus(page: Page, id: string, status: BookSourceStatus) {
+  await page.evaluate(
+    ({ id, status }) => {
+      const state = (window as TauriMockWindow).__FLOW_TEST_TAURI__!
+      state.sourceStatuses[id] = status
+    },
+    { id, status },
   )
 }
 
