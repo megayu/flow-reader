@@ -4,19 +4,18 @@ import type { BookTab } from '../../models/reader'
 
 import { type ChapterFindState, initialChapterFind } from './chapterFindModel'
 
-function getSelectedText(windows: readonly Window[]) {
+function getFindSelection(windows: readonly Window[], tab: BookTab) {
   for (const win of windows) {
     try {
       const selection = win.getSelection()
       const text = selection?.toString().replace(/\s+/g, ' ').trim()
       if (text && !selection?.isCollapsed && selection?.anchorNode?.isConnected) {
-        return text
+        return { text, sectionIndex: tab.viewForWindow(win)?.section?.index }
       }
     } catch (_error) {
       // The iframe may have been detached while handling a shortcut.
     }
   }
-  return ''
 }
 
 interface ChapterFindControllerOptions {
@@ -43,8 +42,8 @@ export function useChapterFindController({
   }, [])
 
   const open = useCallback(() => {
-    const sectionIndex = findScopeSectionIndex()
-    const selectedText = getSelectedText(activeFrameWindows)
+    const selection = getFindSelection(activeFrameWindows, tab)
+    const sectionIndex = selection?.sectionIndex ?? findScopeSectionIndex()
 
     onOpen()
     activeFrameWindows.forEach((frame) => frame.getSelection()?.removeAllRanges())
@@ -53,7 +52,7 @@ export function useChapterFindController({
     setState((current) => ({
       ...current,
       open: true,
-      query: selectedText || current.query,
+      query: selection?.text ?? current.query,
       sectionIndex,
       activeIndex: 0,
     }))

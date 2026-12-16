@@ -6964,6 +6964,31 @@ test('keeps final-page tabs stable across tab switches and sidebar relayouts', a
   expect(stableFinalB.frames.every((frame) => frame.width > 250)).toBe(true)
 })
 
+test('uses the selected chapter for chapter find on a cross-section spread', async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 })
+  await openFixtureBook(page, 0)
+  await waitForStableReaderLayout(page, { sidebarVisible: true })
+  const spread = await goToCrossSectionSpread(page)
+  const query = await page.evaluate(({ rightSectionIndex }) => {
+    const views = (window as any).reader.focusedBookTab.rendition.session.getViews()
+    const doc: Document = views.find((view: any) => view.section.index === rightSectionIndex).window.document
+    const heading = doc.querySelector('h2')
+    if (!heading) throw new Error('Missing right-page heading')
+    const range = doc.createRange()
+    range.selectNodeContents(heading)
+    doc.getSelection()!.addRange(range)
+    return range.toString().trim()
+  }, spread)
+  const input = page.getByRole('textbox', { name: msg('reader.find_current_chapter') })
+  await page.keyboard.press(findShortcut)
+  await expect(input).toHaveValue(query)
+  await expect(page.getByText(/^1\/[1-9]\d*$/)).toBeVisible()
+  await input.press('Escape')
+  await page.keyboard.press(findShortcut)
+  await expect(input).toHaveValue(query)
+  await expect(page.getByText('0/0', { exact: true })).toBeVisible()
+})
+
 test('keeps right-page cross-section header and overlays in sync', async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 })
 

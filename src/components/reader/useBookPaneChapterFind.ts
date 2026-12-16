@@ -148,17 +148,17 @@ export function useBookPaneChapterFindResults({
   const section = tab.sections?.find((item) => item.index === findSectionIndex)
   const session = rendition?.session
   const layoutKey = section ? session?.sectionLayoutKey(section) : undefined
-  const scopeIndex = readingOrderStartSectionIndex(
-    session?.currentSpread,
-    session?.paginationModel().spreadSlotOrder,
-    tab.currentSection?.index,
-  )
+  // A selection can start a search in either chapter of a spread.
+  const chapterOutOfView =
+    findSectionIndex !== undefined &&
+    tab.visibleSectionIndexes.length > 0 &&
+    !tab.visibleSectionIndexes.includes(findSectionIndex)
 
   useEffect(() => {
     const query = findQuery.trim()
     previousLocationKey.current = undefined
 
-    if (findOpen && scopeIndex !== undefined && scopeIndex !== findSectionIndex) {
+    if (findOpen && chapterOutOfView) {
       setState((current) => ({ ...current, open: false, results: [], activeIndex: 0, searching: false }))
       return
     }
@@ -209,7 +209,18 @@ export function useBookPaneChapterFindResults({
     return () => {
       controller.abort()
     }
-  }, [active, findOpen, findQuery, findSectionIndex, layoutKey, session, scopeIndex, section, setState, viewVersion])
+  }, [
+    active,
+    findOpen,
+    findQuery,
+    findSectionIndex,
+    layoutKey,
+    session,
+    chapterOutOfView,
+    section,
+    setState,
+    viewVersion,
+  ])
 
   useEffect(() => {
     if (!state.open || !active || !state.results.length || state.sectionIndex === undefined) {
