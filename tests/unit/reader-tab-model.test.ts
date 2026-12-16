@@ -109,32 +109,71 @@ test('a saved text edit keeps highlight endpoints and notes when the view has go
   const spine = { href: 'chapter.xhtml', index: 0 }
   const persist = vi.spyOn(db.books, 'persistState').mockResolvedValue(undefined)
   try {
-    for (const [before, after] of [
-      [range(0, 2), range(0, 2)],
-      [range(4, 6), range(3, 5)],
-      [range(1, 6), range(1, 5)],
-      [range(2, 4), range(2, 3)],
-      [range(3, 6), range(3, 6)],
-      ['epubcfi(/6/2!/4,/2/1:4,/4/1:6)', 'epubcfi(/6/2!/4,/2/1:3,/4/1:6)'],
+    for (const [before, after, text, expected, newText] of [
+      [range(0, 2), range(0, 2), 'ab', 'ab', 'X'],
+      [range(4, 6), range(3, 5), 'ef', 'ef', 'X'],
+      [range(1, 6), range(1, 5), 'bcdef', 'bXef', 'X'],
+      [range(2, 4), range(2, 3), 'cd', 'X', 'X'],
+      [range(3, 6), range(2, 5), 'def', 'Xef', 'X'],
+      [range(3, 6), range(3, 6), 'def', 'Yef', 'XY'],
+      [range(3, 6), range(4, 7), 'def', 'Zef', 'XYZ'],
+      [range(3, 6), range(3, 7), 'def', '𠮷ef', 'X𠮷'],
+      [range(3, 6), range(4, 7), 'def', 'def', 'cXd'],
+      [range(3, 6), range(3, 5), 'def', 'ef', 'c'],
+      [range(1, 3), range(1, 3), 'bc', 'bX', 'XYZ'],
+      [range(1, 3), range(1, 3), 'bc', 'bc', 'cXd'],
+      [range(1, 3), range(1, 2), 'bc', 'b', 'd'],
+      [range(1, 3), range(1, 2), 'bc', 'b', ''],
+      [range(1, 5), range(1, 5), 'bcde', 'bXYe', 'XY'],
+      ['epubcfi(/6/2!/4,/2/1:4,/4/1:6)', 'epubcfi(/6/2!/4,/2/1:3,/4/1:6)', 'excerpt', 'excerpt', 'X'],
     ] as const) {
       const reader = proxy(new readerModel.Reader())
       const book = createTestBook()
       reader.addTab(book)
       const tab = reader.focusedBookTab
-      await tab.putAnnotation(before, 'yellow', 'excerpt', 'note', spine)
+      await tab.putAnnotation(before, 'yellow', text, 'note', spine)
       await reader.applyBookContentEdit({ ...book, revision: 2 }, spine.href, tab, {
         target: { sectionHref: spine.href, textNodeText: 'abcdef', textNodeIndex: 0, startOffset: 2, endOffset: 4 },
         sectionIndex: spine.index,
         selectionCfi: range(2, 4),
         oldText: 'cd',
-        newText: 'X',
+        newText,
       })
       const saved = persist.mock.calls.at(-1)?.[0].state.annotations
       assert.equal(saved?.[0]?.cfi, after)
       assert.equal(saved?.[0]?.notes, 'note')
-      assert.equal(saved?.[0]?.text, 'excerpt')
+      assert.equal(saved?.[0]?.text, expected)
       assert.equal(tab.overlayState.annotations[0].cfi, after)
     }
+  } finally {
+    persist.mockRestore()
+  }
+})
+
+test('deleting a highlighted word frees its range for the next note even with trailing whitespace', async () => {
+  const reader = proxy(new readerModel.Reader())
+  const book = createTestBook()
+  reader.addTab(book)
+  const tab = reader.focusedBookTab
+  const spine = { href: 'chapter.xhtml', index: 0 }
+  const first = 'epubcfi(/6/2!/4/2,/1:2,/1:5)'
+  const persist = vi.spyOn(db.books, 'persistState').mockResolvedValue(undefined)
+  try {
+    await tab.putAnnotation(first, 'yellow', 'ab', 'removed', spine)
+    await tab.putAnnotation('epubcfi(/6/2!/4/2,/1:5,/1:8)', 'blue', 'cde', 'kept', spine)
+    await reader.applyBookContentEdit({ ...book, revision: 2 }, spine.href, tab, {
+      target: { sectionHref: spine.href, textNodeText: 'x ab cde', textNodeIndex: 0, startOffset: 1, endOffset: 4 },
+      sectionIndex: 0,
+      selectionCfi: 'epubcfi(/6/2!/4/2,/1:1,/1:4)',
+      oldText: ' ab',
+      newText: '',
+    })
+    const saved = persist.mock.calls.at(-1)![0].state.annotations
+    assert.deepEqual(
+      saved.map(({ cfi, notes, text }) => [cfi, notes, text]),
+      [[first, 'kept', 'cde']],
+    )
+    assert.deepEqual(tab.overlayState.annotations, saved)
   } finally {
     persist.mockRestore()
   }

@@ -113,10 +113,19 @@ const AnnotationPane: React.FC = () => {
     return () => frameWindows.forEach((frame) => frame.removeEventListener('mousedown', closePopovers, true))
   }, [focusedBookTab?.viewVersion, popoverOpen])
 
-  const annotations = useMemo(
-    () => (focusedBookTab?.overlayState.annotations as Annotation[]) ?? [],
-    [focusedBookTab?.overlayState.annotations],
-  )
+  const savedAnnotations = focusedBookTab?.overlayState.annotations as Annotation[] | undefined
+  const tocVersion = focusedBookTab?.tocVersion
+  const annotations = useMemo(() => {
+    void tocVersion
+    const tab = reader.focusedBookTab
+    if (!tab || !savedAnnotations) return []
+    return savedAnnotations.map((annotation) => {
+      const { spine } = annotation
+      const title = tab.annotationSectionTitle(spine.index, spine.href)
+      if (!title || title === spine.title) return annotation
+      return { ...annotation, spine: { ...spine, title } }
+    })
+  }, [savedAnnotations, tocVersion])
   const sortedAnnotations = useMemo(() => {
     const tab = reader.focusedBookTab
     if (!tab) return []

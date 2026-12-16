@@ -2355,6 +2355,7 @@ test('refreshes the current table of contents after a generated TXT heading repl
     const navItem = section?.navitem ?? tab.mapSectionToNavItem(section?.href)
     if (!section?.href || !navItem) throw new Error('Missing generated TXT navigation item')
     navItem.label = 'Volume One'
+    await tab.putAnnotation(tab.rangeToCfi(range), 'yellow', 'Volume One', 'note', section)
     const previousTocVersion = tab.tocVersion
 
     await reader.applyBookContentEdit(
@@ -2394,6 +2395,11 @@ test('refreshes the current table of contents after a generated TXT heading repl
     tocVersionDelta: 1,
   })
   await expect(page.getByRole('button', { name: 'Volume Two', exact: true })).toBeVisible()
+  await page
+    .locator('.ActivityBar')
+    .getByRole('button', { name: msg('annotation.title') })
+    .click()
+  await expect(page.locator('.SideBar .list-row').first()).toContainText('Volume Two')
 })
 
 test('reloads an imported replacement now for the active tab and on activation for an inactive tab', async ({

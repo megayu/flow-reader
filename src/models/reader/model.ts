@@ -701,7 +701,7 @@ export class BookTab {
   }
 
   shiftAnnotations(edit: TextEdit) {
-    if (edit.oldText.length === edit.newText.length || !this.book.annotations.length) return false
+    if (!this.book.annotations.length) return false
     return this.persistence.shiftAnnotations(this.persistenceHost(), edit)
   }
 
@@ -1047,6 +1047,19 @@ export class BookTab {
 
     return view.contents!.cfiFromRange(range)
   }
+
+  annotationSectionTitle(index: number, href: string) {
+    const section = this.sections?.[index]
+    if (!section || section.href !== href) return
+    // One EPUB section may contain several chapter anchors. Its active label follows the reader.
+    if (this.book.sourceFormat !== 'txt') {
+      const entries = this.sectionNavIndex?.entriesBySectionIndex.get(index)
+      if (entries?.length !== 1) return
+      return entries[0]?.item.label?.trim()
+    }
+    return section.navitem?.label?.trim()
+  }
+
   putAnnotation(cfi: string, color: AnnotationColor, text: string, notes?: string, section = this.section) {
     const spine = section ?? this.section
     if (!spine) return Promise.resolve()
@@ -2085,7 +2098,6 @@ export class BookTab {
 
 interface BookContentEditPatch extends TextEdit {
   document?: Document
-  textNode?: Text
 }
 
 export function completeTabOpen(opening: BookTab | Promise<BookTab>, onOpened: () => void) {
