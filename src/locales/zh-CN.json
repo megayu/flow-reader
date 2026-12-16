@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "退出批量选择模式",
   "home.content_mode.adopt_source": "放弃",
   "home.content_mode.archive_complete": "已恢复只读",
+  "home.content_mode.discard_description": "恢复原文件后，当前的编辑内容将丢失。部分标注和笔记可能会出现在错误的位置，或无法在正文中显示。",
+  "home.content_mode.discard_title": "放弃编辑内容？",
   "home.content_mode.enable_description": "创建可编辑副本，占用额外存储空间。如果书籍已打开，对应的阅读标签将关闭。",
   "home.content_mode.readonly_description": "删除可编辑副本，节省存储空间。如果书籍已打开，对应的阅读标签将关闭。",
   "home.content_mode.recreate_source": "重新创建",

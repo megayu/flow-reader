@@ -2340,6 +2340,13 @@ export class Reader {
     return this.removeTab(this.selectedIndex)
   }
 
+  async hasBookAnnotations(bookId: string) {
+    await this.closingBooks.get(bookId)
+    const book = this.findBookTab(bookId)?.tab.book ?? (await db.books.get(bookId))
+    if (!book) throw new Error(`Book not found: ${bookId}`)
+    return book.annotations.length > 0
+  }
+
   closeBookTab(bookId: string) {
     const located = this.findBookTab(bookId)
     if (located) return this.removeTab(located.tabIndex)

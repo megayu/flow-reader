@@ -25,6 +25,7 @@ import { readerPageTooltipContentStyle } from '../components/appTooltipStyles'
 import { BookTooltipContent } from '../components/BookTooltipContent'
 import { ReadingStatusIcon } from '../components/ReadingStatusIcon'
 import { Button } from '../components/ui/button'
+import { ConfirmDialog } from '../components/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import {
   ContextMenu,
@@ -136,11 +137,7 @@ interface BookCardProps {
   onOpenBook: () => void
 }
 
-type BookCardDialog =
-  | { type: 'edit' }
-  | { type: 'info' }
-  | { type: 'tags' }
-  | { type: 'mode'; conflict?: BookModeSwitchConflict }
+const bookCardDialogs = { edit: EditBookDialog, info: BookInfoDialog, tags: BookTagsDialog, mode: BookModeDialog }
 
 const BookCardComponent: React.FC<BookCardProps> = ({
   book,
@@ -161,10 +158,10 @@ const BookCardComponent: React.FC<BookCardProps> = ({
   const notifyError = useNotifyError()
   const [statusMenuOpen, setStatusMenuOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [activeDialog, setActiveDialog] = useState<BookCardDialog>()
+  const [activeDialog, setActiveDialog] = useState<keyof typeof bookCardDialogs>()
+  const ActiveDialog = activeDialog && bookCardDialogs[activeDialog]
   const [exportingFormat, setExportingFormat] = useState<BookExportFormat>()
   const [exportFormatsExpanded, setExportFormatsExpanded] = useState(false)
-  const [switchingMode, setSwitchingMode] = useState(false)
   const longPressRef = useRef<number | 'triggered' | undefined>(undefined)
 
   const displayTitle = getBookDisplayTitle(book)
@@ -314,41 +311,6 @@ const BookCardComponent: React.FC<BookCardProps> = ({
         })
       })
       .finally(() => setExportingFormat(undefined))
-  }
-
-  function switchContentMode(resolution?: BookModeSwitchResolution) {
-    const editable = !book.editable
-    setSwitchingMode(true)
-    void (async () => {
-      if (!resolution) {
-        const conflict = await db.books.checkContentModeSwitch(book.id, editable)
-        if (conflict) {
-          setActiveDialog({ type: 'mode', conflict })
-          return
-        }
-      }
-
-      const result = await reader.switchBookContentMode(book.id, editable, resolution)
-      if (result.conflict) {
-        setActiveDialog({ type: 'mode', conflict: result.conflict })
-        return
-      }
-      setActiveDialog(undefined)
-      notify({
-        title: t(`home.${editable ? 'content_mode.unpacked_complete' : 'content_mode.archive_complete'}`),
-        type: 'success',
-      })
-    })()
-      .catch((error) => {
-        console.error(error)
-        notify({
-          autoCloseMs: false,
-          description: formatErrorMessage(error),
-          title: t('error.content_mode_switch_failed'),
-          type: 'error',
-        })
-      })
-      .finally(() => setSwitchingMode(false))
   }
 
   return (
@@ -570,23 +532,23 @@ const BookCardComponent: React.FC<BookCardProps> = ({
           <BookContextMenuItem
             Icon={PencilIcon}
             label={t('book.edit_details')}
-            onSelect={() => setActiveDialog({ type: 'edit' })}
+            onSelect={() => setActiveDialog('edit')}
           />
           <BookContextMenuItem
             Icon={TagIcon}
             label={t('home.context.set_tags')}
-            onSelect={() => setActiveDialog({ type: 'tags' })}
+            onSelect={() => setActiveDialog('tags')}
           />
           <BookContextMenuItem
             Icon={InfoIcon}
             label={t('home.context.info')}
-            onSelect={() => setActiveDialog({ type: 'info' })}
+            onSelect={() => setActiveDialog('info')}
           />
           {book.sourceFormat === 'epub' && !isArchiveOnlyBook(book) && (
             <BookContextMenuItem
               Icon={book.editable ? ArchiveIcon : ArchiveRestoreIcon}
               label={t(`home.${book.editable ? 'content_mode.to_archive' : 'content_mode.to_unpacked'}`)}
-              onSelect={() => setActiveDialog({ type: 'mode' })}
+              onSelect={() => setActiveDialog('mode')}
             />
           )}
           {!exportFormatsExpanded ? (
@@ -634,52 +596,76 @@ const BookCardComponent: React.FC<BookCardProps> = ({
           />
         </ContextMenuContent>
       </ContextMenu>
-      {activeDialog?.type === 'edit' && <EditBookDialog book={book} onClose={() => setActiveDialog(undefined)} />}
-      {activeDialog?.type === 'tags' && <BookTagsDialog book={book} onClose={() => setActiveDialog(undefined)} />}
-      {activeDialog?.type === 'info' && (
-        <BookInfoDialog book={book} cover={cover} onClose={() => setActiveDialog(undefined)} />
-      )}
-      {activeDialog?.type === 'mode' && (
-        <BookModeDialog
-          book={book}
-          conflict={activeDialog.conflict}
-          busy={switchingMode}
-          onClose={() => setActiveDialog(undefined)}
-          onSwitch={switchContentMode}
-        />
-      )}
+      {ActiveDialog && <ActiveDialog book={book} cover={cover} onClose={() => setActiveDialog(undefined)} />}
     </div>
   )
 }
 
 export const BookCard = memo(BookCardComponent)
 
-function BookModeDialog({
-  book,
-  busy,
-  conflict,
-  onClose,
-  onSwitch,
-}: {
-  book: BookRecord
-  busy: boolean
-  conflict?: BookModeSwitchConflict
-  onClose: () => void
-  onSwitch: (resolution?: BookModeSwitchResolution) => void
-}) {
+function BookModeDialog({ book, onClose }: { book: BookRecord; onClose: () => void }) {
   const t = useTranslation()
+  const notify = useNotify()
+  const [busy, setBusy] = useState(false)
+  const [step, setStep] = useState<BookModeSwitchConflict | 'discard'>()
   const primaryActionRef = useRef<HTMLButtonElement>(null)
   const toUnpacked = !book.editable
-  const title = conflict
-    ? t(`home.${conflict === 'missing' ? 'content_mode.source_missing_title' : 'content_mode.source_conflict_title'}`)
-    : t(`home.${toUnpacked ? 'content_mode.to_unpacked' : 'content_mode.to_archive'}`)
-  const description = conflict
-    ? t(`home.${conflict === 'missing' ? 'content_mode.source_missing' : 'content_mode.source_changed'}`)
-    : t(`home.${toUnpacked ? 'content_mode.enable_description' : 'content_mode.readonly_description'}`)
 
   useEffect(() => {
     if (!busy) primaryActionRef.current?.focus()
   }, [busy])
+
+  async function onSwitch(resolution?: BookModeSwitchResolution) {
+    setBusy(true)
+    try {
+      if (!toUnpacked && !resolution) {
+        const conflict = await db.books.checkContentModeSwitch(book.id, false)
+        if (conflict) return setStep(conflict)
+      }
+      if (resolution === 'adopt' && step === 'changed' && (await reader.hasBookAnnotations(book.id))) {
+        return setStep('discard')
+      }
+
+      const result = await reader.switchBookContentMode(book.id, toUnpacked, resolution)
+      if (result.conflict) return setStep(result.conflict)
+      onClose()
+      notify({
+        title: t(toUnpacked ? 'home.content_mode.unpacked_complete' : 'home.content_mode.archive_complete'),
+        type: 'success',
+      })
+    } catch (error) {
+      console.error(error)
+      notify({
+        autoCloseMs: false,
+        title: t('error.content_mode_switch_failed'),
+        description: formatErrorMessage(error),
+        type: 'error',
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (step === 'discard') {
+    return (
+      <ConfirmDialog
+        title={t('home.content_mode.discard_title')}
+        description={t('home.content_mode.discard_description')}
+        cancelLabel={t('action.cancel')}
+        confirmLabel={t('home.content_mode.adopt_source')}
+        busy={busy}
+        onClose={() => setStep('changed')}
+        onConfirm={() => onSwitch('adopt')}
+      />
+    )
+  }
+
+  const title = step
+    ? t(`home.${step === 'missing' ? 'content_mode.source_missing_title' : 'content_mode.source_conflict_title'}`)
+    : t(`home.${toUnpacked ? 'content_mode.to_unpacked' : 'content_mode.to_archive'}`)
+  const description = step
+    ? t(`home.${step === 'missing' ? 'content_mode.source_missing' : 'content_mode.source_changed'}`)
+    : t(`home.${toUnpacked ? 'content_mode.enable_description' : 'content_mode.readonly_description'}`)
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
@@ -698,7 +684,7 @@ function BookModeDialog({
           <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>
             {t('action.cancel')}
           </Button>
-          {conflict === 'changed' && (
+          {step === 'changed' && (
             <Button type="button" variant="destructive" disabled={busy} onClick={() => onSwitch('adopt')}>
               {t('home.content_mode.adopt_source')}
             </Button>
@@ -707,12 +693,12 @@ function BookModeDialog({
             ref={primaryActionRef}
             type="button"
             disabled={busy}
-            onClick={() => onSwitch(conflict ? 'overwrite' : undefined)}
+            onClick={() => onSwitch(step ? 'overwrite' : undefined)}
           >
             {t(
-              conflict === 'missing'
+              step === 'missing'
                 ? 'home.content_mode.recreate_source'
-                : conflict === 'changed'
+                : step === 'changed'
                   ? 'action.save'
                   : 'home.context.confirm',
             )}

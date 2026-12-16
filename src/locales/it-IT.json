@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "Esci dalla modalità selezione",
   "home.content_mode.adopt_source": "Scarta",
   "home.content_mode.archive_complete": "Modalità di sola lettura ripristinata",
+  "home.content_mode.discard_description": "Ripristinando il file originale, perderai le modifiche. Alcune evidenziazioni e note potrebbero apparire nel punto sbagliato o non essere più visibili nel testo.",
+  "home.content_mode.discard_title": "Scartare le modifiche?",
   "home.content_mode.enable_description": "Verrà creata una copia modificabile (richiede spazio aggiuntivo). Se il libro è aperto, la relativa scheda di lettura verrà chiusa.",
   "home.content_mode.readonly_description": "La copia modificabile verrà eliminata per liberare spazio. Se il libro è aperto, la relativa scheda di lettura verrà chiusa.",
   "home.content_mode.recreate_source": "Ricrea",

@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "Выйти из режима выбора",
   "home.content_mode.adopt_source": "Отбросить изменения",
   "home.content_mode.archive_complete": "Режим «только чтение» восстановлен",
+  "home.content_mode.discard_description": "При возврате к исходному файлу внесённые изменения будут потеряны. Некоторые выделения и заметки могут сместиться или перестать отображаться в тексте.",
+  "home.content_mode.discard_title": "Отбросить изменения?",
   "home.content_mode.enable_description": "Будет создана редактируемая копия (занимает дополнительное место). Если книга открыта, вкладка чтения закроется.",
   "home.content_mode.readonly_description": "Редактируемая копия будет удалена для освобождения места. Если книга открыта, вкладка чтения закроется.",
   "home.content_mode.recreate_source": "Создать заново",

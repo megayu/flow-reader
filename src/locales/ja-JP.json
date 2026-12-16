@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "複数選択モードを終了",
   "home.content_mode.adopt_source": "破棄",
   "home.content_mode.archive_complete": "読み取り専用に戻しました",
+  "home.content_mode.discard_description": "元のファイルに戻すと、編集内容は失われます。一部のハイライトやメモの位置がずれたり、本文に表示されなくなったりする可能性があります。",
+  "home.content_mode.discard_title": "編集内容を破棄しますか？",
   "home.content_mode.enable_description": "編集可能なコピーを作成します（追加の容量を使用します）。書籍が開いている場合、読書タブは閉じられます。",
   "home.content_mode.readonly_description": "編集用コピーを削除して空き容量を増やします。書籍が開いている場合、読書タブは閉じられます。",
   "home.content_mode.recreate_source": "再作成",

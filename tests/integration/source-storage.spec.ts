@@ -219,6 +219,62 @@ test('keeps the reading tab open until a changed-source mode switch is resolved'
   expect(state.contentModeSwitchOperations).toEqual([{ editable: false, id: book.id, resolution: 'overwrite' }])
 })
 
+test('discarding EPUB edits requires confirmation only when annotations are present', async ({ page }) => {
+  const annotated = createTestBook({
+    ...editableManagedBook,
+    annotations: [
+      {
+        cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:4)',
+        spine: { index: 0, href: 'main.xhtml' },
+        text: 'Text',
+        color: 'yellow',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+  })
+  await installTauriMock(page, {
+    books: [annotated, referencedBook],
+    contentModeSwitchConflicts: { [annotated.id]: 'changed', [referencedBook.id]: 'changed' },
+  })
+  await page.goto('/')
+  const discard = async (title: string) => {
+    await page.locator('[data-flow-library-book-card]').filter({ hasText: title }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: msg('home.content_mode.to_archive') }).click()
+    const confirm = page.getByRole('dialog').getByRole('button', { name: msg('home.context.confirm') })
+    await expect(confirm).toBeFocused()
+    await expect(confirm).toHaveCSS('box-shadow', /inset/)
+    await confirm.click()
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: msg('home.content_mode.adopt_source') })
+      .click()
+  }
+  const operations = () => page.evaluate(() => (window as any).__FLOW_TEST_TAURI__.contentModeSwitchOperations)
+  await discard('Editable EPUB')
+  const warning = page.getByRole('dialog', { name: msg('home.content_mode.discard_title') })
+  await expect(warning).toContainText(msg('home.content_mode.discard_description'))
+  await expect(warning.getByRole('button', { name: msg('action.cancel') })).toBeFocused()
+  const conflict = page.getByRole('dialog', { name: msg('home.content_mode.source_conflict_title') })
+  const discardEdits = conflict.getByRole('button', { name: msg('home.content_mode.adopt_source') })
+  const save = conflict.getByRole('button', { name: msg('action.save') })
+  await page.keyboard.press('Enter')
+  await expect(save).toBeVisible()
+  await discardEdits.click()
+  await warning.getByRole('button', { name: msg('action.cancel') }).click()
+  await expect(save).toBeFocused()
+  await expect(save).toHaveCSS('box-shadow', /inset/)
+  expect(await operations()).toEqual([])
+  await discardEdits.click()
+  await warning.getByRole('button', { name: msg('home.content_mode.adopt_source') }).click()
+  await expect(warning).toHaveCount(0)
+  await discard('Referenced Book')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await operations()).toEqual(
+    [annotated, referencedBook].map(({ id }) => ({ id, editable: false, resolution: 'adopt' })),
+  )
+})
+
 test('recreates an unavailable EPUB before switching it to read-only', async ({ page }) => {
   const book = editableManagedBook
   await installTauriMock(page, {

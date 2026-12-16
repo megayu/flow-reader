@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "Exit selection mode",
   "home.content_mode.adopt_source": "Discard",
   "home.content_mode.archive_complete": "Read-only restored",
+  "home.content_mode.discard_description": "Reverting to the original file will discard your edits. Some highlights and notes may point to the wrong passage or no longer appear in the text.",
+  "home.content_mode.discard_title": "Discard edits?",
   "home.content_mode.enable_description": "An editable copy will be created, using additional storage. If the book is open, its reading tab will close.",
   "home.content_mode.readonly_description": "The editable copy will be deleted, saving storage space. If the book is open, its reading tab will close.",
   "home.content_mode.recreate_source": "Recreate",

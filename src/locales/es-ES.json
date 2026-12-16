@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "Salir del modo de selección",
   "home.content_mode.adopt_source": "Descartar",
   "home.content_mode.archive_complete": "Modo de solo lectura restaurado",
+  "home.content_mode.discard_description": "Al volver al archivo original, se perderán los cambios. Algunos resaltados y notas podrían aparecer en un lugar equivocado o dejar de mostrarse en el texto.",
+  "home.content_mode.discard_title": "¿Descartar los cambios?",
   "home.content_mode.enable_description": "Se creará una copia editable (ocupa espacio adicional). Si el libro está abierto, su pestaña se cerrará.",
   "home.content_mode.readonly_description": "Se eliminará la copia editable para ahorrar espacio. Si el libro está abierto, su pestaña se cerrará.",
   "home.content_mode.recreate_source": "Volver a crear",

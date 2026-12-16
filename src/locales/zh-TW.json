@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "結束批次選擇模式",
   "home.content_mode.adopt_source": "捨棄",
   "home.content_mode.archive_complete": "已恢復唯讀",
+  "home.content_mode.discard_description": "還原原始檔案後，目前的編輯內容將會遺失。部分標註和筆記可能會出現在錯誤的位置，或無法在內文中顯示。",
+  "home.content_mode.discard_title": "捨棄編輯內容？",
   "home.content_mode.enable_description": "建立可編輯副本，佔用額外儲存空間。若書籍已開啟，對應的閱讀分頁將關閉。",
   "home.content_mode.readonly_description": "刪除可編輯副本，節省儲存空間。若書籍已開啟，對應的閱讀分頁將關閉。",
   "home.content_mode.recreate_source": "重新建立",

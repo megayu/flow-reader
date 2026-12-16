@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "Zakończ tryb wyboru",
   "home.content_mode.adopt_source": "Odrzuć",
   "home.content_mode.archive_complete": "Przywrócono tryb tylko do odczytu",
+  "home.content_mode.discard_description": "Po przywróceniu oryginalnego pliku wprowadzone zmiany zostaną utracone. Niektóre wyróżnienia i notatki mogą pojawić się w niewłaściwym miejscu lub przestać być widoczne w tekście.",
+  "home.content_mode.discard_title": "Odrzucić zmiany?",
   "home.content_mode.enable_description": "Zostanie utworzona edytowalna kopia (zajmuje dodatkowe miejsce). Jeśli książka jest otwarta, jej karta czytania zostanie zamknięta.",
   "home.content_mode.readonly_description": "Edytowalna kopia zostanie usunięta, aby zwolnić miejsce. Jeśli książka jest otwarta, jej karta czytania zostanie zamknięta.",
   "home.content_mode.recreate_source": "Utwórz ponownie",

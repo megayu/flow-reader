@@ -412,7 +412,9 @@ button[data-slot="button"][data-variant="destructive"]:focus-visible {
   outline: none;
 }
 
-button[data-slot="button"][data-variant="default"]:focus-visible {
+/* A dialog can focus its primary action after pointer input without matching :focus-visible. */
+button[data-slot="button"][data-variant="default"]:focus-visible,
+[data-slot="dialog-footer"] button[data-variant="default"]:focus {
   box-shadow: inset 0 0 0 2px var(--flow-text);
 }
 

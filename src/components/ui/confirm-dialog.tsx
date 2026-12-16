@@ -1,9 +1,10 @@
-import { type ReactNode, useRef } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 
 import { Button } from './button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './dialog'
 
 interface ConfirmDialogProps {
+  busy?: boolean
   cancelLabel: string
   children?: ReactNode
   confirmLabel: string
@@ -14,6 +15,7 @@ interface ConfirmDialogProps {
 }
 
 function ConfirmDialog({
+  busy = false,
   cancelLabel,
   children,
   confirmLabel,
@@ -24,8 +26,12 @@ function ConfirmDialog({
 }: ConfirmDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null)
 
+  useEffect(() => {
+    if (!busy) cancelRef.current?.focus()
+  }, [busy])
+
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent
         className="w-[min(24rem,calc(100vw-2rem))] max-w-none text-base"
         onOpenAutoFocus={(event) => {
@@ -41,6 +47,7 @@ function ConfirmDialog({
         <DialogFooter>
           <Button
             ref={cancelRef}
+            disabled={busy}
             type="button"
             variant="secondary"
             className="focus:border-ring focus:ring-ring focus:ring-1 focus:ring-inset focus-visible:ring-1 focus-visible:ring-inset"
@@ -48,7 +55,7 @@ function ConfirmDialog({
           >
             {cancelLabel}
           </Button>
-          <Button type="button" variant="destructive" onClick={onConfirm}>
+          <Button type="button" variant="destructive" disabled={busy} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </DialogFooter>

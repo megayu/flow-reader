@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "Selectiemodus afsluiten",
   "home.content_mode.adopt_source": "Verwerpen",
   "home.content_mode.archive_complete": "Alleen-lezen hersteld",
+  "home.content_mode.discard_description": "Als je teruggaat naar het oorspronkelijke bestand, gaan je bewerkingen verloren. Sommige markeringen en notities kunnen op de verkeerde plek terechtkomen of uit de tekst verdwijnen.",
+  "home.content_mode.discard_title": "Bewerkingen verwerpen?",
   "home.content_mode.enable_description": "Er wordt een bewerkbare kopie gemaakt (neemt extra opslagruimte in). Als het boek openstaat, wordt het leestabblad gesloten.",
   "home.content_mode.readonly_description": "De bewerkbare kopie wordt verwijderd om ruimte te besparen. Als het boek openstaat, wordt het leestabblad gesloten.",
   "home.content_mode.recreate_source": "Opnieuw aanmaken",

@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "Auswahlmodus beenden",
   "home.content_mode.adopt_source": "Verwerfen",
   "home.content_mode.archive_complete": "Nur-Lese-Modus wiederhergestellt",
+  "home.content_mode.discard_description": "Beim Zurücksetzen auf die Originaldatei gehen Ihre Änderungen verloren. Einige Markierungen und Notizen können an der falschen Stelle erscheinen oder im Text nicht mehr sichtbar sein.",
+  "home.content_mode.discard_title": "Änderungen verwerfen?",
   "home.content_mode.enable_description": "Erstellt eine bearbeitbare Kopie (benötigt zusätzlichen Speicherplatz). Geöffnete Lese-Tabs werden geschlossen.",
   "home.content_mode.readonly_description": "Löscht die bearbeitbare Kopie, um Speicherplatz zu sparen. Geöffnete Lese-Tabs werden geschlossen.",
   "home.content_mode.recreate_source": "Neu erstellen",

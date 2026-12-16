@@ -73,6 +73,8 @@
   "home.cancel.tooltip": "Quitter le mode sélection",
   "home.content_mode.adopt_source": "Abandonner",
   "home.content_mode.archive_complete": "Mode lecture seule restauré",
+  "home.content_mode.discard_description": "Le retour au fichier d’origine effacera vos modifications. Certains surlignages et certaines notes risquent de se déplacer ou de ne plus apparaître dans le texte.",
+  "home.content_mode.discard_title": "Abandonner les modifications ?",
   "home.content_mode.enable_description": "Une copie modifiable sera créée (espace de stockage supplémentaire). Si le livre est ouvert, son onglet de lecture sera fermé.",
   "home.content_mode.readonly_description": "La copie modifiable sera supprimée pour libérer de l'espace. Si le livre est ouvert, son onglet de lecture sera fermé.",
   "home.content_mode.recreate_source": "Recréer",
