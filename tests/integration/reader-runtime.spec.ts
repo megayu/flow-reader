@@ -6072,6 +6072,21 @@ test('keeps committed locations stable during rapid tab switches', async ({ page
   }
 })
 
+test('tab shortcuts preserve native caret movement and selection in library search', async ({ page }) => {
+  await openFixtureBook(page, 0)
+  await waitForStableReaderLayout(page, { header: false })
+  await page.keyboard.press('v')
+  const search = page.getByRole('textbox', { name: msg('home.library_search.title') })
+  await search.fill('second')
+  await search.press('End')
+  await search.press('ControlOrMeta+ArrowLeft')
+  await page.keyboard.insertText('first ')
+  await expect(search).toHaveValue('first second')
+  await search.press('ControlOrMeta+Shift+ArrowRight')
+  await page.keyboard.insertText('third')
+  await expect(search).toHaveValue('first third')
+})
+
 test('switches adjacent tabs immediately with wheel and keyboard input', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 })
 

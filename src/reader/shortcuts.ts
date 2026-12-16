@@ -1,7 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 import { isDevtoolsShortcutEnabled, toggleDevtools } from '../devtools'
-import { hasKeyboardCaptureLayer, isGlobalKeyboardShortcutBlocked } from '../keyboard'
+import { hasKeyboardCaptureLayer, isEditableKeyboardTarget, isGlobalKeyboardShortcutBlocked } from '../keyboard'
 import { type BookTab, reader } from '../models/reader'
 import { matchesSingleKey } from '../shortcuts'
 import { type SetterOrUpdater, type TypographyConfiguration, useAppStore, type ViewMode } from '../state'
@@ -318,6 +318,8 @@ function getCommandTabIndex(event: KeyboardEvent) {
 }
 
 function getCommandTabDirection(event: KeyboardEvent): -1 | 0 | 1 {
+  if (isEditableKeyboardTarget(event.target)) return 0
+
   const key = event.key && event.key !== 'Unidentified' ? event.key : event.code
   if (key === 'ArrowLeft') return -1
   if (key === 'ArrowRight') return 1
