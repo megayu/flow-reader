@@ -61,17 +61,6 @@ export function visibleFindPageIndexes(sectionIndex: number, session: ChapterFin
   return pages
 }
 
-export function firstVisibleFindResultIndex(
-  results: ChapterFindResult[],
-  sectionIndex: number,
-  session: ChapterFindPagination | undefined,
-) {
-  const pages = visibleFindPageIndexes(sectionIndex, session)
-  if (!pages.size) return -1
-
-  return results.findIndex((result) => pages.has(result.pageIndex))
-}
-
 export function nearestVisibleFindResultIndex(
   results: ChapterFindResult[],
   sectionIndex: number | undefined,
@@ -82,6 +71,8 @@ export function nearestVisibleFindResultIndex(
 
   const pages = visibleFindPageIndexes(sectionIndex, session)
   if (!pages.size) return -1
+  const active = results[activeIndex]
+  if (active && pages.has(active.pageIndex)) return activeIndex
 
   let nearestIndex = -1
   let nearestDistance = Number.POSITIVE_INFINITY

@@ -17,7 +17,6 @@ import { hasKeyboardCapturingLayer, isReaderShortcutTargetBlocked } from '../../
 import {
   type ChapterFindState,
   findLocationKey,
-  firstVisibleFindResultIndex,
   isFindResultVisible,
   isFindShortcut,
   nearestVisibleFindResultIndex,
@@ -178,21 +177,16 @@ export function useBookPaneChapterFindResults({
 
     void session
       .findInDisplayedSection(section, query, controller.signal)
-      .then((results) => {
+      .then(async (results) => {
+        // A new chapter frame can mount before the destination spread is visible.
+        await tab.waitForPendingNavigation()
         if (controller.signal.aborted) return
 
-        const visibleIndex = firstVisibleFindResultIndex(results, section.index, session)
-
-        setState((current) =>
-          current.query !== findQuery || !current.open
-            ? current
-            : {
-                ...current,
-                results,
-                activeIndex: visibleIndex > -1 ? visibleIndex : 0,
-                searching: false,
-              },
-        )
+        setState((current) => {
+          if (current.query !== findQuery || !current.open) return current
+          const index = nearestVisibleFindResultIndex(results, section.index, session, current.activeIndex)
+          return { ...current, results, activeIndex: Math.max(0, index), searching: false }
+        })
       })
       .catch((error) => {
         if (controller.signal.aborted) return
@@ -219,6 +213,7 @@ export function useBookPaneChapterFindResults({
     chapterOutOfView,
     section,
     setState,
+    tab,
     viewVersion,
   ])
 

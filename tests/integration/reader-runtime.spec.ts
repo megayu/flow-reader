@@ -6964,6 +6964,31 @@ test('keeps final-page tabs stable across tab switches and sidebar relayouts', a
   expect(stableFinalB.frames.every((frame) => frame.width > 250)).toBe(true)
 })
 
+test('keeps the last chapter find match when wrapping backwards onto a cross-section spread', async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 })
+  await page.route('**/test-assets/epub/OPS/chapter_001.xhtml*', (route) =>
+    route.fulfill({
+      contentType: 'application/xhtml+xml',
+      body: `<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Find</title><style>p + p { break-before: column; }</style></head>
+<body><p>First marker</p><p>Second marker</p><p>Third marker and last marker</p></body></html>`,
+    }),
+  )
+  await openFixtureBook(page, 0)
+  await waitForStableReaderLayout(page)
+  await page.keyboard.press(findShortcut)
+  const input = page.getByRole('textbox', { name: msg('reader.find_current_chapter') })
+  await input.fill('marker')
+  await expect(page.getByText('1/4', { exact: true })).toBeVisible()
+
+  await input.press('Shift+Enter')
+  await expect.poll(async () => (await readFocusedTabState(page)).visibleSectionIndexes.length).toBe(2)
+  await waitForStableReaderLayout(page)
+  await expect(page.getByText('4/4', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: msg('reader.previous_find_result') }).click()
+  await expect(page.getByText('3/4', { exact: true })).toBeVisible()
+})
+
 test('uses the selected chapter for chapter find on a cross-section spread', async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 })
   await openFixtureBook(page, 0)
