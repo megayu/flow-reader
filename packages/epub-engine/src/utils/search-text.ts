@@ -68,10 +68,14 @@ export function* searchTextRuns(document: Document): Generator<SearchRun> {
   if (nodes.length) yield flush()
 }
 
-export function* findRunMatches(document: Document, run: SearchRun, query: string) {
+export function* findRunMatches(document: Document, run: SearchRun, query: string, includeExcerpt = true, skip = 0) {
   let startIndex = 0
   let endIndex = 0
   for (const { start, end } of findTextMatches(run.text, query)) {
+    if (skip > 0) {
+      skip--
+      continue
+    }
     while (run.nodes[startIndex]!.end <= start) startIndex++
     while (run.nodes[endIndex]!.end < end) endIndex++
     const first = run.nodes[startIndex]!
@@ -79,17 +83,19 @@ export function* findRunMatches(document: Document, run: SearchRun, query: strin
     const range = document.createRange()
     range.setStart(first.node, start - first.start)
     range.setEnd(last.node, end - last.start)
-    const excerpt = run.text.length < 150
+    const excerpt = !includeExcerpt || run.text.length < 150
       ? run.text
       : `...${run.text.substring(start - 75, start + 75)}...`
     yield { range, excerpt }
   }
+  return skip
 }
 
-export function* findChapterRanges(document: Document, keyword: string) {
+export function* findChapterRanges(document: Document, keyword: string, includeExcerpt = true, skip = 0) {
   const query = chapterSearchQuery(keyword)
   if (!query) return
   for (const run of searchTextRuns(document)) {
-    yield* findRunMatches(document, run, query)
+    // Occurrences are counted across block boundaries.
+    skip = yield* findRunMatches(document, run, query, includeExcerpt, skip)
   }
 }

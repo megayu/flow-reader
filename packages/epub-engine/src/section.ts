@@ -288,17 +288,15 @@ class Section {
   /** Resolve one occurrence without constructing CFIs for the other matches. */
   findOccurrence(keyword: string, occurrence = 0) {
     if (!this.document || !Number.isInteger(occurrence) || occurrence < 0) return
-    let index = 0
-    for (const { range } of findChapterRanges(this.document, keyword)) {
-      if (index++ === occurrence) return this.cfiFromRange(range)
-    }
+    const match = findChapterRanges(this.document, keyword, false, occurrence).next()
+    if (!match.done) return this.cfiFromRange(match.value.range)
   }
 
   /** Find literal, non-overlapping matches, including across inline text nodes. */
   find(query: string, { includeExcerpt = true } = {}) {
     const matches: SectionMatch[] = []
     if (!this.document) return matches
-    for (const { range, excerpt } of findChapterRanges(this.document, query)) {
+    for (const { range, excerpt } of findChapterRanges(this.document, query, includeExcerpt)) {
       const cfi = this.cfiFromRange(range)
       matches.push(includeExcerpt ? { cfi, excerpt } : { cfi })
     }
