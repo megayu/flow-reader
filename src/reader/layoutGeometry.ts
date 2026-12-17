@@ -2,46 +2,37 @@ function isPropertyBag(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-export function readRenditionLayout(rendition: unknown) {
+function readRenditionLayout(rendition: unknown) {
   if (!isPropertyBag(rendition) || !isPropertyBag(rendition.session)) return
 
   const { layout } = rendition.session
   return isPropertyBag(layout) ? layout : undefined
 }
 
+function positiveWidth(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
 export function getRenditionPageWidth(rendition: unknown) {
-  const pageWidth = readRenditionLayout(rendition)?.pageWidth
-  return typeof pageWidth === 'number' && Number.isFinite(pageWidth) && pageWidth > 0 ? pageWidth : undefined
+  return positiveWidth(readRenditionLayout(rendition)?.pageWidth)
 }
 
-export function getFiniteLayoutValue(value: unknown, fallback: number) {
-  return Number.isFinite(value) && Number(value) >= 0 ? Number(value) : fallback
+function nonNegative(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
-export function getCurrentReaderPageWidth(rendition: unknown, container?: HTMLElement | null) {
-  const pageWidth = getRenditionPageWidth(rendition)
-  if (pageWidth) return Math.round(pageWidth)
+export function getReaderPageGeometry(rendition: unknown, container: HTMLElement) {
+  const layout = readRenditionLayout(rendition)
+  const divisor = (positiveWidth(layout?.divisor) ?? 1) > 1 ? 2 : 1
+  const pageWidth = positiveWidth(layout?.pageWidth)
+  const boundsWidth = container.getBoundingClientRect().width
+  const width = Math.round(pageWidth ?? boundsWidth / divisor)
+  if (!width) return
 
-  const rect = container?.getBoundingClientRect()
-  if (!rect || rect.width <= 0) return
-
-  const divisor = getRenditionDivisor(rendition)
-  return Math.round(rect.width / divisor)
-}
-
-export function getCurrentReaderSpreadWidth(rendition: unknown, container?: HTMLElement | null) {
-  const pageWidth = getRenditionPageWidth(rendition)
-  const rect = container?.getBoundingClientRect()
-  if (!pageWidth) return rect?.width ? Math.round(rect.width) : undefined
-
-  const divisor = getRenditionDivisor(rendition)
-  const spreadWidth = Math.round(pageWidth * divisor)
-  if (!rect || rect.width <= 0) return spreadWidth
-
-  return Math.min(Math.round(rect.width), spreadWidth)
-}
-
-export function getRenditionDivisor(rendition: unknown) {
-  const divisor = readRenditionLayout(rendition)?.divisor
-  return typeof divisor === 'number' && Number.isFinite(divisor) && divisor > 1 ? divisor : 1
+  const spread = pageWidth ? Math.round(pageWidth * divisor) : Math.round(boundsWidth)
+  const spreadWidth = boundsWidth > 0 ? Math.min(Math.round(boundsWidth), spread) : spread
+  const gap = nonNegative(layout?.gap) ?? 0
+  const columnWidth =
+    nonNegative(layout?.columnWidth) ?? (divisor > 1 ? Math.max((container.clientWidth - gap) / 2, 0) : width)
+  return { width, spreadWidth, divisor, columnWidth, gap }
 }

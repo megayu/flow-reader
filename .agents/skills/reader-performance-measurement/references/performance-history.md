@@ -17,6 +17,12 @@ start of rejected approaches. Other entries cover reader interactions.
 
 ## Retained Approaches
 
+### Reader page geometry and unchanged chapter overlays
+
+- Keep immediate pagination updates. Let the active pane own the observers across commits, read the container bounds once before CSS writes, and cancel pending frame and settle callbacks on cleanup. This differs from the previous scheduler-only attempts that kept rebuilding observers on each page turn.
+- Windows WebView2 `tauri-release` at 1586×963 CSS pixels, DPR 1.5, native books with 120 chapters of 36 paragraphs. Compare the geometry change against the same overlay and search changes with the original geometry hook. In six bursts, rapid tab-click settled p95 fell 6.7% with the sidebar closed and rose 5.0% with the TOC open. In ten reverse-order bursts it fell 14.2% and 7.1% respectively. Both runs had zero rapid-path long tasks. Single-step TOC settled tails varied in both directions. Retain the cleanup and observer reuse without assuming a consistent timing gain.
+- Against the original build, the combined changes reduced steady same-chapter search-highlight turn operation p50/p95 by 62%/54% and broad Han query p50/p95 by 52%/42% (12 runs, first three excluded). For overlay reuse, alternate the first two spreads with the same chapter, frame and layout versions. Starting after two forward turns on this six-page chapter crosses the chapter boundary and still requires rebuilding highlights.
+
 ### Chapter-owned candidate image Blob reuse
 
 - Change: screen local raster images at book open using ZIP uncompressed sizes or unpacked file metadata. Images from 2.75 to 16 MiB inclusive qualify when referenced by eager, non-responsive image elements anywhere in the chapter DOM. Serialize matching URLs into the view while preserving the original section DOM. The last committed chapter or spread keeps its URLs available across view replacement. Once a new location commits, retain the URLs used by its displayed views and release unused registrations when their views finish with them. Closing the book releases registrations immediately. A cancellable timer expires reuse after one minute in the background. In-flight iframe loads retain their assigned URL until they settle.
