@@ -1307,7 +1307,7 @@ export class BookTab {
     if (!sectionHref || !sections) return
 
     const index = this.getSectionNavIndex(sections)
-    if (!index) return
+    if (!index?.entries.length) return
     // An earlier suffix match takes precedence over a later literal match.
     let target: string | undefined
     const section = sections.find((candidate) => {
