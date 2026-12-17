@@ -137,6 +137,21 @@ pub(super) fn normalize_with_splits(
     let Some(mut protected) = protected else {
         return Ok(changed);
     };
+    let Some((navigation_parent, hrefs)) = navigation else {
+        return Ok(changed);
+    };
+    let mut references_by_path: HashMap<String, Vec<NavigationReference>> = HashMap::new();
+    let mut has_split_candidate = false;
+    for reference in navigation_references(hrefs) {
+        let path = percent_decode_zip_path(&normalize_zip_path(join_zip_path(&navigation_parent, &reference.path)));
+        let references = references_by_path.entry(path).or_default();
+        references.push(reference);
+        has_split_candidate |= references.len() >= EPUB_SECTION_SPLIT_MIN_NAV_POINTS;
+    }
+    if !has_split_candidate {
+        return Ok(changed);
+    }
+
     let opf_doc = match roxmltree::Document::parse(&opf_xml) {
         Ok(doc) => doc,
         Err(_) => return Ok(changed),
@@ -147,14 +162,6 @@ pub(super) fn normalize_with_splits(
         .iter()
         .map(|item| (item.id.as_str(), item))
         .collect::<HashMap<_, _>>();
-    let Some((navigation_parent, hrefs)) = navigation else {
-        return Ok(changed);
-    };
-    let mut references_by_path: HashMap<String, Vec<NavigationReference>> = HashMap::new();
-    for reference in navigation_references(hrefs) {
-        let path = percent_decode_zip_path(&normalize_zip_path(join_zip_path(&navigation_parent, &reference.path)));
-        references_by_path.entry(path).or_default().push(reference);
-    }
 
     let used_ids = manifest.iter().map(|item| item.id.clone()).collect::<HashSet<_>>();
     let report_splits = !protected.is_empty();
