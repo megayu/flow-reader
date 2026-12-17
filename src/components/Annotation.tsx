@@ -286,7 +286,7 @@ export const Annotations: React.FC<AnnotationsProps> = ({ active, dark, tab }) =
 
     annotations.batch(() => {
       for (const annotation of visibleAnnotations) {
-        const foldColor = annotation.notes?.trim() ? annotationFoldColor(annotation.color) : ''
+        const foldColor = annotation.notes?.trim() ? annotationFoldColor(annotation.color, dark) : ''
         try {
           annotations.highlight(
             annotation.cfi,
@@ -323,6 +323,7 @@ export const Annotations: React.FC<AnnotationsProps> = ({ active, dark, tab }) =
     }
   }, [
     active,
+    dark,
     overlayState.annotations,
     layoutVersion,
     visibleSectionIndexes,

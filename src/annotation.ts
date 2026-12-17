@@ -41,9 +41,10 @@ export function annotationOverlayColor(color: AnnotationColor) {
   return `rgb(${red}, ${green}, ${blue})`
 }
 
-export function annotationFoldColor(color: AnnotationColor) {
+export function annotationFoldColor(color: AnnotationColor, dark: boolean) {
   const { red, green, blue } = annotationColorValues[color]
-  return `rgb(${Math.round(red * 0.55)}, ${Math.round(green * 0.55)}, ${Math.round(blue * 0.55)})`
+  const shade = (channel: number) => Math.round(dark ? channel + (255 - channel) * 0.55 : channel * 0.55)
+  return `rgb(${shade(red)}, ${shade(green)}, ${shade(blue)})`
 }
 
 export function orderRangeRectsForWritingMode<T extends DOMRectReadOnly>(rects: readonly T[], writingMode: string) {
