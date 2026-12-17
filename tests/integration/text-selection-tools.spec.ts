@@ -1368,7 +1368,7 @@ test('MDict keeps internal links in a source-only bounded detail history', async
           },
         },
         第三词: {
-          entry: { headword: '第三词', html: '<p>第二层内部跳转结果</p>' },
+          entry: { headword: '第三词', html: '<p>第二层内部跳转结果</p><a href="entry://新词">再次访问新词</a>' },
         },
       },
     },
@@ -1467,16 +1467,22 @@ test('MDict keeps internal links in a source-only bounded detail history', async
   await expect(frame.getByText('第二层内部跳转结果', { exact: true })).toBeVisible()
   await expect(popup.locator('[data-dictionary-rich-content]')).toHaveCount(1)
 
-  await iframe.evaluate((element: HTMLIFrameElement) => {
-    const frameWindow = element.contentWindow
-    frameWindow?.document.body.dispatchEvent(
-      new (frameWindow as Window & { MouseEvent: typeof MouseEvent }).MouseEvent('mousedown', {
-        bubbles: true,
-        button: 3,
-        cancelable: true,
-      }),
-    )
-  })
+  const goBackInEntry = () =>
+    iframe.evaluate((element: HTMLIFrameElement) => {
+      const frameWindow = element.contentWindow
+      frameWindow?.document.body.dispatchEvent(
+        new (frameWindow as Window & { MouseEvent: typeof MouseEvent }).MouseEvent('mousedown', {
+          bubbles: true,
+          button: 3,
+          cancelable: true,
+        }),
+      )
+    })
+  await frame.getByText('再次访问新词', { exact: true }).click()
+  await expect(iframe).toHaveAttribute('data-mdict-instance', 'first-detail')
+  await goBackInEntry()
+  await expect(frame.getByText('第二层内部跳转结果', { exact: true })).toBeVisible()
+  await goBackInEntry()
   await expect(popup.locator('header').getByText('词', { exact: true })).toBeVisible()
   await expect(frame.getByText('第一层内部跳转结果', { exact: true })).toBeVisible()
   await expect(iframe).toHaveAttribute('data-mdict-instance', 'first-detail')

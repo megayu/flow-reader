@@ -24,78 +24,78 @@ export function DictionaryRichContent({
   const [height, setHeight] = useState(MIN_HEIGHT)
   const cleanupRef = useRef<() => void>(() => undefined)
   const srcDoc = useMemo(() => richSource(document), [document])
+  const navigation = useRef({ onEntryNavigate, onNavigateBack })
+
+  // A retained iframe can appear at multiple positions in the history without reloading.
+  useLayoutEffect(() => {
+    navigation.current = { onEntryNavigate, onNavigateBack }
+  }, [onEntryNavigate, onNavigateBack])
 
   useLayoutEffect(() => {
     onContentResize?.()
   }, [height, onContentResize])
 
-  const handleLoad = useCallback(
-    (event: SyntheticEvent<HTMLIFrameElement>) => {
-      cleanupRef.current()
-      const iframe = event.currentTarget
-      const frameDocument = iframe.contentDocument
-      if (!frameDocument?.body) return
+  const handleLoad = useCallback((event: SyntheticEvent<HTMLIFrameElement>) => {
+    cleanupRef.current()
+    const iframe = event.currentTarget
+    const frameDocument = iframe.contentDocument
+    if (!frameDocument?.body) return
 
-      const parentStyle = getComputedStyle(iframe)
-      frameDocument.body.style.color = parentStyle.color
-      frameDocument.body.style.fontFamily = parentStyle.fontFamily
-      frameDocument.body.style.fontSize = parentStyle.fontSize
+    const parentStyle = getComputedStyle(iframe)
+    frameDocument.body.style.color = parentStyle.color
+    frameDocument.body.style.fontFamily = parentStyle.fontFamily
+    frameDocument.body.style.fontSize = parentStyle.fontSize
 
-      const updateHeight = () => {
-        const nextHeight = Math.max(MIN_HEIGHT, Math.ceil(frameDocument.documentElement.scrollHeight))
-        setHeight(nextHeight)
-      }
-      const handleClick = (clickEvent: MouseEvent) => {
-        const target = clickEvent.target as Element | null
-        if (target?.closest('img')) {
-          clickEvent.preventDefault()
-          return
-        }
-        const anchor = target?.closest('a[data-mdict-entry]')
-        const entry = anchor?.getAttribute('data-mdict-entry')
-        if (!entry) return
+    const updateHeight = () => {
+      const nextHeight = Math.max(MIN_HEIGHT, Math.ceil(frameDocument.documentElement.scrollHeight))
+      setHeight(nextHeight)
+    }
+    const handleClick = (clickEvent: MouseEvent) => {
+      const target = clickEvent.target as Element | null
+      if (target?.closest('img')) {
         clickEvent.preventDefault()
-        const selection = frameDocument.getSelection()
-        if (selection && !selection.isCollapsed) return
-        onEntryNavigate(entry)
+        return
       }
-      const handleResourceError = (resourceEvent: Event) => {
-        if (resourceEvent.target instanceof HTMLImageElement) {
-          resourceEvent.target.hidden = true
-        }
+      const anchor = target?.closest('a[data-mdict-entry]')
+      const entry = anchor?.getAttribute('data-mdict-entry')
+      if (!entry) return
+      clickEvent.preventDefault()
+      const selection = frameDocument.getSelection()
+      if (selection && !selection.isCollapsed) return
+      navigation.current.onEntryNavigate(entry)
+    }
+    const handleResourceError = (resourceEvent: Event) => {
+      if (resourceEvent.target instanceof HTMLImageElement) {
+        resourceEvent.target.hidden = true
       }
-      const handleContextMenu = (contextMenuEvent: MouseEvent) => {
-        contextMenuEvent.preventDefault()
-      }
-      const handleMouseDown = (mouseEvent: MouseEvent) => {
-        if (mouseEvent.button !== 3 || !onNavigateBack) return
-        mouseEvent.preventDefault()
-        mouseEvent.stopPropagation()
-        onNavigateBack()
-      }
-      frameDocument.addEventListener('click', handleClick)
-      frameDocument.addEventListener('contextmenu', handleContextMenu)
-      if (onNavigateBack) {
-        frameDocument.addEventListener('mousedown', handleMouseDown, true)
-      }
-      frameDocument.addEventListener('error', handleResourceError, true)
-      const resizeObserver = new ResizeObserver(updateHeight)
-      resizeObserver.observe(frameDocument.documentElement)
-      void frameDocument.fonts?.ready.then(updateHeight).catch(() => undefined)
-      updateHeight()
+    }
+    const handleContextMenu = (contextMenuEvent: MouseEvent) => {
+      contextMenuEvent.preventDefault()
+    }
+    const handleMouseDown = (mouseEvent: MouseEvent) => {
+      const back = navigation.current.onNavigateBack
+      if (mouseEvent.button !== 3 || !back) return
+      mouseEvent.preventDefault()
+      mouseEvent.stopPropagation()
+      back()
+    }
+    frameDocument.addEventListener('click', handleClick)
+    frameDocument.addEventListener('contextmenu', handleContextMenu)
+    frameDocument.addEventListener('mousedown', handleMouseDown, true)
+    frameDocument.addEventListener('error', handleResourceError, true)
+    const resizeObserver = new ResizeObserver(updateHeight)
+    resizeObserver.observe(frameDocument.documentElement)
+    void frameDocument.fonts?.ready.then(updateHeight).catch(() => undefined)
+    updateHeight()
 
-      cleanupRef.current = () => {
-        frameDocument.removeEventListener('click', handleClick)
-        frameDocument.removeEventListener('contextmenu', handleContextMenu)
-        if (onNavigateBack) {
-          frameDocument.removeEventListener('mousedown', handleMouseDown, true)
-        }
-        frameDocument.removeEventListener('error', handleResourceError, true)
-        resizeObserver.disconnect()
-      }
-    },
-    [onEntryNavigate, onNavigateBack],
-  )
+    cleanupRef.current = () => {
+      frameDocument.removeEventListener('click', handleClick)
+      frameDocument.removeEventListener('contextmenu', handleContextMenu)
+      frameDocument.removeEventListener('mousedown', handleMouseDown, true)
+      frameDocument.removeEventListener('error', handleResourceError, true)
+      resizeObserver.disconnect()
+    }
+  }, [])
 
   useEffect(
     () => () => {
