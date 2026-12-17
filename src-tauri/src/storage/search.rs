@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     fs,
     path::Path,
     sync::{
@@ -582,14 +583,17 @@ fn read_derived_sections_from_source(
         &manifest,
         &opf_dir,
         |section_index, normalized_href, xhtml| {
+            let nav_item = nav_items.get(&normalized_href);
+            let nav_title = nav_item.map(|item| item.label.clone());
             let search_data = if content == DerivedContent::Text {
-                Some(search_text_and_title_from_xhtml(xhtml))
+                Some(search_text_and_title_from_xhtml(xhtml, nav_title))
             } else {
                 let (search, images) = parse_derived_section(
                     section_index,
                     normalized_href.clone(),
                     xhtml,
                     content == DerivedContent::Both,
+                    nav_title,
                 );
                 image_sections.push(images);
                 search
@@ -597,13 +601,12 @@ fn read_derived_sections_from_source(
             let Some((text, title)) = search_data else {
                 return Ok(());
             };
-            let nav_item = nav_items.get(&normalized_href).cloned();
 
             sections.push(SearchTextSection {
                 section_index,
                 href: normalized_href,
-                title: nav_item.as_ref().map(|item| item.label.clone()).or(title),
-                nav_path: nav_item.map(|item| item.path).unwrap_or_default(),
+                title,
+                nav_path: nav_item.map(|item| item.path.clone()).unwrap_or_default(),
                 text,
             });
             Ok(())
@@ -1149,16 +1152,16 @@ pub(super) fn is_text_document_media_type(media_type: &str) -> bool {
 
 #[cfg(test)]
 pub(super) fn visible_search_text_from_xhtml(xhtml: &str) -> String {
-    search_text_and_title_from_xhtml(xhtml).0
+    search_text_and_title_from_xhtml(xhtml, None).0
 }
 
-fn search_text_and_title_from_xhtml(xhtml: &str) -> (String, Option<String>) {
+fn search_text_and_title_from_xhtml(xhtml: &str, nav_title: Option<String>) -> (String, Option<String>) {
     let xhtml = searchable_markup(xhtml);
     let Ok(doc) = roxmltree::Document::parse(&xhtml) else {
-        return (strip_html_for_search_text(&xhtml), None);
+        return (strip_html_for_search_text(&xhtml), nav_title);
     };
 
-    search_text_and_title_from_document(&doc)
+    search_text_and_title_from_document(&doc, nav_title)
 }
 
 fn parse_derived_section(
@@ -1166,10 +1169,11 @@ fn parse_derived_section(
     href: String,
     xhtml: &str,
     include_search: bool,
+    nav_title: Option<String>,
 ) -> (Option<(String, Option<String>)>, ImageIndexSection) {
     let cleaned = searchable_markup(xhtml);
     let Ok(document) = roxmltree::Document::parse(&cleaned) else {
-        let search = include_search.then(|| (strip_html_for_search_text(&cleaned), None));
+        let search = include_search.then(|| (strip_html_for_search_text(&cleaned), nav_title));
         return (
             search,
             ImageIndexSection {
@@ -1179,12 +1183,15 @@ fn parse_derived_section(
             },
         );
     };
-    let search = include_search.then(|| search_text_and_title_from_document(&document));
+    let search = include_search.then(|| search_text_and_title_from_document(&document, nav_title));
     let image = image_index_section_from_document(section_index, href, &document);
     (search, image)
 }
 
-fn search_text_and_title_from_document(doc: &roxmltree::Document<'_>) -> (String, Option<String>) {
+fn search_text_and_title_from_document(
+    doc: &roxmltree::Document<'_>,
+    nav_title: Option<String>,
+) -> (String, Option<String>) {
     let body = doc
         .descendants()
         .find(|node| node.is_element() && node.has_tag_name("body"))
@@ -1192,6 +1199,9 @@ fn search_text_and_title_from_document(doc: &roxmltree::Document<'_>) -> (String
 
     let mut text = String::new();
     append_visible_text(body, &mut text);
+    if nav_title.is_some() {
+        return (text, nav_title);
+    }
 
     let title = body
         .descendants()
@@ -1209,14 +1219,14 @@ fn search_text_and_title_from_document(doc: &roxmltree::Document<'_>) -> (String
     (text, title)
 }
 
-fn searchable_markup(value: &str) -> String {
+fn searchable_markup(value: &str) -> Cow<'_, str> {
     let cleaned = remove_doctype_declaration(value);
     if !cleaned.contains("<![CDATA[") {
         return cleaned;
     }
     // roxmltree merges adjacent text and CDATA. The CFI walker only indexes ordinary text.
     let mut text = String::with_capacity(cleaned.len());
-    let mut rest = cleaned.as_str();
+    let mut rest = cleaned.as_ref();
     while let Some((prefix, tail)) = rest.split_once("<![CDATA[") {
         text.push_str(prefix);
         let Some((_, suffix)) = tail.split_once("]]>") else {
@@ -1225,12 +1235,12 @@ fn searchable_markup(value: &str) -> String {
         rest = suffix;
     }
     text.push_str(rest);
-    text
+    Cow::Owned(text)
 }
 
-fn remove_doctype_declaration(value: &str) -> String {
+fn remove_doctype_declaration(value: &str) -> Cow<'_, str> {
     let Some(start) = value.find("<!DOCTYPE") else {
-        return value.to_string();
+        return Cow::Borrowed(value);
     };
 
     let after_start = &value[start..];
@@ -1249,13 +1259,13 @@ fn remove_doctype_declaration(value: &str) -> String {
     };
 
     let Some(end) = end else {
-        return value.to_string();
+        return Cow::Borrowed(value);
     };
 
     let mut cleaned = String::with_capacity(value.len());
     cleaned.push_str(&value[..start]);
     cleaned.push_str(&value[end..]);
-    cleaned
+    Cow::Owned(cleaned)
 }
 
 fn append_visible_text(node: roxmltree::Node, output: &mut String) {
@@ -1590,7 +1600,7 @@ impl AppStorage {
             };
             state.search.is_some()
         };
-        let (search_data, image_section) = parse_derived_section(0, section_href.to_string(), xhtml, has_search);
+        let (search_data, image_section) = parse_derived_section(0, section_href.to_string(), xhtml, has_search, None);
         let mut states = self.derived_caches()?;
         let Some(state) = states.get_mut(&book.id) else {
             return Ok(());
