@@ -46,11 +46,13 @@ interface FindMatchProps {
   tab: BookTab
 }
 const FindMatches: React.FC<FindMatchProps> = ({ active, tab }) => {
-  const { rendition, results, keyword, paginationVersion, viewVersion } = useSnapshot(tab)
+  const { rendition, results, keyword, paginationSnapshot, visibleSectionIndexes, viewVersion } = useSnapshot(tab)
+  const hasResults = Boolean(results?.length)
+  const layoutVersion = paginationSnapshot?.layoutVersion
 
   useEffect(() => {
     const query = keyword.trim()
-    if (!active || !query || !results?.length) return
+    if (!active || !query || !hasResults) return
 
     const matches = renderedSearchMatches(tab, query)
     rendition?.annotations.batch(() => {
@@ -78,7 +80,7 @@ const FindMatches: React.FC<FindMatchProps> = ({ active, tab }) => {
         })
       })
     }
-  }, [active, keyword, paginationVersion, rendition?.annotations, results, tab, viewVersion])
+  }, [active, keyword, layoutVersion, rendition?.annotations, hasResults, tab, viewVersion, visibleSectionIndexes])
 
   return null
 }
@@ -143,7 +145,7 @@ interface DefinitionsProps {
   dark: boolean
 }
 const Definitions: React.FC<DefinitionsProps> = ({ active, definitions, tab, dark }) => {
-  const { book, rendition, rendered, visibleSectionIndexes, paginationVersion, viewVersion, overlayVersion } =
+  const { book, rendition, rendered, visibleSectionIndexes, paginationSnapshot, viewVersion, overlayVersion } =
     useSnapshot(tab)
   const matchCacheRef = useRef<Map<string, DefinitionMatch[]> | undefined>(undefined)
   const matchCacheScopeRef = useRef<string | undefined>(undefined)
@@ -161,7 +163,7 @@ const Definitions: React.FC<DefinitionsProps> = ({ active, definitions, tab, dar
     }
   }, [definitions])
   const matchCacheScope = `${book.id}:${book.revision}:${definitionKey}`
-  const visibleSectionKey = visibleSectionIndexes.join('|')
+  const layoutVersion = paginationSnapshot?.layoutVersion
 
   useEffect(() => {
     if (matchCacheScopeRef.current === matchCacheScope) return
@@ -252,11 +254,10 @@ const Definitions: React.FC<DefinitionsProps> = ({ active, definitions, tab, dar
     definitionItems,
     definitionKey,
     overlayVersion,
-    paginationVersion,
+    layoutVersion,
     rendered,
     rendition?.annotations,
     tab,
-    visibleSectionKey,
     visibleSectionIndexes,
     viewVersion,
   ])
@@ -270,7 +271,9 @@ interface AnnotationsProps {
   tab: BookTab
 }
 export const Annotations: React.FC<AnnotationsProps> = ({ active, dark, tab }) => {
-  const { overlayState, visibleSectionIndexes, viewVersion, overlayVersion, rendition } = useSnapshot(tab)
+  const { overlayState, visibleSectionIndexes, viewVersion, overlayVersion, rendition, paginationSnapshot } =
+    useSnapshot(tab)
+  const layoutVersion = paginationSnapshot?.layoutVersion
 
   useEffect(() => {
     const annotations = rendition?.annotations
@@ -321,6 +324,7 @@ export const Annotations: React.FC<AnnotationsProps> = ({ active, dark, tab }) =
   }, [
     active,
     overlayState.annotations,
+    layoutVersion,
     visibleSectionIndexes,
     viewVersion,
     overlayVersion,

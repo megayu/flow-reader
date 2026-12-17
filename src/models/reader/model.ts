@@ -1461,7 +1461,13 @@ export class BookTab {
 
   private commitVisibleSections(location: Location, visibleSections: ISection[]) {
     this.visibleSections = markSectionsRuntime(visibleSections)
-    this.visibleSectionIndexes = visibleSections.map((section) => section.index)
+    const indexes = this.visibleSectionIndexes
+    if (
+      indexes.length !== visibleSections.length ||
+      visibleSections.some((section, i) => section.index !== indexes[i])
+    ) {
+      this.visibleSectionIndexes = visibleSections.map((section) => section.index)
+    }
 
     const preferredSection =
       this.preferredSectionIndex === undefined
