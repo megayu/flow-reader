@@ -1593,14 +1593,19 @@ impl AppStorage {
                 previous_book.revision,
             ));
         }
-        let has_search = {
+        let (has_search, has_image) = {
             let states = self.derived_caches()?;
             let Some(state) = states.get(&book.id).filter(|s| s.has_data()) else {
                 return Ok(());
             };
-            state.search.is_some()
+            (state.search.is_some(), state.image.is_some())
         };
-        let (search_data, image_section) = parse_derived_section(0, section_href.to_string(), xhtml, has_search, None);
+        let (search_data, images) = if has_image {
+            let (search, section) = parse_derived_section(0, section_href.to_string(), xhtml, has_search, None);
+            (search, Some(section.images))
+        } else {
+            (Some(search_text_and_title_from_xhtml(xhtml, None)), None)
+        };
         let mut states = self.derived_caches()?;
         let Some(state) = states.get_mut(&book.id) else {
             return Ok(());
@@ -1623,7 +1628,8 @@ impl AppStorage {
             }
             state.search_dirty = state.persistent;
         }
-        if let Some(cache) = state.image.as_mut()
+        if let Some(images) = images
+            && let Some(cache) = state.image.as_mut()
             && image_index_cache_matches_book(cache, previous_book)
             && let Some(index) = cache
                 .sections
@@ -1632,13 +1638,10 @@ impl AppStorage {
         {
             let cache = Arc::make_mut(cache);
             cache.revision = book.revision;
-            let section_index = cache.sections[index].index;
-            cache.sections[index] = ImageIndexSection {
-                index: section_index,
-                href: cache.sections[index].href.clone(),
-                images: image_section.images,
-            };
-            finalize_image_index(&mut cache.sections);
+            if !images.is_empty() || !cache.sections[index].images.is_empty() {
+                cache.sections[index].images = images;
+                finalize_image_index(&mut cache.sections);
+            }
             state.image_dirty = state.persistent;
         }
         Ok(())
