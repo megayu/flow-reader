@@ -72,7 +72,7 @@ export async function restoreBookAfterReload() {
     },
   }
   try {
-    await reader.openBookFromLibrary(bookId)
+    if (!(await reader.openBookFromLibrary(bookId))) return revealRestoredBook(bookId)
     useAppStore.getState().setViewMode('reader')
   } catch (error) {
     revealRestoredBook(bookId)

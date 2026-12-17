@@ -1705,9 +1705,7 @@ const Library: React.FC<LibraryProps> = ({
             const bookIds = selectedBooks.map((book) => book.id)
             setDeleteBooksOpen(false)
             exitSelectMode()
-            void Promise.all(bookIds.map((bookId) => reader.closeBookTab(bookId)))
-              .then(() => db.books.bulkDelete(bookIds))
-              .catch((error) => notifyError(error, 'home.delete_selected.title'))
+            void reader.deleteBooks(bookIds).catch((error) => notifyError(error, 'home.delete_selected.title'))
           }}
         />
       )}

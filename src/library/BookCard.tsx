@@ -592,10 +592,7 @@ const BookCardComponent: React.FC<BookCardProps> = ({
                 return
               }
 
-              void reader
-                .closeBookTab(book.id)
-                .then(() => db.books.bulkDelete([book.id]))
-                .catch((error) => notifyError(error, 'home.context.delete'))
+              void reader.deleteBooks([book.id]).catch((error) => notifyError(error, 'home.context.delete'))
             }}
           />
         </ContextMenuContent>

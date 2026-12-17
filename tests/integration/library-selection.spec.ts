@@ -157,11 +157,30 @@ test('batch deletion closes selected open book tabs and preserves unselected tab
   await bookCard(page, 1).click()
   await bookCard(page, 3).click()
   await page.getByRole('button', { name: msg('action.delete'), exact: true }).click()
+  await page.evaluate(() => {
+    const tab = (window as any).reader.tabs.find((item: any) => item.book.id === 'selection-book-1')
+    const destroy = tab.destroy.bind(tab)
+    const closing = new Promise<void>((resolve) => {
+      ;(window as any).finishClosingBook = resolve
+    })
+    tab.destroy = async (...args: unknown[]) => {
+      await closing
+      return destroy(...args)
+    }
+  })
   await page
     .getByRole('dialog')
     .getByRole('button', { name: msg('action.delete'), exact: true })
     .click()
 
+  await page.evaluate(async () => {
+    try {
+      await (window as any).reader.openBookFromLibrary('selection-book-3', { activate: false })
+    } finally {
+      ;(window as any).finishClosingBook()
+    }
+  })
+  await expect(bookCard(page, 3)).toHaveCount(0)
   await expect(page.locator('[data-flow-reader-tab-index]')).toHaveCount(1)
   await expect(page.locator('[data-flow-reader-tab-index]')).toContainText('Selection Book 02')
 })
