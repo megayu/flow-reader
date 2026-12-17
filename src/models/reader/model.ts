@@ -436,7 +436,12 @@ export class BookTab {
 
       const resolvedSection = preferredSection ?? this.sectionForDisplayTarget(resolvedTarget)
       const session = this.rendition.session
-      if (this.targetIsInCurrentLocation(anchorCfi ?? resolvedTarget, resolvedSection)) {
+      const spread =
+        restoredSpread && session.supportsSpreadNavigation()
+          ? hydrateReflowableSpread(restoredSpread, this.sections, this.layoutStyleSignature)
+          : undefined
+      // Two spreads can share the target page without showing the same pair.
+      if (!spread && this.targetIsInCurrentLocation(anchorCfi ?? resolvedTarget, resolvedSection)) {
         // A spread's CFI bounds can encompass anchors on a different rendered page.
         if (!anchorCfi || !resolvedSection || session.isTargetOnCurrentPage(resolvedSection, resolvedTarget) !== false)
           return
@@ -447,8 +452,7 @@ export class BookTab {
       try {
         if (returnable) this.showPrevLocation()
 
-        const spread = hydrateReflowableSpread(restoredSpread, this.sections, this.layoutStyleSignature)
-        if (spread && session?.supportsSpreadNavigation()) {
+        if (spread) {
           await this.commitReaderOperation(session.restoreSpread(spread), {
             preferredSectionIndex: resolvedSection?.index,
             anchorTarget: resolvedTarget,

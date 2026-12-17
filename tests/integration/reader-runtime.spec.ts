@@ -3455,6 +3455,24 @@ verticalBookTest('[vertical-rl] places a TOC chapter start in the physical right
 })
 
 verticalBookTest(
+  '[vertical-rl] restores the previous spread when its first page is still visible',
+  async ({ page }) => {
+    await openVerticalFixtureBook(page)
+    await page.getByRole('button', { name: 'VERTICAL-CHAPTER-04-TWO-PAGES', exact: true }).click()
+    await expect.poll(() => readVerticalReadingState(page)).toMatchObject({ rightIndex: 3, leftIndex: 3 })
+    const original = await readVerticalReadingState(page)
+    const { footerPercentage } = await readFocusedTabState(page)
+
+    await page.getByRole('button', { name: 'VERTICAL-CHAPTER-03-SHORT', exact: true }).click()
+    await expect.poll(() => readVerticalReadingState(page)).toMatchObject({ rightIndex: 2, leftIndex: 3 })
+    await page.getByRole('button', { name: msg('reader.return_to_previous') }).click()
+
+    await expect.poll(() => readVerticalReadingState(page)).toEqual(original)
+    expect((await readFocusedTabState(page)).footerPercentage).toBe(footerPercentage)
+  },
+)
+
+verticalBookTest(
   '[vertical-rl] keeps one-page chapter jumps physically right and skips a next chapter already visible on the left',
   async ({ page }) => {
     await openVerticalFixtureBook(page)
