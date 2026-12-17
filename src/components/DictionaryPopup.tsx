@@ -197,6 +197,8 @@ export function DictionaryPopup({ maxPopupHeight, onBack, onClose, lookup }: Dic
       }))
     })
     return () => {
+      // Accepted product trade-off: cache the entry HTML and CSS, but release its
+      // native session on navigation. Images or fonts requested later may be unavailable.
       session.cancel()
       detailCoordinator.cancelActive()
     }

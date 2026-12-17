@@ -334,6 +334,9 @@ async function importBooksWithProgress(
 
   const books = new Map<string, BookRecord>()
   const progressChannel = new Channel<BookImportProgress>((progress) => {
+    // Accepted trade-off: large progress messages may arrive after the batch closes,
+    // leaving a saved book out of the immediate results. This timing has not been
+    // reproduced on desktop, so we avoid an extra IPC read to reconcile the batch.
     if (bookImportCache?.books !== batch.books) return
     if (progress.book) {
       const received = batch.books.has(progress.book.id)

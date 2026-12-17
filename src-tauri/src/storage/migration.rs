@@ -432,7 +432,10 @@ fn relocate_directory(
             let original = source.join(&entry.relative);
             let destination = target.join(&entry.relative);
             // Keep the target, fixed pointer and original reference files in place
-            // until commit. Other same-volume subtrees move in a single operation.
+            // until commit.
+            // Known product trade-off: same-volume renames avoid the time and disk
+            // space needed for a full copy. If the app exits abruptly before the
+            // location switch, the old library can no longer find moved files.
             let can_move = !target.starts_with(&original)
                 && !pointer.starts_with(&original)
                 && !REFERENCE_FILES
