@@ -1,3 +1,5 @@
+import { EpubCFI } from '@flow/epub-engine'
+
 import type { Annotation } from '../../annotation'
 import { db } from '../../storage/client'
 import type { BookRecord, BookStateCheckpointInput } from '../../storage/types'
@@ -131,28 +133,36 @@ export class BookPersistenceController {
     const { shifts, removed, excerpts } = edits
 
     // Remove old keys before indexing notes that reuse them.
-    const moved: Annotation[] = []
-    const updated: Annotation[] = []
-    let changed = false
+    const groups = new Map<string, Annotation[]>()
     for (const before of host.getBook().annotations) {
-      if (removed.has(before.cfi)) {
-        this.annotationChanges.recordChange(before, undefined)
-        continue
-      }
+      if (removed.has(before.cfi) || shifts.has(before.cfi)) this.annotationChanges.recordChange(before, undefined)
+      if (removed.has(before.cfi)) continue
       const cfi = shifts.get(before.cfi) ?? before.cfi
+      const group = groups.get(cfi)
+      if (group) group.push(before)
+      else groups.set(cfi, [before])
+    }
+
+    const updated: Annotation[] = []
+    let changed = removed.size > 0
+    for (const [cfi, group] of groups) {
+      if (group.length > 1) {
+        const order = new EpubCFI()
+        group.sort((a, b) => order.compare(a.cfi, b.cfi))
+      }
+      const before = group[0]!
       const text = excerpts.get(before.cfi) ?? before.text
-      if (cfi === before.cfi && text === before.text) {
+      if (group.length === 1 && cfi === before.cfi && text === before.text) {
         updated.push(before)
         continue
       }
       const after = { ...before, cfi, text }
-      this.annotationChanges.recordChange(before, cfi === before.cfi ? after : undefined)
-      if (cfi !== before.cfi) moved.push(after)
+      if (group.length > 1) after.notes = group.map(normalizedAnnotationNotes).filter(Boolean).join('\n') || undefined
+      this.annotationChanges.recordChange(undefined, after)
       updated.push(after)
       changed = true
     }
-    if (!changed && !removed.size) return false
-    for (const after of moved) this.annotationChanges.recordChange(undefined, after)
+    if (!changed) return false
     this.revision += 1
     this.apply(host, { annotations: updated })
     return true

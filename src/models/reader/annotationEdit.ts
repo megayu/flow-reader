@@ -86,7 +86,7 @@ export function annotationEdits(candidates: ReadonlySet<string>, edit: TextEdit)
   const updated = text.slice(0, startOffset) + replacement + text.slice(endOffset)
   const removed = new Set<string>()
   const excerpts = new Map<string, string>()
-  const sourceByDestination = new Map<string, string | null>()
+  const shifts = new Map<string, string>()
   for (const value of candidates) {
     const cfi = parseRange(value)
     if (!cfi || cfi.spinePos !== edit.sectionIndex) continue
@@ -98,15 +98,15 @@ export function annotationEdits(candidates: ReadonlySet<string>, edit: TextEdit)
     const from = start?.offset
     const to = end?.offset
     const overlaps = (from == null || from < endOffset) && (to == null || to > startOffset)
-    const crossesStart = from != null && from > edit.target.startOffset && (to == null || to > edit.target.endOffset)
-    const crossesEnd = to != null && to < edit.target.endOffset && (from == null || from < edit.target.startOffset)
+    const anchoredRight = from != null && from > startOffset && (to == null || to >= endOffset)
+    const anchoredLeft = to != null && to < endOffset && (from == null || from <= startOffset)
     let nextFrom = from
     let nextTo = to
     if (from != null && from >= startOffset) {
-      nextFrom = from >= endOffset ? from + delta : startOffset + (crossesStart ? span.startInside(from) : 0)
+      nextFrom = from >= endOffset ? from + delta : startOffset + (anchoredRight ? span.startInside(from) : 0)
     }
     if (to != null && to > startOffset) {
-      nextTo = to >= endOffset ? to + delta : startOffset + (crossesEnd ? span.endInside(to) : replacement.length)
+      nextTo = to >= endOffset ? to + delta : startOffset + (anchoredLeft ? span.endInside(to) : replacement.length)
     }
     let excerpt: string | undefined
     if (overlaps && nextFrom != null && nextTo != null) {
@@ -125,23 +125,7 @@ export function annotationEdits(candidates: ReadonlySet<string>, edit: TextEdit)
     if (nextFrom === from && nextTo === to) continue
     if (start && nextFrom != null) start.offset = nextFrom
     if (end && nextTo != null) end.offset = nextTo
-    const next = cfi.toString()
-    // CFIs identify notes. A shared destination must stay unavailable to all contenders.
-    sourceByDestination.set(next, sourceByDestination.has(next) ? null : value)
-  }
-
-  // Start at each free CFI and follow the positions vacated by accepted moves.
-  // Each source has one destination, so these chains cannot overlap.
-  const shifts = new Map<string, string>()
-  for (const destination of sourceByDestination.keys()) {
-    if (candidates.has(destination) && !removed.has(destination)) continue
-    let next = destination
-    let source = sourceByDestination.get(next)
-    while (source) {
-      shifts.set(source, next)
-      next = source
-      source = sourceByDestination.get(next)
-    }
+    shifts.set(value, cfi.toString())
   }
   if (shifts.size || removed.size || excerpts.size) return { shifts, removed, excerpts }
 }

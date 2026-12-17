@@ -114,6 +114,8 @@ test('a saved text edit keeps highlight endpoints and notes when the view has go
       [range(4, 6), range(3, 5), 'ef', 'ef', 'X'],
       [range(1, 6), range(1, 5), 'bcdef', 'bXef', 'X'],
       [range(2, 4), range(2, 3), 'cd', 'X', 'X'],
+      [range(2, 3), range(2, 3), 'c', 'X', 'XYZ'],
+      [range(3, 4), range(4, 5), 'd', 'Z', 'XYZ'],
       [range(3, 6), range(2, 5), 'def', 'Xef', 'X'],
       [range(3, 6), range(3, 6), 'def', 'Yef', 'XY'],
       [range(3, 6), range(4, 7), 'def', 'Zef', 'XYZ'],
@@ -215,7 +217,7 @@ test('adjacent notes follow their text through consecutive edits regardless of c
   }
 })
 
-test('deleting text cannot merge two distinct notes under the same highlight identifier', async () => {
+test('annotations that land on the same range keep the first color and both notes in reading order', async () => {
   const reader = proxy(new readerModel.Reader())
   const spine = { href: 'chapter.xhtml', index: 0 }
   const book = createTestBook()
@@ -223,8 +225,8 @@ test('deleting text cannot merge two distinct notes under the same highlight ide
   const tab = reader.focusedBookTab
   const persist = vi.spyOn(db.books, 'persistState').mockResolvedValue(undefined)
   try {
-    await tab.putAnnotation('epubcfi(/6/2!/4/2,/1:2,/1:6)', 'blue', 'cdef', 'first', spine)
     await tab.putAnnotation('epubcfi(/6/2!/4/2,/1:4,/1:6)', 'yellow', 'ef', 'second', spine)
+    await tab.putAnnotation('epubcfi(/6/2!/4/2,/1:2,/1:6)', 'blue', 'cdef', 'first', spine)
     await reader.applyBookContentEdit({ ...book, revision: 2 }, spine.href, tab, {
       target: { sectionHref: spine.href, textNodeText: 'abcdef', textNodeIndex: 0, startOffset: 2, endOffset: 4 },
       sectionIndex: spine.index,
@@ -233,11 +235,12 @@ test('deleting text cannot merge two distinct notes under the same highlight ide
       newText: '',
     })
     const annotations = persist.mock.calls.at(-1)![0].state.annotations
-    assert.equal(new Set(annotations.map((item) => item.cfi)).size, 2)
-    assert.deepEqual(
-      annotations.map((item) => item.notes),
-      ['first', 'second'],
-    )
+    assert.equal(annotations.length, 1)
+    assert.equal(annotations[0]!.cfi, 'epubcfi(/6/2!/4/2,/1:2,/1:4)')
+    assert.equal(annotations[0]!.text, 'ef')
+    assert.equal(annotations[0]!.color, 'blue')
+    assert.equal(annotations[0]!.notes, 'first\nsecond')
+    assert.deepEqual(tab.overlayState.annotations, annotations)
   } finally {
     persist.mockRestore()
   }
