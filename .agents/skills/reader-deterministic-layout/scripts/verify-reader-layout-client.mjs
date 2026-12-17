@@ -1100,14 +1100,17 @@ async function assertPendingPageTurnCover(page, label) {
     const rendition = tab?.rendition
     if (!rendition) throw new Error('Missing rendition')
 
-    const original = rendition.reportLocation.bind(rendition)
-    let release
-    window.__flowReleaseReportLocation = () => release?.()
+    const original = rendition.reportLocation
+    const pending = new Promise((resolve) => {
+      window.__flowReleaseReportLocation = () => {
+        rendition.reportLocation = original
+        window.__flowReleaseReportLocation = undefined
+        resolve()
+      }
+    })
     rendition.reportLocation = async (...args) => {
-      await new Promise((resolve) => {
-        release = resolve
-      })
-      return original(...args)
+      await pending
+      return original.apply(rendition, args)
     }
   })
 
