@@ -304,7 +304,6 @@ export class BookTab {
   contentReloadTarget?: string
   private pendingDeepLinkTarget?: string
   private deepLinkNavigationPromise?: Promise<void>
-  private initialPositionPromise?: Promise<void>
   private spreadAnchorsByLayout = new Map<string, ReadingSpreadRecord>()
   private navRefreshGeneration = 0
   private readonly layoutTransactions = ref(new BookLayoutTransactionController())
@@ -532,11 +531,9 @@ export class BookTab {
 
   private async waitForPendingPositionTransactions() {
     while (true) {
-      const initialPosition = this.initialPositionPromise
-      if (initialPosition) await initialPosition.catch(() => undefined)
       await this.navigation.waitForPending()
       await this.layoutTransactions.waitForPending()
-      if (!this.initialPositionPromise && !this.navigation.pending) return
+      if (!this.navigation.pending) return
     }
   }
 
@@ -1689,7 +1686,6 @@ export class BookTab {
     this.contentReloadTarget = undefined
     this.pendingDeepLinkTarget = undefined
     this.deepLinkNavigationPromise = undefined
-    this.initialPositionPromise = undefined
     this.spreadAnchorsByLayout.clear()
     this.rendered = false
     this._el = undefined
@@ -1903,10 +1899,6 @@ export class BookTab {
     return this.layoutTransactions.relayout(this, target)
   }
 
-  private async displayInitialPosition() {
-    await this.layoutTransactions.displayInitialPosition(this)
-  }
-
   async render(
     el: HTMLDivElement,
     initialSpread?: RenditionSpread,
@@ -2047,15 +2039,11 @@ export class BookTab {
       })
     })
 
-    const initialPosition = this.displayInitialPosition()
-    this.initialPositionPromise = initialPosition
     try {
-      await initialPosition
+      await this.layoutTransactions.displayInitialPosition(this)
     } catch (error) {
       this.failCommittedRender(generation, 'position', error)
       return
-    } finally {
-      if (this.initialPositionPromise === initialPosition) this.initialPositionPromise = undefined
     }
     if (generation !== this.renderGeneration) return
     const openDurationMs = performance.now() - openStartedAt

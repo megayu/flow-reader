@@ -1479,6 +1479,43 @@ test.beforeEach(async ({ page, bookPackages }, testInfo) => {
   await expect(page.locator('ul.grid [data-flow-library-book-card]')).toHaveCount(3)
 })
 
+test('applies a viewport change while the initial chapter is loading', async ({ page }) => {
+  const chapter = '**/test-assets/epub/OPS/chapter_001.xhtml*'
+  const release = Promise.withResolvers<void>()
+  await page.route(chapter, async (route) => {
+    await release.promise
+    await route.fallback()
+  })
+  try {
+    await Promise.all([page.waitForRequest(chapter), openFixtureBook(page, 0)])
+    const version = await page.evaluate(() => (window as any).reader.focusedBookTab.layoutVersion)
+    await page.setViewportSize({ width: 1050, height: 780 })
+    await page.waitForFunction((before) => (window as any).reader.focusedBookTab.layoutVersion > before, version)
+  } finally {
+    release.resolve()
+  }
+  await page.waitForFunction(() => (window as any).reader.focusedBookTab.rendered)
+  const sizes = await page.evaluate(async () => {
+    const tab = (window as any).reader.focusedBookTab
+    await tab.waitForPendingLayout()
+    return [tab.container.clientWidth, tab.container.parentElement.clientWidth]
+  })
+  expect(sizes[0]).toBe(sizes[1])
+})
+
+test('a typography relayout preserves a queued viewport change', async ({ page }) => {
+  await openFixtureBook(page, 0)
+  await page.waitForFunction(() => (window as any).reader.focusedBookTab.rendered)
+  const { expected, actual } = await page.evaluate(async () => {
+    const tab = (window as any).reader.focusedBookTab
+    const expected = tab.container.clientWidth - 100
+    tab.resizeRendition(expected, tab.container.clientHeight)
+    await tab.relayoutCurrentView()
+    return { expected, actual: tab.container.clientWidth }
+  })
+  expect(actual).toBe(expected)
+})
+
 test('reports a missing EPUB table of contents while keeping the chapter readable', async ({ page }) => {
   const errors: Error[] = []
   page.on('pageerror', (error) => errors.push(error))

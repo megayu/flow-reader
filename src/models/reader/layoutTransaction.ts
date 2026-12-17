@@ -1,115 +1,90 @@
 import type { BookTab } from './model'
 import { hydrateReflowableSpread } from './pagination'
 
-export class BookLayoutTransactionController {
-  private operationId = 0
-  private operationPromise = Promise.resolve()
-  private operationPending = false
+interface LayoutChange {
+  size?: { width: number; height: number }
+  relayout?: { target?: string }
+}
 
-  isCurrent(operationId: number) {
-    return operationId === this.operationId
-  }
+export class BookLayoutTransactionController {
+  private pending?: LayoutChange
+  private operation?: Promise<void>
 
   invalidate() {
-    this.operationId++
+    this.pending = undefined
+    this.operation = undefined
   }
 
   waitForPending() {
-    if (!this.operationPending) return
-    return this.waitForPendingOperations()
+    if (this.operation) return this.waitForPendingOperations()
   }
 
   private async waitForPendingOperations() {
-    while (true) {
-      const operation = this.operationPromise
-      try {
-        await operation
-      } catch {
-        // Callers wait for transaction ownership, while the transaction reports its own error.
-      }
-      if (this.operationPromise === operation) return
-    }
+    while (this.operation) await this.operation
   }
 
-  private enqueue(run: (operationId: number) => Promise<void>) {
-    const operationId = ++this.operationId
-    const operation = this.operationPromise.catch(() => undefined).then(() => run(operationId))
-
-    this.trackOperation(operation)
-    return operation
-  }
-
-  private trackOperation(operation: Promise<void>) {
-    this.operationPending = true
+  private track(operation: Promise<void>) {
+    // Errors belong to the initiating caller. Later operations only wait for completion.
     const settled = operation.then(
       () => undefined,
       () => undefined,
     )
-    this.operationPromise = settled
+    this.operation = settled
     void settled.then(() => {
-      if (this.operationPromise === settled) this.operationPending = false
+      if (this.operation === settled) this.operation = undefined
     })
+    return operation
   }
 
   resize(tab: BookTab, width: number, height: number) {
-    this.enqueue((operationId) => this.runResize(tab, operationId, width, height))
-  }
-
-  private async runResize(tab: BookTab, operationId: number, width: number, height: number) {
-    try {
-      await tab.waitForPendingNavigation()
-    } catch {
-      // A failed navigation must not let a stale resize commit.
-    }
-    if (!this.isCurrent(operationId)) return
-
-    const target = tab.committedDisplayTarget()
-    if (!target) return
-
-    tab.rememberCurrentLayoutSpread()
-    const rendition = tab.rendition
-    const session = rendition?.session
-    const layoutKey = tab.layoutAnchorKey(width, height)
-    // Absolute page indexes are reusable only at the same layout size. For a
-    // new size, resolve the content anchor again, except for semantic end-of-section anchors.
-    const spread =
-      tab.storedSpreadForLayout(width, height) ??
-      (tab.runtimeSpreadAnchor?.endsAtSectionEnd
-        ? hydrateReflowableSpread(tab.runtimeSpreadAnchor, tab.sections, tab.layoutStyleSignature)
-        : undefined)
-
-    if (!rendition || !session) return
-
-    try {
-      await tab.commitReaderOperation(session.resize(width, height, target, spread), {
-        layoutKey,
-        updateAnchor: false,
-      })
-    } catch (error) {
-      console.error(error)
-    }
+    void this.enqueue(tab, { size: { width, height } })
   }
 
   relayout(tab: BookTab, target?: string) {
-    return this.enqueue((operationId) => this.runRelayout(tab, operationId, target))
+    return this.enqueue(tab, { relayout: { target } })
   }
 
-  private async runRelayout(tab: BookTab, operationId: number, target: string | undefined) {
-    try {
-      await tab.waitForPendingNavigation()
-    } catch {
-      // A failed navigation must not let a stale relayout commit.
+  private enqueue(tab: BookTab, change: LayoutChange) {
+    // Size and typography are independent inputs to the same display.
+    if (this.pending && this.operation) {
+      Object.assign(this.pending, change)
+      return this.operation
     }
-    if (!this.isCurrent(operationId)) return
+    this.pending = change
+    const previous = this.operation
+    return this.track(Promise.resolve(previous).then(() => this.apply(tab, change)))
+  }
+
+  private async apply(tab: BookTab, change: LayoutChange) {
+    await tab.waitForPendingNavigation()
+    if (this.pending !== change) return
+    this.pending = undefined
+
+    const { size, relayout } = change
+    const session = tab.rendition?.session
+    const target = tab.resolveDisplayTarget(relayout?.target)
+    if (!session || !target) return
 
     const generation = tab.renderGeneration
-    const resolvedTarget = tab.resolveDisplayTarget(target)
-    if (!resolvedTarget) return
-
-    tab.resetLayoutPageState()
-
     try {
-      await tab.commitReaderOperation(tab.rendition?.session.display(resolvedTarget), {
+      if (relayout) tab.resetLayoutPageState()
+      if (!size) {
+        await tab.commitReaderOperation(session.display(target), { updateAnchor: false })
+        return
+      }
+
+      const { width, height } = size
+      if (!relayout) tab.rememberCurrentLayoutSpread()
+      const layoutKey = tab.layoutAnchorKey(width, height)
+      // Typography changes and explicit targets must resolve their own pages.
+      const spread = relayout
+        ? undefined
+        : (tab.storedSpreadForLayout(width, height) ??
+          (tab.runtimeSpreadAnchor?.endsAtSectionEnd
+            ? hydrateReflowableSpread(tab.runtimeSpreadAnchor, tab.sections, tab.layoutStyleSignature)
+            : undefined))
+      await tab.commitReaderOperation(session.resize(width, height, target, spread), {
+        layoutKey,
         updateAnchor: false,
       })
     } catch (error) {
@@ -117,7 +92,11 @@ export class BookLayoutTransactionController {
     }
   }
 
-  async displayInitialPosition(tab: BookTab) {
+  displayInitialPosition(tab: BookTab) {
+    return this.track(this.runInitialPosition(tab))
+  }
+
+  private async runInitialPosition(tab: BookTab) {
     const deepLinkTarget = tab.takePendingDeepLinkTarget()
     const contentReloadTarget = tab.contentReloadTarget
     tab.contentReloadTarget = undefined
