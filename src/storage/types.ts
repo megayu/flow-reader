@@ -77,6 +77,7 @@ export interface BookTextReplaceTarget {
   startOffset: number
   endOffset: number
   paragraphIndex?: number
+  headingPartIndex?: number
 }
 
 export interface BookTextReplaceResult {

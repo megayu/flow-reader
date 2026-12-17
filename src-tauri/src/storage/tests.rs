@@ -2871,6 +2871,7 @@ fn archive_only_epub_text_replacement_is_not_supported() {
     let book_dir = storage.book_dir("book");
     write_minimal_epub_with_invalid_windows_entry(&book_dir.join(BOOK_FILE));
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "Text/invalid:path.xhtml".to_string(),
         text_node_index: 0,
         text_node_text: "非法路径章节 keyword。".to_string(),
@@ -3423,6 +3424,7 @@ fn txt_entity_edits_preserve_source_positions_and_rendered_text() {
             (0, 4, "A👀Z", "&#128064;"),
         ] {
             let target = BookTextReplaceTarget {
+                heading_part_index: None,
                 section_href: "Text/part0001.xhtml".to_string(),
                 text_node_index: 0,
                 text_node_text: "A👀Z".to_string(),
@@ -3455,7 +3457,7 @@ fn txt_entity_edits_preserve_source_positions_and_rendered_text() {
                 None,
             )
             .unwrap();
-            super::editing::write_source_text_update(&source_path, &update).unwrap();
+            super::editing::write_source_text_update(&source_path, &update.unwrap()).unwrap();
             let bytes = fs::read(&source_path).unwrap();
             let updated_source = decode_text_bytes(&bytes, Some(encoding)).text;
             let updated_raw = updated_source
@@ -4171,6 +4173,7 @@ fn reads_ncx_titles_for_search_sections() {
 fn editing_trailing_body_text_preserves_identical_earlier_text() {
     let xml = "<html><body><p>repeat</p>repeat</body></html>";
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "part.xht".into(),
         text_node_index: 1,
         text_node_text: "repeat".into(),
@@ -4199,6 +4202,7 @@ fn edits_on_malformed_utf8_preserve_unselected_bytes() {
             &json!({"sourceEncodingId":"utf-8"}),
             &root,
             &BookTextReplaceTarget {
+                heading_part_index: None,
                 section_href: "Text/part0001.xhtml".into(),
                 text_node_index: 0,
                 text_node_text: text.into(),
@@ -4211,7 +4215,7 @@ fn edits_on_malformed_utf8_preserve_unselected_bytes() {
             None,
         )
         .unwrap();
-        super::editing::write_source_text_update(&source, &update).unwrap();
+        super::editing::write_source_text_update(&source, &update.unwrap()).unwrap();
         assert_eq!(fs::read(&source).unwrap(), expected);
     }
     fs::remove_dir_all(root).unwrap();
@@ -4225,14 +4229,9 @@ fn editing_untitled_txt_does_not_treat_the_book_name_as_a_heading() {
     let source = root.join("source.txt");
     for (text, section, old, expected) in [
         ("repeat\nNotebook\nrepeat\n", 1, "repeat", "changed\nNotebook\nrepeat\n"),
-        ("Notebook", 1, "Notebook", "changed"),
-        ("Notebook\nNotebook\nbody", 1, "Notebook", "changed\nNotebook\nbody"),
-        (
-            "Notebook\n\nChapter 1\nbody",
-            2,
-            "body",
-            "Notebook\n\nChapter 1\nchanged",
-        ),
+        ("Notebook page", 1, "Notebook page", "changed"),
+        ("page\npage\nbody", 1, "page", "changed\npage\nbody"),
+        ("Intro\n\nChapter 1\nbody", 2, "body", "Intro\n\nChapter 1\nchanged"),
     ] {
         let document = parse_text_import_document(text, "Notebook", None);
         fs::write(&source, text).unwrap();
@@ -4244,6 +4243,7 @@ fn editing_untitled_txt_does_not_treat_the_book_name_as_a_heading() {
             .unwrap();
         }
         let target = BookTextReplaceTarget {
+            heading_part_index: None,
             section_href: format!("Text/part{section:04}.xhtml"),
             text_node_index: 0,
             text_node_text: old.into(),
@@ -4261,39 +4261,199 @@ fn editing_untitled_txt_does_not_treat_the_book_name_as_a_heading() {
             None,
         )
         .unwrap();
-        super::editing::write_source_text_update(&source, &update).unwrap();
+        super::editing::write_source_text_update(&source, &update.unwrap()).unwrap();
         assert_eq!(fs::read_to_string(&source).unwrap(), expected);
     }
     fs::remove_dir_all(root).unwrap();
 }
 
+fn imported_txt_for_edit(root: &Path, text: &str) -> AppStorage {
+    let mut book = test_library_book(BookSourceFormat::Txt);
+    book.metadata = json!({"title":"Notes", "sourceEncodingId":"utf-8"});
+    let storage = test_storage_with_book(root, book.clone());
+    let dir = storage.book_dir("book");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(SOURCE_TEXT_FILE), text).unwrap();
+    super::text_import::materialize_library_text_publication(&storage, &book).unwrap();
+    storage
+}
+
 #[test]
-fn txt_edit_rejects_a_title_match_when_the_following_body_is_stale() {
+fn renaming_an_automatic_title_keeps_txt_body_edits_aligned() {
+    let root = temp_root("txt-auto-title");
+    let text = "first\r\nsecond\r\n";
+    let storage = imported_txt_for_edit(&root, text);
+    let dir = storage.book_dir("book");
+    let package = dir.join(UNPACKED_DIR).join("OEBPS");
+    let source = dir.join(SOURCE_TEXT_FILE);
+    let section = package.join("Text/part0001.xhtml");
+    let nav = package.join("nav.xhtml");
+
+    let edit = |paragraph_index, old: &str, new: &str| {
+        let target = BookTextReplaceTarget {
+            heading_part_index: None,
+            section_href: "Text/part0001.xhtml".into(),
+            text_node_index: 0,
+            paragraph_index,
+            text_node_text: old.into(),
+            start_offset: 0,
+            end_offset: old.encode_utf16().count(),
+        };
+        replace_book_text_impl(&storage, "book".into(), target, old.into(), new.into()).unwrap();
+    };
+    edit(None, "Notes", "Journal");
+    assert_eq!(fs::read_to_string(&source).unwrap(), text);
+    assert!(fs::read_to_string(section).unwrap().contains("<title>Journal</title>"));
+    assert!(fs::read_to_string(nav).unwrap().contains(">Journal</a>"));
+    edit(Some(1), "second", "last");
+    assert_eq!(fs::read_to_string(source).unwrap(), "first\r\nlast\r\n");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn txt_body_remains_editable_after_clearing_a_heading() {
+    let root = temp_root("txt-empty-heading");
+    let storage = imported_txt_for_edit(&root, "第一章\n正文\n");
+    for (index, node, old, new) in [
+        (None, "\n    第一章\n  ", "第一章", ""),
+        (Some(0), "正文", "正文", "修改"),
+    ] {
+        let start = node.find(old).unwrap();
+        let start_offset = node[..start].encode_utf16().count();
+        let target = BookTextReplaceTarget {
+            heading_part_index: None,
+            section_href: "Text/part0001.xhtml".into(),
+            text_node_index: 0,
+            paragraph_index: index,
+            text_node_text: node.into(),
+            start_offset,
+            end_offset: start_offset + old.encode_utf16().count(),
+        };
+        replace_book_text_impl(&storage, "book".into(), target, old.into(), new.into()).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(storage.book_dir("book").join(SOURCE_TEXT_FILE)).unwrap(),
+        "\n修改\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn txt_edits_only_the_selected_part_of_identical_heading_text() {
+    for (index, expected) in [(0, "第二章  第一章"), (1, "第一章  第二章")] {
+        let root = temp_root("txt-identical-heading");
+        let storage = imported_txt_for_edit(&root, "第一章  第一章\n正文。\n");
+        let dir = storage.book_dir("book");
+        let package = dir.join(UNPACKED_DIR).join("OEBPS");
+        let target = BookTextReplaceTarget {
+            section_href: "Text/part0001.xhtml".into(),
+            text_node_index: 99,
+            heading_part_index: Some(index),
+            text_node_text: "第一章".into(),
+            start_offset: 1,
+            end_offset: 2,
+            paragraph_index: None,
+        };
+        replace_book_text_impl(&storage, "book".into(), target, "一".into(), "二".into()).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join(SOURCE_TEXT_FILE)).unwrap(),
+            format!("{expected}\n正文。\n")
+        );
+        let section = fs::read_to_string(package.join("Text/part0001.xhtml")).unwrap();
+        assert!(section.contains(&format!("<title>{expected}</title>")));
+        let (label, title) = expected.split_once("  ").unwrap();
+        assert!(section.contains(&format!(
+            ">{label}</span>  <span class=\"flow-txt-chapter-title\">{title}</span>"
+        )));
+        assert!(
+            fs::read_to_string(package.join("nav.xhtml"))
+                .unwrap()
+                .contains(&format!(">{expected}</a>"))
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn txt_edits_keep_multiline_paragraphs_aligned_with_repeated_text() {
+    let root = temp_root("multiline-txt-edit");
+    let storage = imported_txt_for_edit(&root, "first\r\nrepeat\r\nrepeat\r\n");
+    let dir = storage.book_dir("book");
+    let source = dir.join(SOURCE_TEXT_FILE);
+    let section = dir.join(UNPACKED_DIR).join("OEBPS/Text/part0001.xhtml");
+
+    for (index, node, old, new) in [
+        (0, "first", "first", "first\n\n😀repeat"),
+        (0, "first\n\n😀repeat", "repeat", "second"),
+        (2, "repeat", "repeat", "last"),
+    ] {
+        let target = BookTextReplaceTarget {
+            heading_part_index: None,
+            section_href: "Text/part0001.xhtml".into(),
+            text_node_index: index,
+            paragraph_index: Some(index),
+            text_node_text: node.into(),
+            start_offset: node.encode_utf16().count() - old.encode_utf16().count(),
+            end_offset: node.encode_utf16().count(),
+        };
+        replace_book_text_impl(&storage, "book".into(), target, old.into(), new.into()).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        "first\n\n😀second\r\nrepeat\r\nlast\r\n"
+    );
+    let xml = fs::read_to_string(section).unwrap();
+    let doc = roxmltree::Document::parse_with_options(
+        &xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        doc.descendants().find(|n| n.has_tag_name("p")).unwrap().text(),
+        Some("first\n\n😀second")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn txt_edit_distinguishes_a_source_heading_from_a_missing_body_line() {
     let root = temp_root("txt-stale-title");
     fs::create_dir_all(&root).unwrap();
     let source = root.join("source.txt");
-    let document = parse_text_import_document("Notebook\nbody", "Notebook", None);
+    // The reference renders as C without triggering another chapter during import.
+    let original = "Chapter 1\n&#67;hapter 1\nbody";
+    let document = parse_text_import_document(original, "Notes", None);
     fs::write(root.join("part0001.xhtml"), text_section_xhtml(&document.sections[0])).unwrap();
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "Text/part0001.xhtml".into(),
         text_node_index: 0,
-        text_node_text: "Notebook".into(),
+        text_node_text: "Chapter 1".into(),
         start_offset: 0,
-        end_offset: 8,
+        end_offset: 9,
         paragraph_index: Some(0),
     };
-    for text in ["Notebook\nother", "Notebook\nNotebook\nbody", "Notebook"] {
+    for text in ["Chapter 1\nother", original, "Chapter 1", "Chapter 1\nbody"] {
         fs::write(&source, text).unwrap();
         let result = super::editing::generated_txt_source_update_streaming(
             &source,
             &json!({"sourceEncodingId":"utf-8"}),
             &root,
             &target,
-            "Notebook",
+            "Chapter 1",
             "changed",
             None,
         );
-        assert_eq!(result.err().as_deref(), Some("TEXT_REPLACE_NODE_STALE"));
+        if text == original {
+            super::editing::write_source_text_update(&source, &result.unwrap().unwrap()).unwrap();
+            assert_eq!(fs::read_to_string(&source).unwrap(), "Chapter 1\nchanged\nbody");
+        } else {
+            assert_eq!(result.err().as_deref(), Some("TEXT_REPLACE_NODE_STALE"));
+            assert_eq!(fs::read_to_string(&source).unwrap(), text);
+        }
     }
     fs::remove_dir_all(root).unwrap();
 }
@@ -4305,6 +4465,7 @@ fn txt_edit_after_clearing_or_padding_a_paragraph_preserves_dom_indexes() {
     let source = root.join("source.txt");
     let mut document = parse_text_import_document("old\nrepeat\nrepeat\n", "Notes", None);
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "Text/part0001.xhtml".into(),
         text_node_index: 0,
         text_node_text: "repeat".into(),
@@ -4332,7 +4493,7 @@ fn txt_edit_after_clearing_or_padding_a_paragraph_preserves_dom_indexes() {
             None,
         )
         .unwrap();
-        super::editing::write_source_text_update(&source, &update).unwrap();
+        super::editing::write_source_text_update(&source, &update.unwrap()).unwrap();
         assert_eq!(
             fs::read_to_string(&source).unwrap(),
             format!("{first}\n{second}\nlast\n")
@@ -4358,6 +4519,7 @@ fn txt_edit_after_empty_split_chapter_targets_the_next_first_line() {
     }
     fs::write(&source, "\nrepeat\nrepeat\n").unwrap();
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "Text/part0002.xhtml".into(),
         text_node_index: 0,
         text_node_text: "repeat".into(),
@@ -4377,7 +4539,7 @@ fn txt_edit_after_empty_split_chapter_targets_the_next_first_line() {
         )
     };
     let update = edit().unwrap();
-    super::editing::write_source_text_update(&source, &update).unwrap();
+    super::editing::write_source_text_update(&source, &update.unwrap()).unwrap();
     assert_eq!(fs::read_to_string(&source).unwrap(), "\nchanged\nrepeat\n");
 
     // A generated title identical to both following lines cannot establish which line is first.
@@ -4392,6 +4554,7 @@ fn txt_edit_after_empty_split_chapter_targets_the_next_first_line() {
 fn replaces_selected_xhtml_text_node_by_dom_index() {
     let xhtml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>alpha</p><p>\r\nbeta target gamma\r\n</p></body></html>";
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "Text/chapter.xhtml".to_string(),
         text_node_index: 1,
         text_node_text: "\nbeta target gamma\n".to_string(),
@@ -4431,6 +4594,7 @@ fn edits_and_searches_resolve_parent_paths_from_the_package() {
         &storage,
         "book".into(),
         BookTextReplaceTarget {
+            heading_part_index: None,
             section_href: "../a.xhtml".into(),
             text_node_index: 0,
             text_node_text: "old".into(),
@@ -4476,6 +4640,7 @@ fn epub_replacement_updates_unique_xhtml_heading_without_updating_navigation() {
         &storage,
         "book".to_string(),
         BookTextReplaceTarget {
+            heading_part_index: None,
             section_href: "Text/volume.xhtml".to_string(),
             text_node_index: 99,
             text_node_text: "Volume One".to_string(),
@@ -4502,6 +4667,7 @@ fn epub_replacement_updates_unique_xhtml_heading_without_updating_navigation() {
 fn escapes_replacement_when_rewriting_xhtml_text_node() {
     let xhtml = r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>A &amp; B target</p></body></html>"#;
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "Text/chapter.xhtml".to_string(),
         text_node_index: 0,
         text_node_text: "A & B target".to_string(),
@@ -4519,6 +4685,7 @@ fn escapes_replacement_when_rewriting_xhtml_text_node() {
 fn txt_xhtml_replacement_does_not_fall_back_to_rendered_text_node_index() {
     let xhtml = r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h2 class="flow-txt-chapter">第001章 测试</h2><div class="flow-txt-body" data-flow-body-text="true"><p>重复错字。</p><p>重复错字。</p></div></body></html>"#;
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "Text/part0001.xhtml".to_string(),
         text_node_index: 2,
         text_node_text: "重复错字。".to_string(),
@@ -4538,34 +4705,12 @@ fn txt_xhtml_replacement_does_not_fall_back_to_rendered_text_node_index() {
 #[test]
 fn txt_replacement_uses_paragraph_index_when_rendered_text_node_index_is_stale() {
     let root = temp_root("flow-reader-txt-paragraph-replace-test");
-    let mut book = test_library_book(BookSourceFormat::Txt);
-    book.metadata = json!({ "sourceEncodingId": "utf-8" });
-    let storage = test_storage_with_book(&root, book);
+    let storage = imported_txt_for_edit(&root, "第001章 测试\n第一段原文。\n第二段错字。\n");
     let book_dir = storage.book_dir("book");
-    let unpacked = book_dir.join(UNPACKED_DIR);
-    let text_dir = unpacked.join("OEBPS").join("Text");
-    fs::create_dir_all(&text_dir).unwrap();
-    fs::create_dir_all(unpacked.join("META-INF")).unwrap();
-    fs::write(
-            unpacked.join("META-INF").join("container.xml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
-        )
-        .unwrap();
-    fs::write(unpacked.join("OEBPS").join("content.opf"), "<package/>").unwrap();
-    fs::write(unpacked.join("OEBPS").join("nav.xhtml"), "<nav/>").unwrap();
-    fs::write(
-            text_dir.join("part0001.xhtml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>第001章 测试</title></head><body>
-<h2 class="flow-txt-chapter">第001章 测试</h2><div class="flow-txt-body" data-flow-body-text="true"><p>第一段原文。</p><p>第二段错字。</p></div></body></html>"#,
-        )
-        .unwrap();
-    fs::write(
-        book_dir.join(SOURCE_TEXT_FILE),
-        "第001章 测试\n第一段原文。\n第二段错字。\n",
-    )
-    .unwrap();
+    let text_dir = book_dir.join(UNPACKED_DIR).join("OEBPS/Text");
 
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "Text/part0001.xhtml".to_string(),
         text_node_index: 99,
         text_node_text: "第二段错字。".to_string(),
@@ -4600,39 +4745,12 @@ fn txt_replacement_uses_paragraph_index_when_rendered_text_node_index_is_stale()
 #[test]
 fn txt_replacement_fails_fast_without_paragraph_index() {
     let root = temp_root("flow-reader-txt-missing-paragraph-index-test");
-    let mut book = test_library_book(BookSourceFormat::Txt);
-    book.metadata = json!({ "sourceEncodingId": "utf-8" });
-    let storage = test_storage_with_book(&root, book);
+    let storage = imported_txt_for_edit(&root, "第001章 测试\n第一段原文。\n第二段错字。\n");
     let book_dir = storage.book_dir("book");
-    let unpacked = book_dir.join(UNPACKED_DIR);
-    let oebps = unpacked.join("OEBPS");
-    let text_dir = oebps.join("Text");
-    fs::create_dir_all(&text_dir).unwrap();
-    fs::create_dir_all(unpacked.join("META-INF")).unwrap();
-    fs::write(
-            unpacked.join("META-INF").join("container.xml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
-        )
-        .unwrap();
-    fs::write(oebps.join("content.opf"), "<package/>").unwrap();
-    fs::write(
-            oebps.join("nav.xhtml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><html><body><nav><ol><li><a href="Text/part0001.xhtml">第001章 测试</a></li></ol></nav></body></html>"#,
-        )
-        .unwrap();
-    fs::write(
-            text_dir.join("part0001.xhtml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>第001章 测试</title></head><body>
-<h2 class="flow-txt-chapter">第001章 测试</h2><div class="flow-txt-body" data-flow-body-text="true"><p>第一段原文。</p><p>第二段错字。</p></div></body></html>"#,
-        )
-        .unwrap();
-    fs::write(
-        book_dir.join(SOURCE_TEXT_FILE),
-        "第001章 测试\n第一段原文。\n第二段错字。\n",
-    )
-    .unwrap();
+    let text_dir = book_dir.join(UNPACKED_DIR).join("OEBPS/Text");
 
     let target = BookTextReplaceTarget {
+        heading_part_index: None,
         section_href: "Text/part0001.xhtml".to_string(),
         text_node_index: 99,
         text_node_text: "第二段错字。".to_string(),
@@ -4667,46 +4785,16 @@ fn txt_replacement_fails_fast_without_paragraph_index() {
 }
 
 #[test]
-fn txt_replacement_streams_to_target_heading_when_previous_generated_heading_has_parent() {
+fn txt_replacement_locates_body_after_volume_and_chapter_headings() {
     let root = temp_root("flow-reader-txt-stream-heading-test");
-    let mut book = test_library_book(BookSourceFormat::Txt);
-    book.metadata = json!({ "sourceEncodingId": "utf-8" });
-    let storage = test_storage_with_book(&root, book);
+    let text = "第一卷\r第001章  开始\r前文。\r第002章 目标\r目标段错字。\r";
+    let storage = imported_txt_for_edit(&root, text);
     let book_dir = storage.book_dir("book");
-    let unpacked = book_dir.join(UNPACKED_DIR);
-    let oebps = unpacked.join("OEBPS");
-    let text_dir = oebps.join("Text");
-    fs::create_dir_all(&text_dir).unwrap();
-    fs::create_dir_all(unpacked.join("META-INF")).unwrap();
-    fs::write(
-            unpacked.join("META-INF").join("container.xml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
-        )
-        .unwrap();
-    fs::write(oebps.join("content.opf"), "<package/>").unwrap();
-    fs::write(
-            oebps.join("nav.xhtml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><html><body><nav><ol><li><a href="Text/part0001.xhtml">第001章 开始</a></li><li><a href="Text/part0002.xhtml">第002章 目标</a></li></ol></nav></body></html>"#,
-        )
-        .unwrap();
-    fs::write(
-            text_dir.join("part0001.xhtml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><html><head><title>第一卷 第001章 开始</title></head><body><h2 class="flow-txt-chapter">第一卷 第001章 开始</h2><div class="flow-txt-body" data-flow-body-text="true"><p>前文。</p></div></body></html>"#,
-        )
-        .unwrap();
-    fs::write(
-            text_dir.join("part0002.xhtml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><html><head><title>第002章 目标</title></head><body><h2 class="flow-txt-chapter">第002章 目标</h2><div class="flow-txt-body" data-flow-body-text="true"><p>目标段错字。</p></div></body></html>"#,
-        )
-        .unwrap();
-    fs::write(
-        book_dir.join(SOURCE_TEXT_FILE),
-        "第一卷\n第001章 开始\n前文。\n第002章 目标\n目标段错字。\n",
-    )
-    .unwrap();
+    let text_dir = book_dir.join(UNPACKED_DIR).join("OEBPS/Text");
 
     let target = BookTextReplaceTarget {
-        section_href: "Text/part0002.xhtml".to_string(),
+        heading_part_index: None,
+        section_href: "Text/part0003.xhtml".to_string(),
         text_node_index: 99,
         text_node_text: "目标段错字。".to_string(),
         start_offset: 3,
@@ -4721,14 +4809,14 @@ fn txt_replacement_streams_to_target_heading_when_previous_generated_heading_has
         "错字".to_string(),
         "正字".to_string(),
     )
-    .expect("streaming source replacement skips parent-prefixed generated heading");
+    .unwrap();
 
     assert_eq!(
         fs::read_to_string(book_dir.join(SOURCE_TEXT_FILE)).unwrap(),
-        "第一卷\n第001章 开始\n前文。\n第002章 目标\n目标段正字。\n"
+        text.replace("错字", "正字")
     );
     assert!(
-        fs::read_to_string(text_dir.join("part0002.xhtml"))
+        fs::read_to_string(text_dir.join("part0003.xhtml"))
             .unwrap()
             .contains("<p>目标段正字。</p>")
     );
@@ -4753,6 +4841,7 @@ fn first_word_count_reads_current_content_with_or_without_search_cache() {
             &storage,
             "book".into(),
             BookTextReplaceTarget {
+                heading_part_index: None,
                 section_href: "chapter.xhtml".into(),
                 text_node_index: 0,
                 text_node_text: "甲，alpha78 ".into(),
@@ -4826,6 +4915,7 @@ fn text_edits_persist_only_the_delta_of_an_existing_word_count() {
             &storage,
             "book".into(),
             BookTextReplaceTarget {
+                heading_part_index: None,
                 section_href: "chapter.xhtml".into(),
                 text_node_index: 0,
                 text_node_text: node_text.into(),
@@ -4870,6 +4960,7 @@ fn text_edit_succeeds_when_disposable_cache_refresh_fails() {
         &storage,
         "book".to_string(),
         BookTextReplaceTarget {
+            heading_part_index: None,
             section_href: "chapter.xhtml".to_string(),
             text_node_index: 0,
             text_node_text: "original".to_string(),
@@ -4933,6 +5024,7 @@ fn failed_text_edit_restores_content_and_revision_before_retry() {
         fs::rename(&library, &saved_library).unwrap();
         fs::create_dir(&library).unwrap();
         let target = BookTextReplaceTarget {
+            heading_part_index: None,
             section_href: "Text/part0001.xhtml".to_string(),
             text_node_index: 99,
             text_node_text: "第一章 名称".to_string(),
@@ -4991,133 +5083,47 @@ fn failed_text_edit_restores_content_and_revision_before_retry() {
 }
 
 #[test]
-fn txt_replacement_updates_generated_heading_and_source_title_line() {
-    let root = temp_root("flow-reader-txt-heading-replace-test");
-    let mut book = test_library_book(BookSourceFormat::Txt);
-    book.metadata = json!({ "sourceEncodingId": "utf-8" });
-    let storage = test_storage_with_book(&root, book);
-    let book_dir = storage.book_dir("book");
-    let unpacked = book_dir.join(UNPACKED_DIR);
-    let oebps = unpacked.join("OEBPS");
-    let text_dir = oebps.join("Text");
-    fs::create_dir_all(&text_dir).unwrap();
-    fs::create_dir_all(unpacked.join("META-INF")).unwrap();
-    fs::write(
-            unpacked.join("META-INF").join("container.xml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
-        )
-        .unwrap();
-    fs::write(oebps.join("content.opf"), "<package/>").unwrap();
-    fs::write(
-            oebps.join("nav.xhtml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><html><body><nav><ol><li><a href="Text/part0001.xhtml">第001章测试</a></li></ol></nav></body></html>"#,
-        )
-        .unwrap();
-    fs::write(
-            text_dir.join("part0001.xhtml"),
-            r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>第001章测试</title></head><body>
-<h2 class="flow-txt-chapter">第001章测试</h2><div class="flow-txt-body" data-flow-body-text="true"><p>正文。</p></div></body></html>"#,
-        )
-        .unwrap();
-    fs::write(book_dir.join(SOURCE_TEXT_FILE), "第001章测试\n正文。\n").unwrap();
-
-    let target = BookTextReplaceTarget {
-        section_href: "Text/part0001.xhtml".to_string(),
-        text_node_index: 99,
-        text_node_text: "第001章测试".to_string(),
-        start_offset: 5,
-        end_offset: 7,
-        paragraph_index: None,
-    };
-
-    replace_book_text_impl(
-        &storage,
-        "book".to_string(),
-        target,
-        "测试".to_string(),
-        " 测试".to_string(),
-    )
-    .expect("heading replacement succeeds without rendered node index");
-
-    let updated_xhtml = fs::read_to_string(text_dir.join("part0001.xhtml")).unwrap();
-    assert!(updated_xhtml.contains("<title>第001章 测试</title>"));
-    assert!(updated_xhtml.contains(r#"<h2 class="flow-txt-chapter">第001章 测试</h2>"#));
-    assert!(
-        fs::read_to_string(oebps.join("nav.xhtml"))
-            .unwrap()
-            .contains(r#"<a href="Text/part0001.xhtml">第001章 测试</a>"#)
-    );
-    assert_eq!(
-        fs::read_to_string(book_dir.join(SOURCE_TEXT_FILE)).unwrap(),
-        "第001章 测试\n正文。\n"
-    );
-
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn txt_replacement_updates_generated_volume_heading_and_source_title_line() {
-    let root = temp_root("flow-reader-txt-volume-heading-replace-test");
-    let mut book = test_library_book(BookSourceFormat::Txt);
-    book.metadata = json!({ "sourceEncodingId": "utf-8" });
-    let storage = test_storage_with_book(&root, book);
-    let book_dir = storage.book_dir("book");
-    let unpacked = book_dir.join(UNPACKED_DIR);
-    let oebps = unpacked.join("OEBPS");
-    let text_dir = oebps.join("Text");
-    fs::create_dir_all(&text_dir).unwrap();
-    fs::create_dir_all(unpacked.join("META-INF")).unwrap();
-    fs::write(
-        unpacked.join("META-INF").join("container.xml"),
-        r#"<?xml version="1.0" encoding="UTF-8"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
-    )
-    .unwrap();
-    fs::write(oebps.join("content.opf"), "<package/>").unwrap();
-    fs::write(
-        oebps.join("nav.xhtml"),
-        r#"<?xml version="1.0" encoding="UTF-8"?><html><body><nav><ol><li><a href="Text/part0001.xhtml">第一卷测试</a></li></ol></nav></body></html>"#,
-    )
-    .unwrap();
-    fs::write(
-        text_dir.join("part0001.xhtml"),
-        r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一卷测试</title></head><body>
-<h1 class="flow-txt-volume">第一卷测试</h1><div class="flow-txt-body" data-flow-body-text="true"><p>正文。</p></div></body></html>"#,
-    )
-    .unwrap();
-    fs::write(book_dir.join(SOURCE_TEXT_FILE), "第一卷测试\n正文。\n").unwrap();
-
-    let target = BookTextReplaceTarget {
-        section_href: "Text/part0001.xhtml".to_string(),
-        text_node_index: 99,
-        text_node_text: "第一卷测试".to_string(),
-        start_offset: 3,
-        end_offset: 5,
-        paragraph_index: None,
-    };
-
-    replace_book_text_impl(
-        &storage,
-        "book".to_string(),
-        target,
-        "测试".to_string(),
-        " 测试".to_string(),
-    )
-    .expect("volume heading replacement succeeds without rendered node index");
-
-    let updated_xhtml = fs::read_to_string(text_dir.join("part0001.xhtml")).unwrap();
-    assert!(updated_xhtml.contains("<title>第一卷 测试</title>"));
-    assert!(updated_xhtml.contains(r#"<h1 class="flow-txt-volume">第一卷 测试</h1>"#));
-    assert!(
-        fs::read_to_string(oebps.join("nav.xhtml"))
-            .unwrap()
-            .contains(r#"<a href="Text/part0001.xhtml">第一卷 测试</a>"#)
-    );
-    assert_eq!(
-        fs::read_to_string(book_dir.join(SOURCE_TEXT_FILE)).unwrap(),
-        "第一卷 测试\n正文。\n"
-    );
-
-    fs::remove_dir_all(root).unwrap();
+fn txt_heading_edits_preserve_imported_markup_and_update_navigation_and_source() {
+    for (heading, part, old, new) in [
+        ("第001章", None, "第001章", "第002章"),
+        ("第一卷", None, "第一卷", "第二卷"),
+        ("第001章 测试", Some(1), "测试", "新名"),
+        ("第一卷  测试", Some(1), "测试", "新名"),
+        ("第001章　测试", Some(0), "第001章", "第002章"),
+    ] {
+        let root = temp_root("txt-heading-edit");
+        let text = format!("  {heading}  \r\n正文含 flow-txt-volume。\r\n");
+        let storage = imported_txt_for_edit(&root, &text);
+        let dir = storage.book_dir("book");
+        let source = dir.join(SOURCE_TEXT_FILE);
+        let package = dir.join(UNPACKED_DIR).join("OEBPS");
+        let section = package.join("Text/part0001.xhtml");
+        let nav = package.join("nav.xhtml");
+        let xml = fs::read_to_string(&section).unwrap();
+        let toc = fs::read_to_string(&nav).unwrap();
+        assert!(xml.contains(&format!("<title>{heading}</title>")));
+        assert!(toc.contains(&format!(">{heading}</a>")));
+        let node = if heading == old {
+            format!("\n    {heading}\n  ")
+        } else {
+            old.into()
+        };
+        let start_offset = node[..node.find(old).unwrap()].encode_utf16().count();
+        let target = BookTextReplaceTarget {
+            heading_part_index: part,
+            section_href: "Text/part0001.xhtml".into(),
+            text_node_index: 99,
+            text_node_text: node,
+            start_offset,
+            end_offset: start_offset + old.encode_utf16().count(),
+            paragraph_index: None,
+        };
+        replace_book_text_impl(&storage, "book".into(), target, old.into(), new.into()).unwrap();
+        for (path, before) in [(source, text), (section, xml), (nav, toc)] {
+            assert_eq!(fs::read_to_string(path).unwrap(), before.replace(old, new));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[test]

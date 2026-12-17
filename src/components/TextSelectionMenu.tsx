@@ -101,6 +101,9 @@ interface TextEditSnapshot extends TextReplaceTarget {
 
 function saveTextReplacement(tab: BookTab, snapshot: TextEditSnapshot, newText: string) {
   const { selectedText: oldText, textNode, expectedRevision, sectionIndex, selectionCfi, ...target } = snapshot
+  if (tab.book.managed && tab.book.sourceFormat === 'txt' && target.paragraphIndex !== undefined) {
+    newText = newText.trim()
+  }
   return replaceBookText({ id: tab.book.id, expectedRevision, target, oldText, newText }, async (result) => {
     if (!result.changed) return
     await reader.applyBookContentEdit(result.book, result.sectionHref, tab, {
@@ -189,6 +192,8 @@ function createTextReplaceTarget(
   while (current) {
     if (current === node) {
       const textNodeText = node.textContent ?? ''
+      const part = node.parentElement
+      const heading = part?.parentElement
       return {
         sectionHref: section.href,
         sectionIndex: section.index,
@@ -197,6 +202,10 @@ function createTextReplaceTarget(
         startOffset,
         endOffset,
         paragraphIndex: paragraphIndexForTextNode(node),
+        headingPartIndex:
+          part && heading?.matches('h1.flow-txt-volume, h2.flow-txt-chapter')
+            ? Array.from(heading.children).indexOf(part)
+            : undefined,
         selectedText,
         textNode: node,
       }

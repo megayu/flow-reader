@@ -22,6 +22,7 @@ mod heading_tests {
                 start_offset,
                 end_offset: start_offset + 2,
                 paragraph_index: None,
+                heading_part_index: heading.contains("<span").then_some(1),
             };
             let updated = replace_xhtml_text(&xhtml, BookSourceFormat::Txt, &target, "名称", "新名").unwrap();
             // Both serializations must preserve their markup and synchronize the full title.
@@ -42,7 +43,7 @@ mod heading_tests {
                 updated.heading_update.as_ref(),
             )
             .unwrap();
-            write_source_text_update(&source, &update).unwrap();
+            write_source_text_update(&source, &update.unwrap()).unwrap();
             assert_eq!(fs::read_to_string(&source).unwrap(), "  第一章  新名\r\n正文。\r\n");
             fs::remove_dir_all(&root).unwrap();
         }
@@ -254,22 +255,20 @@ fn replace_generated_txt_heading_xhtml(
     old_text: &str,
     new_text: &str,
 ) -> Result<Option<XhtmlTextReplacement>, String> {
-    let Some(tag_name) = generated_txt_heading_tag(xhtml) else {
-        return Ok(None);
-    };
     let document = parse_edit_document(xhtml)?;
-    let Some(element) = document.descendants().find(|node| node.has_tag_name(tag_name)) else {
+    let Some(element) = document.descendants().find(|node| {
+        (node.has_tag_name("h1") && node.attribute("class") == Some("flow-txt-volume"))
+            || (node.has_tag_name("h2") && node.attribute("class") == Some("flow-txt-chapter"))
+    }) else {
         return Ok(None);
     };
-    let mut matches = element
-        .descendants()
-        .filter(|node| node.is_text() && node.text().unwrap_or_default().trim() == target.text_node_text.trim());
-    let Some(node) = matches.next() else {
+    let part = match target.heading_part_index {
+        Some(index) => element.children().filter(|n| n.is_element()).nth(index),
+        None => Some(element),
+    };
+    let Some(node) = part.and_then(|n| n.first_child()).filter(|n| n.is_text()) else {
         return Ok(None);
     };
-    if matches.next().is_some() {
-        return Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string());
-    }
     let heading: String = element
         .descendants()
         .filter(|node| node.is_text())
@@ -300,16 +299,6 @@ fn replace_generated_txt_heading_xhtml(
         heading_update: Some((heading, updated_heading)),
         paragraph_index: None,
     }))
-}
-
-fn generated_txt_heading_tag(xhtml: &str) -> Option<&'static str> {
-    if xhtml.contains("flow-txt-volume") {
-        Some("h1")
-    } else if xhtml.contains("flow-txt-chapter") {
-        Some("h2")
-    } else {
-        None
-    }
 }
 
 pub(super) fn replace_xhtml_text(
@@ -387,16 +376,19 @@ struct SourceTextLine {
     lossy_utf8: Option<Vec<u8>>,
 }
 
-fn streaming_source_encoding(metadata: &Value) -> Result<String, String> {
-    source_encoding_id_from_metadata(metadata).ok_or_else(|| "TXT_SOURCE_ENCODING_MISSING".to_string())
+impl SourceTextLine {
+    fn characters(&self) -> impl Iterator<Item = char> {
+        super::text_import::text_characters(self.text.trim(), false).map(|(_, c)| c)
+    }
+
+    fn matches_paragraph(&self, raw: &str) -> bool {
+        self.characters()
+            .eq(super::text_import::text_characters(raw, true).map(|(_, c)| c))
+    }
 }
 
-fn encoded_line_delimiter(encoding: &str) -> &'static [u8] {
-    match encoding {
-        "utf-16le" => &[0x0a, 0x00],
-        "utf-16be" => &[0x00, 0x0a],
-        _ => b"\n",
-    }
+fn streaming_source_encoding(metadata: &Value) -> Result<String, String> {
+    source_encoding_id_from_metadata(metadata).ok_or_else(|| "TXT_SOURCE_ENCODING_MISSING".to_string())
 }
 
 fn read_until_encoded_newline<R: Read>(
@@ -404,62 +396,48 @@ fn read_until_encoded_newline<R: Read>(
     encoding: &str,
     buffer: &mut Vec<u8>,
 ) -> io::Result<usize> {
-    let delimiter = encoded_line_delimiter(encoding);
-    if delimiter.len() == 1 {
-        return reader.read_until(delimiter[0], buffer);
-    }
-
-    let mut total = 0usize;
+    // Import splits on either CR or LF. The empty line in CRLF is skipped like any blank line.
+    let start = buffer.len();
+    let (cr, lf) = match encoding {
+        "utf-16le" => ([13, 0], [10, 0]),
+        "utf-16be" => ([0, 13], [0, 10]),
+        _ => loop {
+            let chunk = reader.fill_buf()?;
+            let newline = chunk.iter().position(|&b| matches!(b, b'\r' | b'\n'));
+            let len = newline.map_or(chunk.len(), |i| i + 1);
+            buffer.extend_from_slice(&chunk[..len]);
+            reader.consume(len);
+            if newline.is_some() || len == 0 {
+                return Ok(buffer.len() - start);
+            }
+        },
+    };
     let mut byte = [0u8; 1];
     while reader.read(&mut byte)? != 0 {
         buffer.push(byte[0]);
-        total += 1;
-        if total.is_multiple_of(2) && buffer.ends_with(delimiter) {
+        if buffer.len().is_multiple_of(2) && (buffer.ends_with(&cr) || buffer.ends_with(&lf)) {
             break;
         }
     }
-    Ok(total)
+    Ok(buffer.len() - start)
 }
 
-fn strip_encoded_line_end<'a>(bytes: &'a [u8], encoding: &str) -> &'a [u8] {
-    match encoding {
-        "utf-16le" => bytes
-            .strip_suffix(&[0x0a, 0x00])
-            .unwrap_or(bytes)
-            .strip_suffix(&[0x0d, 0x00])
-            .unwrap_or_else(|| bytes.strip_suffix(&[0x0a, 0x00]).unwrap_or(bytes)),
-        "utf-16be" => bytes
-            .strip_suffix(&[0x00, 0x0a])
-            .unwrap_or(bytes)
-            .strip_suffix(&[0x00, 0x0d])
-            .unwrap_or_else(|| bytes.strip_suffix(&[0x00, 0x0a]).unwrap_or(bytes)),
-        _ => bytes
-            .strip_suffix(b"\n")
-            .unwrap_or(bytes)
-            .strip_suffix(b"\r")
-            .unwrap_or_else(|| bytes.strip_suffix(b"\n").unwrap_or(bytes)),
-    }
-}
-
-fn decode_source_line(bytes: &[u8], encoding: &str, first_line: bool) -> Result<Option<SourceTextLine>, String> {
-    let line_end = strip_encoded_line_end(bytes, encoding);
+fn decode_source_line(bytes: &[u8], encoding: &str, end: u64) -> Result<Option<SourceTextLine>, String> {
+    let start = end - bytes.len() as u64;
     let (_, _, codec) =
         super::text_import::text_encoding_by_id(encoding).ok_or_else(|| "TXT_SOURCE_ENCODING_MISSING".to_string())?;
-    let bom_len = encoding_rs::Encoding::for_bom(line_end)
-        .filter(|(bom, _)| first_line && *bom == codec)
+    let bom_len = encoding_rs::Encoding::for_bom(bytes)
+        .filter(|(bom, _)| start == 0 && *bom == codec)
         .map_or(0, |(_, len)| len);
-    let (decoded, had_errors) = codec.decode_without_bom_handling(&line_end[bom_len..]);
-    let trimmed_start = decoded.len() - decoded.trim_start().len();
-    let trimmed_end = decoded.trim_end().len();
-    if trimmed_start >= trimmed_end {
+    let (decoded, had_errors) = codec.decode_without_bom_handling(&bytes[bom_len..]);
+    if decoded.trim().is_empty() {
         return Ok(None);
     }
 
-    let prefix_len = encode_text_bytes(&decoded[..trimmed_start], encoding, false)?.len();
     Ok(Some(SourceTextLine {
-        text: decoded[trimmed_start..trimmed_end].to_string(),
-        offset: (bom_len + prefix_len) as u64,
-        lossy_utf8: (had_errors && codec == encoding_rs::UTF_8).then(|| line_end[bom_len + prefix_len..].to_vec()),
+        text: decoded.into_owned(),
+        offset: start + bom_len as u64,
+        lossy_utf8: (had_errors && codec == encoding_rs::UTF_8).then(|| bytes[bom_len..].to_vec()),
     }))
 }
 
@@ -511,7 +489,16 @@ fn source_update_for_streamed_line(
     encoding: &str,
     target: &BookTextReplaceTarget,
 ) -> Result<SourceTextUpdate, String> {
-    let range = selected_source_range(super::text_import::text_characters(&line.text, false), old_text, target)?;
+    // Import hides indentation. Whitespace left by an edit still belongs to the node.
+    let stale = || TEXT_REPLACE_NODE_STALE_ERROR.to_string();
+    let content: String = line.characters().collect();
+    let (before, after) = target.text_node_text.split_once(&content).ok_or_else(stale)?;
+    let indent = line.text.len() - line.text.trim_start().len();
+    let start = indent.checked_sub(before.len()).ok_or_else(stale)?;
+    let end = line.text.trim_end().len() + after.len();
+    let node = line.text.get(start..end).ok_or_else(stale)?;
+    let selected = selected_source_range(super::text_import::text_characters(node, false), old_text, target)?;
+    let range = start + selected.start..start + selected.end;
     let mut replacement = String::new();
     for character in new_text.chars() {
         // Preserve literal ampersands through reimport and represent characters
@@ -563,7 +550,7 @@ pub(super) fn generated_txt_source_update_streaming(
     old_text: &str,
     new_text: &str,
     heading_update: Option<&(String, String)>,
-) -> Result<SourceTextUpdate, String> {
+) -> Result<Option<SourceTextUpdate>, String> {
     if old_text.is_empty() {
         return Err(TEXT_REPLACE_EMPTY_ERROR.to_string());
     }
@@ -571,9 +558,6 @@ pub(super) fn generated_txt_source_update_streaming(
         return Err(TEXT_REPLACE_TEXT_STALE_ERROR.to_string());
     }
 
-    if new_text.contains(['\r', '\n']) {
-        return Err(TEXT_REPLACE_TEXT_STALE_ERROR.to_string());
-    }
     let encoding = streaming_source_encoding(metadata)?;
     let target_section_index =
         generated_text_section_index(&target.section_href).ok_or_else(|| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
@@ -581,31 +565,40 @@ pub(super) fn generated_txt_source_update_streaming(
     let mut bytes = Vec::new();
     let mut offset = 0u64;
     let stale = || TEXT_REPLACE_NODE_STALE_ERROR.to_string();
-    let mut read_line = || -> Result<Option<SourceTextLine>, String> {
-        loop {
-            bytes.clear();
-            let read =
-                read_until_encoded_newline(&mut reader, &encoding, &mut bytes).map_err(|error| error.to_string())?;
-            if read == 0 {
-                return Ok(None);
-            }
-            let start = offset;
-            offset += read as u64;
-            if let Some(mut line) = decode_source_line(&bytes, &encoding, start == 0)? {
-                line.offset += start;
-                return Ok(Some(line));
+    let mut read_text = |first: Option<SourceTextLine>, expected: &str| -> Result<Option<SourceTextLine>, String> {
+        let mut read = |bytes: &mut Vec<u8>, offset: &mut u64| -> Result<bool, String> {
+            let n = read_until_encoded_newline(&mut reader, &encoding, bytes).map_err(|e| e.to_string())?;
+            *offset += n as u64;
+            Ok(n != 0)
+        };
+        let first = match first {
+            Some(line) => line,
+            None => loop {
+                bytes.clear();
+                if !read(&mut bytes, &mut offset)? {
+                    return Ok(None);
+                }
+                if let Some(line) = decode_source_line(&bytes, &encoding, offset)? {
+                    break line;
+                }
+            },
+        };
+        let Some((first_line, _)) = expected.split_once('\n') else {
+            return Ok(Some(first));
+        };
+        if !first.matches_paragraph(first_line.trim_end()) {
+            return Ok(Some(first));
+        }
+        // Keep blank lines and byte offsets inside a multiline edit.
+        for _ in expected.matches('\n') {
+            if !read(&mut bytes, &mut offset)? {
+                return Err(stale());
             }
         }
+        decode_source_line(&bytes, &encoding, offset)
     };
 
-    // Walk both representations in order. A generated title consumes no source line.
-    let candidate = |line: SourceTextLine| {
-        let value: String = super::text_import::text_characters(&line.text, false)
-            .map(|(_, c)| c)
-            .collect();
-        (line, value)
-    };
-    let mut lookahead = None;
+    let mut pending = None;
     for index in 0..=target_section_index {
         let path = text_dir.join(format!("part{:04}.xhtml", index + 1));
         let xhtml = fs::read_to_string(path).map_err(|_| stale())?;
@@ -613,10 +606,10 @@ pub(super) fn generated_txt_source_update_streaming(
         let title = document
             .descendants()
             .find(|n| n.has_tag_name("title"))
-            .and_then(|n| n.text())
+            .map(|n| n.text().unwrap_or_default())
             .ok_or_else(stale)?;
         // Keep DOM indexes. Trim before decoding so numeric whitespace entities remain content.
-        let mut paragraphs = document
+        let paragraphs = document
             .descendants()
             .filter(|n| n.has_tag_name("p"))
             .enumerate()
@@ -624,94 +617,44 @@ pub(super) fn generated_txt_source_update_streaming(
                 let node = paragraph.first_child()?;
                 let raw = xhtml[node.range()].trim();
                 (node.is_text() && !raw.is_empty()).then_some((index, raw))
-            })
-            .peekable();
-        let (line, value) = match lookahead.take() {
-            Some(pair) => pair,
-            None => candidate(read_line()?.ok_or_else(stale)?),
-        };
-        // Legacy publications combined the volume and chapter in the title.
-        let legacy_chapter = title.strip_prefix(&value).and_then(|s| s.strip_prefix(' '));
-        if legacy_chapter.is_none()
-            && paragraphs.peek().is_none()
-            && index < target_section_index
-            && document.descendants().any(|n| n.has_tag_name("p"))
-        {
-            // A cleared chapter may have only a generated title. Do not consume the next chapter's body.
-            lookahead = Some(if title == value {
-                let next = candidate(read_line()?.ok_or_else(stale)?);
-                if next.1 == value {
-                    return Err(stale());
-                }
-                next
-            } else {
-                (line, value)
             });
-            continue;
+        let heading = heading_update.filter(|_| index == target_section_index);
+        let line = read_text(pending.take(), title)?;
+        // A generated title identical to the first TXT body line consumes that line as a heading.
+        // Let paragraph validation reject a mismatch instead of backtracking across chapters.
+        let matches_title = line.as_ref().is_some_and(|line| line.characters().eq(title.chars()));
+        if heading.is_some() && !matches_title {
+            // Generated titles exist only in the chapter and navigation documents.
+            return Ok(None);
         }
-        let paragraph_chars = |raw| super::text_import::text_characters(raw, true).map(|(_, c)| c);
-        let first_matches = paragraphs
-            .peek()
-            .is_some_and(|&(_, raw)| paragraph_chars(raw).eq(value.chars()));
-        let mut pending = if first_matches && title == value {
-            // A source heading would add an extra title line. Defer the edit until
-            // the first distinct paragraph or section boundary confirms alignment.
-            let mut selected = None;
-            lookahead = Some((line, value));
-            for (paragraph_index, raw) in paragraphs.by_ref() {
-                let (body, text) = lookahead.take().ok_or_else(stale)?;
-                if !paragraph_chars(raw).eq(text.chars()) {
-                    return Err(stale());
-                }
-                if index == target_section_index && target.paragraph_index == Some(paragraph_index) {
-                    selected = Some(body);
-                }
-                if text != title {
-                    break;
-                }
-                lookahead = read_line()?.map(candidate);
+        let line = line.ok_or_else(stale)?;
+        let mut update = None;
+        if matches_title {
+            if let Some((old, new)) = heading {
+                let mut target = target.clone();
+                target.text_node_text = old.clone();
+                target.start_offset = 0;
+                target.end_offset = old.encode_utf16().count();
+                update = Some(source_update_for_streamed_line(line, old, new, &encoding, &target)?);
             }
-            if lookahead.as_ref().is_some_and(|(_, text)| text == title) {
-                return Err(stale());
-            }
-            if let Some(line) = selected {
-                return source_update_for_streamed_line(line, old_text, new_text, &encoding, target);
-            }
-            None
-        } else if first_matches {
-            Some(line)
         } else {
-            if title != value {
-                let chapter = legacy_chapter.ok_or_else(stale)?;
-                let chapter_line = read_line()?.ok_or_else(stale)?;
-                if chapter != chapter_line.text {
-                    return Err(stale());
-                }
-            } else if index == target_section_index
-                && let Some((old_heading, new_heading)) = heading_update
-            {
-                let mut heading_target = target.clone();
-                heading_target.text_node_text = old_heading.clone();
-                heading_target.start_offset = 0;
-                heading_target.end_offset = old_heading.encode_utf16().count();
-                return source_update_for_streamed_line(line, old_heading, new_heading, &encoding, &heading_target);
-            }
-            None
-        };
+            pending = Some(line);
+        }
+
+        // Validate the section before writing: repeated text can hide a one-line shift.
         for (paragraph_index, paragraph) in paragraphs {
-            let line = match pending.take() {
-                Some(line) => line,
-                None => read_line()?.ok_or_else(stale)?,
-            };
-            if index == target_section_index && target.paragraph_index == Some(paragraph_index) {
-                return source_update_for_streamed_line(line, old_text, new_text, &encoding, target);
-            }
-            if !super::text_import::text_characters(&line.text, false)
-                .map(|(_, c)| c)
-                .eq(paragraph_chars(paragraph))
-            {
+            let line = read_text(pending.take(), paragraph)?.ok_or_else(stale)?;
+            if !line.matches_paragraph(paragraph) {
                 return Err(stale());
             }
+            if index == target_section_index && target.paragraph_index == Some(paragraph_index) {
+                update = Some(source_update_for_streamed_line(
+                    line, old_text, new_text, &encoding, target,
+                )?);
+            }
+        }
+        if update.is_some() {
+            return Ok(update);
         }
     }
     Err(stale())
@@ -948,6 +891,12 @@ pub(super) fn replace_book_text_impl(
 ) -> Result<BookTextReplaceResult, String> {
     let initial_book = storage.library_book(&id)?;
     let source_format = initial_book.source_format;
+    let managed_txt = source_format == BookSourceFormat::Txt && initial_book.source_storage == SourceStorage::Managed;
+    let new_text = if managed_txt && new_text.contains('\r') {
+        new_text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        new_text
+    };
     let content_mode = inspect_and_store_book_content_access(storage, &initial_book)?;
     if source_format == BookSourceFormat::Epub
         && (!initial_book.editable || content_mode == BookContentMode::ArchiveOnly)
@@ -985,25 +934,24 @@ pub(super) fn replace_book_text_impl(
         .word_count
         .map(|_| super::search::edited_word_counts(&xhtml, &updated_xhtml, &target, &old_text, &new_text));
 
-    let source_update =
-        if source_format == BookSourceFormat::Txt && initial_book.source_storage == SourceStorage::Managed {
-            let source_path = book_dir.join(SOURCE_TEXT_FILE);
-            let text_dir = section_path
-                .parent()
-                .ok_or_else(|| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
-            let source_update = generated_txt_source_update_streaming(
-                &source_path,
-                &initial_book.metadata,
-                text_dir,
-                &source_target,
-                &old_text,
-                &new_text,
-                heading_update.as_ref(),
-            )?;
-            Some((source_path, source_update))
-        } else {
-            None
-        };
+    let source_update = if managed_txt {
+        let source_path = book_dir.join(SOURCE_TEXT_FILE);
+        let text_dir = section_path
+            .parent()
+            .ok_or_else(|| TEXT_REPLACE_NODE_STALE_ERROR.to_string())?;
+        let source_update = generated_txt_source_update_streaming(
+            &source_path,
+            &initial_book.metadata,
+            text_dir,
+            &source_target,
+            &old_text,
+            &new_text,
+            heading_update.as_ref(),
+        )?;
+        source_update.map(|update| (source_path, update))
+    } else {
+        None
+    };
 
     let nav_update = if let Some((old_heading, new_heading)) = &heading_update {
         let nav_path = section_path

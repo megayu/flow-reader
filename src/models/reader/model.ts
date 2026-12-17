@@ -168,7 +168,8 @@ function patchDocumentTextNode(
     return false
   } else {
     const heading = body.querySelector<HTMLElement>('h1.flow-txt-volume, h2.flow-txt-chapter')
-    const textNode = matchingTextNodeInElement(heading ?? undefined, target.textNodeText)
+    const part = target.headingPartIndex === undefined ? heading : heading?.children[target.headingPartIndex]
+    const textNode = matchingTextNodeInElement(part ?? undefined, target.textNodeText)
     if (patchTextNode(textNode, target, oldText, newText)) return true
 
     if (heading) return false

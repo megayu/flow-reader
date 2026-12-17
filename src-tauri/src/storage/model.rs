@@ -319,6 +319,7 @@ pub struct BookTextReplaceTarget {
     pub(super) end_offset: usize,
     #[serde(default)]
     pub(super) paragraph_index: Option<usize>,
+    pub(super) heading_part_index: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
