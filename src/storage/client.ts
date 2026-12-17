@@ -72,8 +72,15 @@ function notify(...tables: TableName[]) {
 }
 
 function stripBookState(book: BookRecord): BookRecord {
-  // Native records omit absent counts; explicitly clear a previous cached value.
-  return { ...book, wordCount: book.wordCount, annotations: [], definitions: [], configuration: undefined }
+  // Native records omit normal archive mode and absent counts. Clear both on cache updates.
+  return {
+    ...book,
+    archive: book.archive,
+    wordCount: book.wordCount,
+    annotations: [],
+    definitions: [],
+    configuration: undefined,
+  }
 }
 
 // A content command can return a snapshot taken before a local turn or status change.
