@@ -1411,7 +1411,15 @@ pub(super) fn search_text_in_cache_cancellable(
         return Vec::new();
     }
 
-    let folded_keyword = keyword.to_lowercase();
+    // Lowercasing cannot introduce or change these characters, even in mixed-script text.
+    let literal = keyword
+        .chars()
+        .all(|ch| matches!(ch, '0'..='9' | '\u{4e00}'..='\u{9fff}'));
+    let folded_keyword = if literal {
+        Cow::Borrowed(keyword)
+    } else {
+        Cow::Owned(keyword.to_lowercase())
+    };
     let mut results = Vec::new();
     let mut total = 0usize;
     let diagnostics_enabled = diagnostics::enabled();
@@ -1423,7 +1431,11 @@ pub(super) fn search_text_in_cache_cancellable(
             return Vec::new();
         }
         let fold_started = diagnostics_enabled.then(Instant::now);
-        let folded_text = section.text.to_lowercase();
+        let folded_text = if literal {
+            Cow::Borrowed(section.text.as_str())
+        } else {
+            Cow::Owned(section.text.to_lowercase())
+        };
         if let Some(fold_started) = fold_started {
             fold_elapsed += fold_started.elapsed();
         }
@@ -1433,9 +1445,9 @@ pub(super) fn search_text_in_cache_cancellable(
         let mut original_chars = section.text.char_indices();
         let mut original_byte_offset = 0;
         let mut folded_char_end = 0;
-        let mut unchanged = None;
+        let mut unchanged = literal.then_some(true);
 
-        for (folded_byte_offset, _) in folded_text.match_indices(&folded_keyword) {
+        for (folded_byte_offset, _) in folded_text.match_indices(folded_keyword.as_ref()) {
             if cancelled() {
                 return Vec::new();
             }
