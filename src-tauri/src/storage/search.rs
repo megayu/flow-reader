@@ -869,11 +869,14 @@ fn count_words_from_unpacked(unpacked_dir: &Path) -> Result<u64, String> {
 }
 
 fn compute_book_word_count(storage: &AppStorage, tasks: &TaskService, book: &StoredBook) -> Result<u64, String> {
+    let unpacked_dir = storage.book_dir(&book.id).join(UNPACKED_DIR);
     if book.source_format == BookSourceFormat::Epub && book.revision <= book.source_revision {
+        if has_editable_package(storage, book) {
+            return count_words_from_unpacked(&unpacked_dir);
+        }
         return count_words_from_epub_package(&available_book_source_path(storage, book)?);
     }
 
-    let unpacked_dir = storage.book_dir(&book.id).join(UNPACKED_DIR);
     ensure_book_package_path(storage, tasks, book)?;
     count_words_from_unpacked(&unpacked_dir)
 }

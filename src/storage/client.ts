@@ -694,7 +694,7 @@ export async function openExternalEpubPaths(paths: string[]) {
   const result = await trackNativeWrite(invoke('open_external_epub_paths', { paths }))
   logBookImportFailures('open_external_epub_paths', result)
   // Opening a moved EPUB can repair the library's reference to its source.
-  const references = result.books.filter((book) => book.scope === 'library' && !book.managed && !book.editable)
+  const references = result.books.filter((book) => book.scope === 'library' && !book.managed)
   if (references.length) {
     upsertCachedBooks(references)
     notify('books')

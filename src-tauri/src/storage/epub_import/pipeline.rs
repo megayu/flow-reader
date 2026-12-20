@@ -404,9 +404,9 @@ pub(in crate::storage) fn open_external_epub_path_unflushed_impl(
             // reclaim its book ID even if a different EPUB now occupies the old path.
             if book.source_storage == SourceStorage::Referenced
                 && book.source_format == BookSourceFormat::Epub
-                && !book.editable
                 && book.source_hash == hash
                 && book.source_path != source_path
+                && !has_editable_package(storage, &book)
                 && !hash_file(&book.source_path).is_ok_and(|old_hash| old_hash == hash)
             {
                 let relinked = import_support::same_content_book(&book, &name, size, &source_path);

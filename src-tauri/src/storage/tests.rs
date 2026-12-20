@@ -1985,6 +1985,32 @@ fn external_epub_cleanup_keeps_metadata_and_state_for_later_promotion() {
 }
 
 #[test]
+fn editable_reference_relinks_only_before_first_unpack() {
+    let root = temp_root("editable-reference-relink");
+    let original = root.join("original.epub");
+    let moved = root.join("moved.epub");
+    write_minimal_epub_file(&original, "Book", "original body");
+    let storage = test_storage_with_books(&root, Vec::new());
+    use_referenced_import_sources(&storage);
+    storage.inner.state.lock().unwrap().settings["defaultEpubMode"] = json!("unpacked");
+    let imported = import_single_epub_for_test(&storage, &original).unwrap();
+
+    fs::rename(&original, &moved).unwrap();
+    write_minimal_epub_file(&original, "Other", "unrelated body");
+    let opened = open_external_epub_path_impl(&storage, &moved).unwrap();
+    assert_eq!(opened.id, imported.id);
+    let book = storage.library_book(&opened.id).unwrap();
+    assert_eq!(book.source_path, moved);
+    get_book_reader_source_impl(&storage, &TaskService::default(), &book).unwrap();
+
+    let other = root.join("other.epub");
+    fs::rename(&moved, &other).unwrap();
+    open_external_epub_path_impl(&storage, &other).unwrap();
+    assert_eq!(storage.library_book(&opened.id).unwrap().source_path, moved);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn external_open_relinks_a_moved_reference_without_redirecting_a_healthy_copy() {
     let root = temp_root("epub-moved-reference");
     let original = root.join("original.epub");
@@ -4821,6 +4847,27 @@ fn txt_replacement_locates_body_after_volume_and_chapter_headings() {
             .contains("<p>目标段正字。</p>")
     );
 
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn editable_reference_counts_the_unpacked_book_after_source_replacement() {
+    let root = temp_root("editable-reference-word-count");
+    let source = root.join("book.epub");
+    write_minimal_epub_file(&source, "Book", "original body");
+    let storage = test_storage_with_books(&root, Vec::new());
+    use_referenced_import_sources(&storage);
+    storage.inner.state.lock().unwrap().settings["defaultEpubMode"] = json!("unpacked");
+    let imported = import_single_epub_for_test(&storage, &source).unwrap();
+    let tasks = TaskService::default();
+    let book = storage.library_book(&imported.id).unwrap();
+    get_book_reader_source_impl(&storage, &tasks, &book).unwrap();
+
+    write_minimal_epub_file(&source, "Other", "replacement");
+    assert_eq!(
+        super::get_or_compute_book_word_count(&storage, &tasks, &book.id).unwrap(),
+        2
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

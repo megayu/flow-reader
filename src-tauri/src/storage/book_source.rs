@@ -66,6 +66,10 @@ fn ensure_book_package_path_with(
     result
 }
 
+pub(super) fn has_editable_package(storage: &AppStorage, book: &StoredBook) -> bool {
+    book.editable && find_unpacked_opf_path(&storage.book_dir(&book.id).join(UNPACKED_DIR)).is_ok()
+}
+
 pub(super) fn ensure_book_package_path(
     storage: &AppStorage,
     tasks: &TaskService,
