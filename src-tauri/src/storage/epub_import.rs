@@ -404,7 +404,7 @@ pub(super) mod tests {
                 ));
             }
             fs::write(base.join(dir).join("part.xhtml"), format!(
-                r#"<html><body><h1 id="start">Start</h1><p>{filler}</p><h1 id="end">End</h1><p id="{id}"><a href="{href}">Link</a></p></body></html>"#
+                r#"<html><body><h1 id="start">Start</h1><p data-id="{id}" title='see id="{id}"'>{filler}</p><h1 id="end">End</h1><p data-id="42" id="{id}"><a href="{href}">Link</a></p></body></html>"#
             )).unwrap();
         }
         nav.push_str("</navMap></ncx>");

@@ -895,9 +895,7 @@ pub(super) fn collect_anchor_split_points(
     body_start: usize,
     body_end: usize,
 ) -> Option<HashMap<String, AnchorSplitPoint>> {
-    static ANCHOR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?is)(?:\bid\s*=\s*["']([^"']+)["']|\bname\s*=\s*["']([^"']+)["'])"#).expect("valid anchor regex")
-    });
+    static ANCHOR_REGEX: LazyLock<Regex> = LazyLock::new(|| split_attribute_regex("(?:xml:)?id|name"));
     let mut anchors = HashMap::new();
     let mut stack: Vec<OpenElement> = Vec::new();
     let mut body_children = 0;
@@ -937,9 +935,10 @@ pub(super) fn collect_anchor_split_points(
             start: tag_start,
         };
 
-        if let Some(captures) = ANCHOR_REGEX.captures(tag)
-            && let Some(anchor) = captures.get(1).or_else(|| captures.get(2))
-        {
+        for captures in ANCHOR_REGEX.captures_iter(tag) {
+            let Some(anchor) = captures.get(1).or_else(|| captures.get(2)) else {
+                continue;
+            };
             let (split_start_position, open_ancestors) = split_boundary_for_anchor(&stack, &current);
             anchors.entry(anchor.as_str().to_string()).or_insert(AnchorSplitPoint {
                 path: std::iter::once(body_children - 1)
@@ -1253,12 +1252,16 @@ pub(super) struct SplitOrigin<'a> {
     pub(super) opf_alias: Option<&'a str>,
 }
 
+// Match whole attribute names and skip quoted values that contain attribute-like text.
+fn split_attribute_regex(names: &str) -> Regex {
+    Regex::new(&format!(
+        r#"(?is)\s(?:{names})\s*=\s*(?:"([^"]+)"|'([^']+)')|"[^"]*"|'[^']*'"#
+    ))
+    .expect("valid split attribute regex")
+}
+
 fn split_link_values(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    // Consume other quoted attributes whole so examples inside them remain untouched.
-    static LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?is)\s(?:xlink:)?(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)')|"[^"]*"|'[^']*'"#)
-            .expect("valid split link regex")
-    });
+    static LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| split_attribute_regex("(?:xlink:)?(?:href|src)"));
     TAG_REGEX
         .find_iter(text)
         .filter(|tag| tag.as_str().contains('=') && !is_ignored_split_tag(tag.as_str()))
