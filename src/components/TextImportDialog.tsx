@@ -59,7 +59,9 @@ async function loadPreviews(paths: string[], encodings: Record<string, string>, 
   if (previous?.paths !== paths) return previewTextImportPaths(paths, encodings)
 
   // Diff against the last completed batch, including changes that superseded a pending request.
-  const pending = paths.filter((path) => previous.encodings[path] !== encodings[path])
+  const pending = previous.items
+    .filter(({ path }) => previous.encodings[path] !== encodings[path])
+    .map(({ path }) => path)
   if (!pending.length) return previous.items
   const overrides = Object.fromEntries(pending.map((path) => [path, encodings[path] ?? 'auto']))
   const updates = await previewTextImportPaths(pending, overrides)
