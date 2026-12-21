@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-21
+
+- Added warnings when discarding edits or clearing the book cache could affect reading progress or annotations.
+- Improved annotation accuracy after text edits.
+- Improved TXT editing accuracy and preservation of word spacing.
+- Improved language detection for dictionary lookups.
+- Improved EPUB typography for paragraphs with mixed text styles.
+- Improved EPUB export to better preserve edits, fonts, and covers.
+- Improved handling of external EPUBs when files are moved or the cache is cleared.
+- Improved performance in areas such as bookshelf filtering, TXT imports, EPUB page turns, full-text search, image browsing, dictionary lookups, etc.
+- Fixed cursor movement and text selection shortcuts in input fields.
+- Fixed chapter search losing track of the current match on two-page spreads.
+- Fixed books reopening at the wrong passage after a window resize.
+- Fixed open tabs showing outdated book details.
+- Fixed reading progress sometimes being lost when quitting on macOS.
+- Fixed TXT import previews not updating after encoding changes on Windows.
+- Several bug fixes.
+- Several minor UI improvements.
+
 ## [0.2.0] - 2026-12-07
 
 - Added global reader typography settings, with per-book overrides and an option to restore the book's original formatting.
