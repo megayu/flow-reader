@@ -23,6 +23,7 @@ import { isForwardSelection, useTextSelection } from '../hooks/useTextSelection'
 import { useTranslation } from '../hooks/useTranslation'
 import { useTypography } from '../hooks/useTypography'
 import { type BookTab, getBookTabFrameWindows, reader } from '../models/reader'
+import { normalizeTextReplacement } from '../models/reader/textEdit'
 import { sourceTextNodes } from '../noteIndex'
 import { LayoutAnchorMode, LayoutAnchorPosition, layout, layoutBesideRect } from '../reader/contextViewLayout'
 import { hasKeyboardCapturingLayer } from '../reader/shortcuts'
@@ -100,11 +101,9 @@ interface TextEditSnapshot extends TextReplaceTarget {
   selectionCfi: string
 }
 
-function saveTextReplacement(tab: BookTab, snapshot: TextEditSnapshot, newText: string) {
+function saveTextReplacement(tab: BookTab, snapshot: TextEditSnapshot, value: string) {
   const { selectedText: oldText, textNode, expectedRevision, sectionIndex, selectionCfi, ...target } = snapshot
-  if (tab.book.managed && tab.book.sourceFormat === 'txt' && target.paragraphIndex !== undefined) {
-    newText = newText.trim()
-  }
+  const newText = normalizeTextReplacement(tab.book, target, value)
   return replaceBookText({ id: tab.book.id, expectedRevision, target, oldText, newText }, async (result) => {
     if (!result.changed) return
     await reader.applyBookContentEdit(result.book, result.sectionHref, tab, {

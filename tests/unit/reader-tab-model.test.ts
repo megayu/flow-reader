@@ -4,6 +4,7 @@ import { proxy } from 'valtio/vanilla'
 import { test, vi } from 'vitest'
 
 import * as readerModelModule from '../../src/models/reader/model.ts'
+import { normalizeTextReplacement } from '../../src/models/reader/textEdit.ts'
 import { type BookModeSwitchResult, db } from '../../src/storage'
 import { createTestBook } from '../support/book-fixtures.ts'
 
@@ -98,6 +99,15 @@ test('closing a tab preserves the last valid position when the display has no ma
   } finally {
     persist.mockRestore()
   }
+})
+
+test('managed TXT paragraph edits strip only outer line breaks and preserve word spacing', () => {
+  const book = createTestBook({ managed: true, sourceFormat: 'txt' })
+  const paragraph = { paragraphIndex: 0 }
+  assert.equal(normalizeTextReplacement(book, paragraph, ' world '), ' world ')
+  assert.equal(normalizeTextReplacement(book, paragraph, ' '), ' ')
+  assert.equal(normalizeTextReplacement(book, paragraph, '\r\n\n first\nsecond\t \r\n'), ' first\nsecond\t ')
+  assert.equal(normalizeTextReplacement(book, paragraph, '\n\n'), '')
 })
 
 test('a committed edit reloads the saved revision when the selected view is gone', async () => {
