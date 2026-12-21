@@ -58,7 +58,9 @@ const SearchPane: React.FC = () => {
 
   const [keyword, setKeyword] = useIntermediateKeyword()
 
-  const results = focusedBookTab?.results
+  const groups = focusedBookTab?.results
+  const spine = focusedBookTab?.epub?.spine
+  const results = useMemo(() => spine && groups?.filter(({ sectionIndex }) => spine.get(sectionIndex)), [groups, spine])
   const activeResultID = focusedBookTab?.activeResultID
   const expanded = results?.some((r) => r.expanded)
   const toggleResults = () => {

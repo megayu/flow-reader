@@ -1,4 +1,4 @@
-import { debounce } from '@github/mini-throttle/decorators'
+import { debounce } from '@github/mini-throttle'
 import { ref } from 'valtio'
 
 import { type BookSearchResult, searchBookText } from '../../storage'
@@ -8,6 +8,7 @@ import type { BookTab, ISection } from './model'
 export class BookSearchController {
   private requestVersion = 0
   private pending?: AbortController
+  private readonly scheduleSearch = debounce(this.updateResults.bind(this), 500)
 
   cancel() {
     this.nextRequestVersion()
@@ -22,11 +23,11 @@ export class BookSearchController {
   }
 
   setKeyword(tab: BookTab, keyword: string) {
+    tab.keyword = keyword
     tab.searchFailed = false
     tab.results = undefined
     tab.activeResultID = undefined
-    const requestVersion = this.nextRequestVersion()
-    this.onKeywordChange(tab, keyword, requestVersion)
+    this.scheduleSearch(tab, keyword, this.nextRequestVersion())
   }
 
   async searchImmediately(tab: BookTab, keyword: string) {
@@ -37,14 +38,6 @@ export class BookSearchController {
     }
     tab.results = undefined
     const requestVersion = this.nextRequestVersion()
-    await this.updateResults(tab, keyword, requestVersion)
-  }
-
-  // only use throttle/debounce for side effects
-  @debounce(500)
-  private async onKeywordChange(tab: BookTab, keyword: string, requestVersion: number) {
-    if (this.requestVersion !== requestVersion) return
-    tab.keyword = keyword
     await this.updateResults(tab, keyword, requestVersion)
   }
 
@@ -59,6 +52,7 @@ export class BookSearchController {
   }
 
   private async updateResults(tab: BookTab, keyword: string, requestVersion: number) {
+    if (!this.isCurrent(tab, keyword, requestVersion)) return
     const controller = new AbortController()
     this.pending = controller
     try {
