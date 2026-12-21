@@ -37,8 +37,7 @@ pub(super) use normalize::{deobfuscate_unpacked_idpf_fonts, normalize_unpacked_e
 #[cfg(test)]
 pub(super) use pipeline::open_external_epub_path_impl;
 pub(super) use pipeline::{
-    commit_prepared_epub_import, materialize_epub_package, materialize_with_splits,
-    open_external_epub_path_unflushed_impl, prepare_epub_import,
+    commit_prepared_epub_import, materialize_epub_package, open_external_epub_path_unflushed_impl, prepare_epub_import,
 };
 
 pub(super) use publication_date::normalize_publication_date;
@@ -69,7 +68,6 @@ struct OpfManifestItem {
 
 #[derive(Debug, Clone)]
 struct OpfSpineItem {
-    id: Option<String>,
     idref: String,
     linear: Option<String>,
 }
@@ -90,7 +88,6 @@ struct SplitSection {
 
 #[derive(Debug, Clone)]
 struct SplitItem {
-    start: Vec<usize>,
     id: String,
     href: String,
     abs_path: String,
@@ -99,7 +96,6 @@ struct SplitItem {
 
 #[derive(Debug, Clone)]
 struct OpenElement {
-    children: usize,
     name: String,
     open_tag: String,
     start: usize,
@@ -107,7 +103,6 @@ struct OpenElement {
 
 #[derive(Debug, Clone)]
 struct AnchorSplitPoint {
-    path: Vec<usize>,
     anchor_position: usize,
     split_start_position: usize,
     open_ancestors: Vec<OpenElement>,
@@ -116,25 +111,6 @@ struct AnchorSplitPoint {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-
-    #[test]
-    fn split_preserves_containers_with_direct_text_positions() {
-        let root = split_test_root("direct-text");
-        write_split_fixture(&root, 3);
-        let path = root.join("OEBPS/Text/part0000.xhtml");
-        let html = fs::read_to_string(&path).unwrap().replace(
-            r#"<h1 id="nav_point_1">Section 1</h1>"#,
-            r#"<section>Plain text<div id="nav_point_1">Section 1</div></section>"#,
-        );
-        fs::write(&path, &html).unwrap();
-        let mut splits = Vec::new();
-        let protect = |parent: Vec<usize>| Some(HashMap::from([(0, vec![(parent.clone(), parent)])]));
-        normalize_with_splits(&root, &mut splits, protect(vec![])).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), html);
-        normalize_with_splits(&root, &mut splits, protect(vec![4])).unwrap();
-        assert_eq!(splits[0]["starts"], serde_json::json!([[], [6]]));
-        fs::remove_dir_all(root).unwrap();
-    }
 
     #[test]
     fn normalize_prefers_epub3_toc_and_preserves_navigation_targets() {

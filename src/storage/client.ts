@@ -3,7 +3,6 @@ import { Channel } from '@tauri-apps/api/core'
 import { RecentReadingModel } from '../library/recentReading'
 import type { Settings } from '../settings/configuration'
 
-import { protectedRanges, remapEpubPositions } from './epubSplit'
 import { storagePathToUrl as filePathToUrl, invokeStorage as invoke } from './native'
 import type {
   BookCacheClearProgress,
@@ -369,21 +368,6 @@ async function importBooksWithProgress(
   return { ...result, books: [...books.values()] }
 }
 
-async function switchContentMode(id: string, editable: boolean, resolution?: BookModeSwitchResolution) {
-  if (!editable) return invoke('switch_book_content_mode', { id, editable, resolution })
-  const book = await invoke('get_book', { id })
-  if (!book || !(book.cfi || book.annotations.length || book.configuration?.spread))
-    return invoke('switch_book_content_mode', { id, editable })
-
-  const protect = protectedRanges(book)
-  const result = await invoke('switch_book_content_mode', { id, editable, resolution: { protect } })
-  if (!result.splits?.length) return result
-
-  const state = remapEpubPositions(book, result.splits)
-  const revision = Math.max(book.sourceRevision, book.revision)
-  return invoke('switch_book_content_mode', { id, editable, resolution: { split: { revision, state } } })
-}
-
 export const db = {
   subscribe,
   notify,
@@ -488,7 +472,7 @@ export const db = {
     },
     async switchContentMode(id: string, editable: boolean, resolution?: BookModeSwitchResolution) {
       beginBooksMutation()
-      const result = await trackNativeWrite(switchContentMode(id, editable, resolution))
+      const result = await trackNativeWrite(invoke('switch_book_content_mode', { id, editable, resolution }))
       if (result.book) {
         upsertCachedBook(result.book)
         notify('books')

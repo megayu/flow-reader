@@ -276,19 +276,6 @@ pub enum BookExportFormat {
 pub enum BookModeSwitchResolution {
     Overwrite,
     Adopt,
-    Protect(Option<EpubRanges>),
-    Split {
-        revision: u32,
-        state: Option<SplitLocations>,
-    },
-}
-
-pub type EpubRanges = HashMap<usize, Vec<(Vec<usize>, Vec<usize>)>>;
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct SplitLocations {
-    pub(super) cfi: Option<String>,
-    pub(super) annotations: Vec<(String, Value)>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -305,8 +292,6 @@ pub struct BookModeSwitchResult {
     pub(super) book: Option<BookRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) conflict: Option<BookModeSwitchConflict>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(super) splits: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

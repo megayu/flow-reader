@@ -12,14 +12,10 @@ static NCX_CONTENT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub(in crate::storage) fn normalize_unpacked_epub_structure(unpacked_dir: &Path) -> Result<bool, String> {
-    normalize_with_splits(unpacked_dir, &mut Vec::new(), Some(Default::default()))
+    normalize_epub(unpacked_dir, true)
 }
 
-pub(super) fn normalize_with_splits(
-    unpacked_dir: &Path,
-    splits: &mut Vec<Value>,
-    protected: Option<model::EpubRanges>,
-) -> Result<bool, String> {
+pub(super) fn normalize_epub(unpacked_dir: &Path, allow_split: bool) -> Result<bool, String> {
     let opf_path = find_unpacked_opf_path(unpacked_dir)?;
     let opf_xml = fs::read_to_string(&opf_path).map_err(|_| "skip".to_string());
     let Ok(mut opf_xml) = opf_xml else {
@@ -134,9 +130,9 @@ pub(super) fn normalize_with_splits(
         (ncx_context, nav_context, navigation)
     };
 
-    let Some(mut protected) = protected else {
+    if !allow_split {
         return Ok(changed);
-    };
+    }
     let Some((navigation_parent, hrefs)) = navigation else {
         return Ok(changed);
     };
@@ -167,10 +163,9 @@ pub(super) fn normalize_with_splits(
         .iter()
         .map(|item| (item.id.clone(), 0))
         .collect::<HashMap<_, _>>();
-    let report_splits = !protected.is_empty();
     let mut split_sections = Vec::new();
 
-    for (index, spine_item) in spine.into_iter().enumerate() {
+    for spine_item in spine {
         let Some(item) = manifest_by_id.get(spine_item.idref.as_str()) else {
             continue;
         };
@@ -201,18 +196,10 @@ pub(super) fn normalize_with_splits(
             &xhtml,
             item,
             &section_abs_path,
-            protected.remove(&index).unwrap_or_default(),
             section_refs,
             &opf_parent,
             &mut used_ids,
         ) {
-            if report_splits {
-                splits.push(serde_json::json!({
-                    "index": index, "id": spine_item.id,
-                    "starts": split.split_items.iter().map(|item| &item.start).collect::<Vec<_>>(),
-                    "hrefs": split.split_items.iter().map(|item| &item.href).collect::<Vec<_>>(),
-                }));
-            }
             split_sections.push(split);
         }
     }
@@ -409,7 +396,6 @@ pub(super) fn opf_spine_items(doc: &roxmltree::Document) -> Vec<OpfSpineItem> {
         .filter(|node| node.is_element() && node.has_tag_name("itemref"))
         .filter_map(|node| {
             Some(OpfSpineItem {
-                id: node.attribute("id").map(str::to_owned),
                 idref: node.attribute("idref")?.to_string(),
                 linear: node.attribute("linear").map(|value| value.to_string()),
             })
@@ -761,52 +747,29 @@ pub(super) fn plan_split_section(
     xhtml: &str,
     item: &OpfManifestItem,
     section_abs_path: &str,
-    mut protected: Vec<(Vec<usize>, Vec<usize>)>,
     section_refs: &[NavigationReference],
     opf_parent: &str,
     used_ids: &mut HashMap<String, usize>,
 ) -> Option<SplitSection> {
-    // Text siblings have their own CFI numbering. Keep their parent intact, including
-    // all descendants up to the next sibling. An empty path protects the whole body.
-    for (_, end) in &mut protected {
-        *end.last_mut()? += 1;
-    }
     let (body_start, body_end) = local_body_content_range(xhtml)?;
     let anchor_split_points = collect_anchor_split_points(xhtml, body_start, body_end)?;
-    let mut anchor_positions = Vec::new();
+    let mut split_starts = Vec::with_capacity(section_refs.len());
 
     for reference in section_refs {
         let fragment = percent_decode_path(&reference.fragment);
-        anchor_positions.push(anchor_split_points.get(&fragment)?.clone());
+        split_starts.push(anchor_split_points.get(&fragment)?.clone());
     }
 
-    anchor_positions.sort_by_key(|point| point.split_start_position);
-    anchor_positions.dedup_by_key(|point| point.split_start_position);
-
-    let prefix = &xhtml[..body_start];
-    let suffix = &xhtml[body_end..];
-    let mut split_starts = Vec::with_capacity(anchor_positions.len());
-    split_starts.push(AnchorSplitPoint {
-        path: Vec::new(),
-        anchor_position: body_start,
-        split_start_position: body_start,
-        open_ancestors: Vec::new(),
-    });
-    // A cut at the start of the first element or after the last one is safe.
-    protected.sort_unstable();
-    let mut ranges = protected.into_iter().peekable();
-    let mut end = Vec::new();
-    for point in anchor_positions.into_iter().skip(1) {
-        while let Some((_, last)) = ranges.next_if(|(first, _)| *first < point.path) {
-            end = end.max(last);
-        }
-        if point.path >= end {
-            split_starts.push(point);
-        }
-    }
+    split_starts.sort_by_key(|point| point.split_start_position);
+    split_starts.dedup_by_key(|point| point.split_start_position);
     if split_starts.len() < EPUB_SECTION_SPLIT_MIN_NAV_POINTS {
         return None;
     }
+    split_starts[0].split_start_position = body_start;
+    split_starts[0].open_ancestors.clear();
+
+    let prefix = &xhtml[..body_start];
+    let suffix = &xhtml[body_end..];
     let stem = item
         .href
         .rsplit_once('.')
@@ -861,7 +824,6 @@ pub(super) fn plan_split_section(
         content.push_str(suffix);
 
         split_items.push(SplitItem {
-            start: start.path.clone(),
             id,
             href,
             abs_path,
@@ -885,7 +847,7 @@ pub(super) fn plan_split_section(
     })
 }
 
-// Ignore markup inside comments and CDATA when counting siblings and finding links.
+// Ignore markup inside comments and CDATA when finding anchors and links.
 static TAG_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<(?:[^<>"']|"[^"]*"|'[^']*')+>"#).expect("valid tag regex")
 });
@@ -898,7 +860,6 @@ pub(super) fn collect_anchor_split_points(
     static ANCHOR_REGEX: LazyLock<Regex> = LazyLock::new(|| split_attribute_regex("(?:xml:)?id|name"));
     let mut anchors = HashMap::new();
     let mut stack: Vec<OpenElement> = Vec::new();
-    let mut body_children = 0;
 
     for tag_match in TAG_REGEX.find_iter(&xhtml[body_start..body_end]) {
         let tag = tag_match.as_str();
@@ -925,11 +886,7 @@ pub(super) fn collect_anchor_split_points(
             continue;
         };
         let name = name.to_ascii_lowercase();
-        *stack
-            .last_mut()
-            .map_or(&mut body_children, |parent| &mut parent.children) += 1;
         let current = OpenElement {
-            children: 0,
             name: name.clone(),
             open_tag: tag.to_string(),
             start: tag_start,
@@ -941,9 +898,6 @@ pub(super) fn collect_anchor_split_points(
             };
             let (split_start_position, open_ancestors) = split_boundary_for_anchor(&stack, &current);
             anchors.entry(anchor.as_str().to_string()).or_insert(AnchorSplitPoint {
-                path: std::iter::once(body_children - 1)
-                    .chain(open_ancestors.iter().map(|parent| parent.children - 1))
-                    .collect(),
                 anchor_position: tag_start,
                 split_start_position,
                 open_ancestors,

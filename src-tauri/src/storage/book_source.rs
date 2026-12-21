@@ -70,6 +70,12 @@ pub(super) fn has_editable_package(storage: &AppStorage, book: &StoredBook) -> b
     book.editable && find_unpacked_opf_path(&storage.book_dir(&book.id).join(UNPACKED_DIR)).is_ok()
 }
 
+pub(super) fn can_split_epub_sections(storage: &AppStorage, book: &StoredBook) -> Result<bool, String> {
+    // Product trade-off: annotations block splitting, but reading progress alone does not.
+    // Splitting may invalidate saved CFIs and spreads because positions are not remapped.
+    Ok(storage.read_book_state(&book.id)?.annotations.is_empty())
+}
+
 pub(super) fn ensure_book_package_path(
     storage: &AppStorage,
     tasks: &TaskService,
@@ -77,24 +83,10 @@ pub(super) fn ensure_book_package_path(
 ) -> Result<PathBuf, String> {
     match book.source_format {
         BookSourceFormat::Epub => ensure_book_package_path_with(storage, tasks, book, |storage, book| {
-            // A closed external book can enter the library with positions from the archive.
-            // Only an explicit mode switch can remap them after changing the spine.
-            let state = storage.read_book_state(&book.id)?;
-            let has_positions = book.cfi.is_some()
-                || state.cfi.is_some()
-                || !state.annotations.is_empty()
-                || state
-                    .configuration
-                    .as_ref()
-                    .and_then(|config| config.get("spread"))
-                    .is_some_and(|spread| !spread.is_null());
-            if has_positions {
-                publish_unpacked_book_package_with(storage, book, |source, dir| {
-                    epub_import::materialize_with_splits(source, dir, None).map(|(changed, _)| changed)
-                })
-            } else {
-                publish_unpacked_book_package_with(storage, book, materialize_epub_package)
-            }
+            let split_sections = can_split_epub_sections(storage, book)?;
+            publish_unpacked_book_package_with(storage, book, |source, dir| {
+                materialize_epub_package(source, dir, split_sections)
+            })
         }),
         BookSourceFormat::Txt => {
             ensure_book_package_path_with(storage, tasks, book, materialize_library_text_publication)
@@ -218,11 +210,6 @@ pub(super) fn switch_book_content_mode_impl(
     if book.source_format != BookSourceFormat::Epub {
         return Err("TXT books do not support content mode switching".to_string());
     }
-    if let Some(BookModeSwitchResolution::Split { revision, .. }) = &resolution
-        && (!editable || book.editable || current_book_revision(&book) != *revision)
-    {
-        return Err("Book changed during EPUB split".into());
-    }
     if editable && book.content_mode == BookContentMode::ArchiveOnly {
         return Err("Archive-only EPUBs cannot be unpacked".to_string());
     }
@@ -234,79 +221,32 @@ pub(super) fn switch_book_content_mode_impl(
         return storage.compose_book(&book).map(complete);
     }
     if editable {
-        let finish = |repaired, locations: Option<model::SplitLocations>, splits: Vec<Value>| {
-            let mut writer = storage.writer()?;
-            let mut files = Vec::new();
-            let result = writer.commit(|library| {
+        let enable = |changed| {
+            storage.writer()?.commit(|library| {
                 let current = library
                     .books
                     .iter_mut()
                     .find(|current| current.id == id && current.scope == BookScope::Library)
                     .ok_or_else(|| "Book not found".to_string())?;
-                if !splits.is_empty() {
-                    current.editable = false;
-                    return Ok(BookModeSwitchResult {
-                        splits,
-                        ..Default::default()
-                    });
-                }
                 let now = now_ms();
-                if repaired {
+                if changed {
                     mark_book_content_updated_fields(current, now)?;
                 }
                 current.editable = true;
                 current.updated_at = current.updated_at.max(Some(now));
-                if let Some(locations) = locations {
-                    let mut state = storage.read_existing_book_state(&id)?.unwrap_or_else(|| BookState {
-                        percentage: current.percentage,
-                        ..BookState::default()
-                    });
-                    if state.annotations.len() != locations.annotations.len() {
-                        return Err("Book changed during EPUB split".into());
-                    }
-                    for (note, (cfi, spine)) in state.annotations.iter_mut().zip(locations.annotations) {
-                        note["cfi"] = Value::String(cfi);
-                        note["spine"] = spine;
-                    }
-                    if let Some(Value::Object(config)) = &mut state.configuration {
-                        config.remove("spread");
-                    }
-                    state.cfi = locations.cfi;
-                    state.updated_at = current.updated_at;
-                    current.cfi = state.cfi.clone();
-                    current.percentage = state.percentage;
-                    files.push(BookFileTransaction::begin_state(storage, &id)?);
-                    storage.write_book_state(&id, &state)?;
-                }
                 storage.compose_book(current).map(complete)
-            });
-            BookFileTransaction::finish(files, result)
+            })
         };
-        let unpacked = storage.book_dir(&id).join(UNPACKED_DIR);
-        let result = if let Some(BookModeSwitchResolution::Split { state, .. }) = resolution {
-            find_unpacked_opf_path(&unpacked)?;
-            let result = match state {
-                Some(state) => finish(true, Some(state), Vec::new()),
-                None => Err("Invalid EPUB split result".into()),
-            };
-            if result.is_err() {
-                fs::remove_dir_all(&unpacked).map_err(|error| error.to_string())?;
-            }
-            result?
-        } else if resolution.is_none() && find_unpacked_opf_path(&unpacked).is_ok() {
-            finish(false, None, Vec::new())?
+        let split_sections = can_split_epub_sections(storage, &book)?;
+        let result = if split_sections && find_unpacked_opf_path(&storage.book_dir(&id).join(UNPACKED_DIR)).is_ok() {
+            enable(false)?
         } else {
-            // A leftover copy has no confirmed locations. Plan from the archive on every retry.
-            let protected = match resolution {
-                Some(BookModeSwitchResolution::Protect(ranges)) => ranges,
-                _ => Some(Default::default()),
-            };
             tasks.run_io_observed(storage.root(), book.size, TaskPriority::Foreground, || {
                 with_unpacked_package(
                     storage,
                     &book,
-                    |src, dir| epub_import::materialize_with_splits(src, dir, protected),
-                    |_, repaired, splits| finish(repaired, None, splits),
+                    |source, dir| materialize_epub_package(source, dir, split_sections),
+                    |_, changed| enable(changed),
                 )
             })?
         };
@@ -614,24 +554,19 @@ pub(super) fn publish_unpacked_book_package_with(
     book: &StoredBook,
     materialize: impl FnOnce(&Path, &Path) -> Result<bool, String>,
 ) -> Result<PathBuf, String> {
-    with_unpacked_package(
-        storage,
-        book,
-        |src, dir| materialize(src, dir).map(|changed| (changed, ())),
-        |path, changed, ()| {
-            if changed {
-                mark_library_book_content_updated(storage, &book.id)?;
-            }
-            Ok(path)
-        },
-    )
+    with_unpacked_package(storage, book, materialize, |path, changed| {
+        if changed {
+            mark_library_book_content_updated(storage, &book.id)?;
+        }
+        Ok(path)
+    })
 }
 
-fn with_unpacked_package<T, P>(
+fn with_unpacked_package<T>(
     storage: &AppStorage,
     book: &StoredBook,
-    materialize: impl FnOnce(&Path, &Path) -> Result<(bool, P), String>,
-    publish: impl FnOnce(PathBuf, bool, P) -> Result<T, String>,
+    materialize: impl FnOnce(&Path, &Path) -> Result<bool, String>,
+    publish: impl FnOnce(PathBuf, bool) -> Result<T, String>,
 ) -> Result<T, String> {
     let book_dir = storage.book_dir(&book.id);
     let unpacked_dir = book_dir.join(UNPACKED_DIR);
@@ -641,7 +576,7 @@ fn with_unpacked_package<T, P>(
 
     let temp_dir = unpack_temp_dir(&unpacked_dir);
     let result = (|| {
-        let (changed, payload) = materialize(&book_path, &temp_dir)?;
+        let changed = materialize(&book_path, &temp_dir)?;
         let opf = find_unpacked_opf_path(&temp_dir)?;
         let relative = opf.strip_prefix(&temp_dir).map_err(|error| error.to_string())?;
         if !book_content_still_current(storage, book)? {
@@ -654,7 +589,7 @@ fn with_unpacked_package<T, P>(
         let files = BookFileTransaction::begin_working_copy(storage, &book.id, false)?;
         let result = fs::rename(&temp_dir, &unpacked_dir)
             .map_err(|error| error.to_string())
-            .and_then(|()| publish(unpacked_dir.join(relative), changed, payload));
+            .and_then(|()| publish(unpacked_dir.join(relative), changed));
         BookFileTransaction::finish(vec![files], result)
     })();
     if result.is_err()

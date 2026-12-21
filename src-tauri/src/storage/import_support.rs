@@ -366,7 +366,6 @@ pub(super) struct BookFileTransaction {
 #[derive(Clone, Copy)]
 enum BookFileScope {
     Book,
-    State,
     Cover,
     WorkingCopy { managed_text: bool },
     ManagedSource { cover: bool },
@@ -375,7 +374,6 @@ enum BookFileScope {
 impl BookFileScope {
     fn targets(self, book_dir: &Path) -> io::Result<Vec<PathBuf>> {
         let mut targets = match self {
-            Self::State => return Ok(vec![book_dir.join(STATE_FILE)]),
             Self::WorkingCopy { managed_text } => {
                 let mut paths = vec![book_dir.join(UNPACKED_DIR)];
                 if managed_text {
@@ -412,10 +410,6 @@ impl BookFileScope {
 impl BookFileTransaction {
     pub(super) fn begin(storage: &AppStorage, id: &str) -> Result<Self, String> {
         Self::begin_scoped(storage, id, BookFileScope::Book)
-    }
-
-    pub(super) fn begin_state(storage: &AppStorage, id: &str) -> Result<Self, String> {
-        Self::begin_scoped(storage, id, BookFileScope::State)
     }
 
     pub(super) fn begin_cover(storage: &AppStorage, id: &str) -> Result<Self, String> {

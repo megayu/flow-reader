@@ -2384,7 +2384,7 @@ fn epub_materialization_repairs_plain_png_cover_when_another_resource_is_encrypt
     writer.write_all(b"encrypted resource").unwrap();
     writer.finish().unwrap();
 
-    assert!(materialize_epub_package(&source, &unpacked).unwrap());
+    assert!(materialize_epub_package(&source, &unpacked, true).unwrap());
     assert_eq!(
         png_dimensions(&fs::read(unpacked.join("OEBPS/Images/real-cover.png")).unwrap()),
         (2, 2)
@@ -5928,66 +5928,53 @@ fn assert_minified_large_ncx_anchored_spine_section_normalizes(
 }
 
 #[test]
-fn enabling_editing_waits_for_split_positions_and_discards_a_rejected_copy() {
-    let root = temp_root("flow-reader-split-boundaries");
-    let mut book = test_library_book(BookSourceFormat::Epub);
-    book.editable = false;
-    let storage = test_storage_with_book(&root, book);
-    let dir = storage.book_dir("book");
-    fs::create_dir_all(&dir).unwrap();
-    let package = super::epub_import::tests::split_test_root(root.file_name().unwrap().to_str().unwrap());
+fn enabling_editing_allows_splitting_with_progress_but_not_annotations() {
+    let root = temp_root("flow-reader-editing-split");
+    let package = super::epub_import::tests::split_test_root("editing-split");
     super::epub_import::tests::write_split_fixture(&package, 3);
-    fs::write(package.join("mimetype"), "application/epub+zip").unwrap();
-    write_epub_from_unpacked_dir(&package, &dir.join(BOOK_FILE), None).unwrap();
-    fs::remove_dir_all(package).unwrap();
-
-    let mut state = storage.read_book_state("book").unwrap();
-    state.cfi = Some("epubcfi(/4/2!/4/12/1:3)".into());
-    state.percentage = Some(0.42);
-    state.annotations = vec![json!({"cfi":"epubcfi(/4/2!/4,/8/1:3,/12/1:7)","notes":"retain"})];
-    storage.write_book_state("book", &state).unwrap();
+    let source = root.join("source.epub");
+    write_epub_from_unpacked_dir(&package, &source, None).unwrap();
     let tasks = TaskService::default();
-    let enable = |resolution| switch_book_content_mode_impl(&storage, &tasks, "book".into(), true, resolution);
-    let original = serde_json::to_value(storage.library_book("book").unwrap()).unwrap();
-    let protect = || serde_json::from_value(json!({"protect":{"0":[[[3],[5]]]}})).unwrap();
-    let result = enable(Some(protect())).unwrap();
-    assert!(!storage.library_book("book").unwrap().editable);
-    let response = serde_json::to_value(result).unwrap();
-    let split = &response["splits"][0];
-    assert_eq!(split["index"], 0);
-    assert_eq!(split["starts"], json!([[], [6]]));
-    let href = split["hrefs"][0].as_str().unwrap();
-    let chapter = fs::read_to_string(dir.join(UNPACKED_DIR).join("OEBPS").join(href)).unwrap();
-    assert!(chapter.contains("Section 0") && chapter.contains("Section 1") && !chapter.contains("Section 2"));
-    let ncx = fs::read_to_string(dir.join(UNPACKED_DIR).join("OEBPS/toc.ncx")).unwrap();
-    assert!(ncx.contains(&format!("{href}#nav_point_1")));
-    let finish = |revision: u32, state: Value| {
-        enable(Some(
-            serde_json::from_value(json!({"split": {"revision":revision,"state":state}})).unwrap(),
-        ))
-    };
-    assert!(finish(0, Value::Null).is_err());
-    assert!(dir.join(UNPACKED_DIR).join("OEBPS").join(href).exists());
-    assert!(finish(1, Value::Null).is_err());
-    assert!(!dir.join(UNPACKED_DIR).exists());
-    assert_eq!(
-        serde_json::to_value(storage.library_book("book").unwrap()).unwrap(),
-        original
-    );
-    assert_eq!(
-        serde_json::to_value(storage.read_book_state("book").unwrap()).unwrap(),
-        serde_json::to_value(&state).unwrap()
-    );
-    write_minimal_unpacked_package(&dir.join(UNPACKED_DIR), "uncommitted copy");
-    let retry = enable(Some(protect())).unwrap();
-    assert_eq!(retry.splits[0]["starts"], split["starts"]);
-    let next = json!({"cfi":state.cfi, "annotations":[[state.annotations[0]["cfi"],{"index":0,"href":href}]]});
-    let saved = finish(1, next).unwrap().book.unwrap();
-    assert!(saved.editable);
-    assert_eq!(saved.cfi, state.cfi);
-    assert_eq!(saved.percentage, state.percentage);
-    assert_eq!(saved.annotations[0]["notes"], "retain");
-    assert_eq!(saved.annotations[0]["spine"]["href"], href);
+    for id in ["unread", "position", "percentage", "spread", "annotated"] {
+        let mut book = test_library_book_with_id(id, BookSourceFormat::Epub);
+        book.editable = false;
+        let storage = test_storage_with_book(&root, book);
+        let dir = storage.book_dir(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::copy(&source, dir.join(BOOK_FILE)).unwrap();
+        let mut state = BookState::default();
+        match id {
+            "position" => state.cfi = Some("epubcfi(/4/2!/4/12/1:3)".into()),
+            "percentage" => state.percentage = Some(0.42),
+            "spread" => {
+                state.configuration = Some(json!({
+                    "spread": {"version": 1, "sectionIndex": 0, "pageIndex": 2, "anchor": "left"}
+                }))
+            }
+            "annotated" => state.annotations.push(json!({
+                "cfi": "epubcfi(/4/2!/4,/8/1:3,/12/1:7)",
+                "spine": {"index": 0, "href": "Text/part0000.xhtml"}
+            })),
+            _ => {}
+        }
+        storage.write_book_state(id, &state).unwrap();
+
+        let result = switch_book_content_mode_impl(&storage, &tasks, id.into(), true, None).unwrap();
+        let saved = result.book.unwrap();
+        assert!(saved.editable);
+        let opf = fs::read_to_string(dir.join(UNPACKED_DIR).join("OEBPS/content.opf")).unwrap();
+        let expected = if state.annotations.is_empty() {
+            "part0000-flow-split-0001.xhtml"
+        } else {
+            "part0000.xhtml"
+        };
+        assert!(opf.contains(expected), "{id}");
+        assert_eq!(saved.cfi, state.cfi);
+        assert_eq!(saved.percentage, state.percentage);
+        assert_eq!(saved.configuration, state.configuration);
+        assert_eq!(saved.annotations, state.annotations);
+    }
+    fs::remove_dir_all(package).unwrap();
     fs::remove_dir_all(root).unwrap();
 }
 

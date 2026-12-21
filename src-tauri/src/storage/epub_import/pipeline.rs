@@ -37,23 +37,18 @@ pub(super) fn remove_epub_import_temp(path: &Path) {
     }
 }
 
-pub(in crate::storage) fn materialize_epub_package(source_path: &Path, unpacked_dir: &Path) -> Result<bool, String> {
-    materialize_with_splits(source_path, unpacked_dir, Some(Default::default())).map(|(changed, _)| changed)
-}
-
-pub(in crate::storage) fn materialize_with_splits(
+pub(in crate::storage) fn materialize_epub_package(
     source_path: &Path,
     unpacked_dir: &Path,
-    protected: Option<model::EpubRanges>,
-) -> Result<(bool, Vec<Value>), String> {
+    split_sections: bool,
+) -> Result<bool, String> {
     unpack_epub(source_path, unpacked_dir)?;
-    let mut splits = Vec::new();
-    let mut changed = normalize_with_splits(unpacked_dir, &mut splits, protected)?;
+    let mut changed = normalize_epub(unpacked_dir, split_sections)?;
     if let Some((archive_path, data)) = read_epub_cover_png_repair(source_path)? {
         fs::write(unpacked_resource_path(unpacked_dir, &archive_path), data).map_err(|error| error.to_string())?;
         changed = true;
     }
-    Ok((changed, splits))
+    Ok(changed)
 }
 
 pub(in crate::storage) struct PreparedEpubImport {
@@ -328,7 +323,8 @@ pub(in crate::storage) fn commit_prepared_epub_import(
                 normalize_epub_cover_png(&mut cover);
             }
             if eager_import_materialization_enabled() && book.editable && content_mode == BookContentMode::Normal {
-                publication_changed |= materialize_epub_package(package_path, &unpacked_dir)?;
+                let split_sections = is_new || can_split_epub_sections(storage, &book)?;
+                publication_changed |= materialize_epub_package(package_path, &unpacked_dir, split_sections)?;
             }
             write_cover(storage, &id, cover.map(|cover| cover.input))?;
         } else {
