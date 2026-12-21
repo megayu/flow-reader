@@ -2799,7 +2799,7 @@ test('applies overlay and reserved scrollbar width to the matching sidebars', as
       id: `group-${groupIndex}`,
       excerpt: `Synthetic group ${groupIndex + 1}`,
       expanded: groupIndex === 0,
-      sectionIndex: groupIndex,
+      sectionIndex: tab.currentSection.index + groupIndex,
       offsets: Array.from({ length: 55 }, (_, resultIndex) => resultIndex),
     }))
     tab.activeResultID = 'group-0:0:0'
