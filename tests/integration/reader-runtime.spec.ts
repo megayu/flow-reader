@@ -2741,6 +2741,51 @@ async function expectVisibleOverlayScrollbar(scroll: Locator) {
   return scrollbar
 }
 
+test('shows indexed images when the manifest uses a dot-relative section path', async ({ page }) => {
+  const opf = readFileSync(path.resolve('packages/epub-engine/test/fixtures/alice/OPS/package.opf'), 'utf8')
+  await page.route('**/test-assets/epub/OPS/package.opf*', (route) =>
+    route.fulfill({
+      contentType: 'application/oebps-package+xml',
+      body: opf.replace('href="cover.xhtml"', 'href="./cover.xhtml"'),
+    }),
+  )
+  await openFixtureBook(page, 0)
+  await page
+    .locator('.ActivityBar')
+    .getByRole('button', { name: msg('image.title') })
+    .click()
+  const images = page.locator('.SideBar [data-pane-scroll]').last()
+  await images.locator('.list-row').first().click()
+  await expect(images.locator('button img').first()).toBeVisible()
+})
+
+test('chapter shortcuts skip non-linear sections without a table of contents', async ({ page }) => {
+  await page.route('**/test-assets/epub/OPS/package.opf*', (route) =>
+    route.fulfill({
+      contentType: 'application/oebps-package+xml',
+      body: `<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+        <metadata/>
+        <manifest>
+          <item id="a" href="chapter_001.xhtml" media-type="application/xhtml+xml"/>
+          <item id="extra" href="chapter_002.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="chapter_003.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine><itemref idref="a"/><itemref idref="extra" linear="no"/><itemref idref="b"/></spine>
+      </package>`,
+    }),
+  )
+  await openFixtureBook(page, 0)
+  const chapter = async () => {
+    const tab = await readFocusedTabState(page)
+    return tab.rendered && !tab.turning ? tab.startIndex : undefined
+  }
+  await expect.poll(chapter).toBe(0)
+  await page.keyboard.press(']')
+  await expect.poll(chapter).toBe(2)
+  await page.keyboard.press('[')
+  await expect.poll(chapter).toBe(0)
+})
+
 test('applies overlay and reserved scrollbar width to the matching sidebars', async ({ page }) => {
   const activityBar = page.locator('.ActivityBar')
   const sidebar = page.locator('.SideBar')

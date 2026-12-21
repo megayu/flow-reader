@@ -1,5 +1,3 @@
-import type { Location } from '@flow/epub-engine'
-
 import { getElementByIdOrName } from '../../noteIndex'
 
 import { imageSourcesMatch } from './image'
@@ -75,12 +73,6 @@ export class BookNavigationController {
     })
   }
 
-  private sectionPositionFromLocation(tab: BookTab, location?: Pick<Location['start'], 'index' | 'href'>) {
-    if (!tab.sections || !location) return -1
-
-    return tab.sections.findIndex((section) => section.index === location.index || section.href === location.href)
-  }
-
   private async displayCurrentSectionStartBeforePreviousSection(tab: BookTab) {
     const session = tab.rendition?.session
     const spread = session?.currentSpread
@@ -104,8 +96,7 @@ export class BookNavigationController {
       return false
     }
 
-    const currentPosition = this.sectionPositionFromLocation(tab, start)
-    const section = tab.sections?.[currentPosition]
+    const section = tab.sectionFromLocationPoint(start)
     if (!section) return false
 
     await tab.displaySectionStart(section)
@@ -153,13 +144,9 @@ export class BookNavigationController {
       }
 
       const location = direction > 0 ? tab.location?.end : tab.location?.start
-      const currentPosition = this.sectionPositionFromLocation(tab, location)
-      if (currentPosition === -1) return
-
-      const target = tab.sections?.[currentPosition + direction]
-      if (!target) return
-
-      await tab.displaySectionStart(target)
+      const current = tab.sectionFromLocationPoint(location)
+      const target = direction > 0 ? current?.next() : current?.prev()
+      if (target) await tab.displaySectionStart(target as ISection)
     })
   }
 }

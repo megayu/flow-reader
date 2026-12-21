@@ -126,19 +126,23 @@ function applyImageIndexCache(
   sections: ISection[],
   cache: BookImageIndexCache,
 ) {
-  let sectionsByHref: Map<string, ISection> | undefined
+  let sectionsByUrl: Map<string, ISection> | undefined
   const matchedSections = cache.sections.map((cachedSection) => {
     const indexedSection = sections[cachedSection.index]
     if (indexedSection?.href === cachedSection.href) return indexedSection
     const href = decodeHref(cachedSection.href)
     if (indexedSection?.href === href) return indexedSection
-    if (!sectionsByHref) {
-      sectionsByHref = new Map()
+    // The spine resolves relative paths against the OPF directory, so ./chapter.xhtml and chapter.xhtml share a URL.
+    const url = tab.epub?.resolve(href)
+    if (!url) return
+    if (indexedSection?.url === url) return indexedSection
+    if (!sectionsByUrl) {
+      sectionsByUrl = new Map()
       for (const section of sections) {
-        if (!sectionsByHref.has(section.href)) sectionsByHref.set(section.href, section)
+        if (!sectionsByUrl.has(section.url)) sectionsByUrl.set(section.url, section)
       }
     }
-    return sectionsByHref.get(href)
+    return sectionsByUrl.get(url)
   })
   if (matchedSections.some((section) => !section)) return false
 
