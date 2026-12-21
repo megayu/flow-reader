@@ -2,11 +2,10 @@
 
 ## Verification
 
-- Preview the change-specific checks with `pnpm verify --plan`, then run `pnpm verify`. For committed changes, supply `--base <ref>`. An empty working tree does not verify the last commit. Use `pnpm verify --help` for diff ranges and preflight options.
-- `pnpm check` covers web checks only. Use the selected verification plan before committing.
-- Use `--local` for explicitly host-only work. Report checks deferred to CI as incomplete. A host-only full run cannot establish cross-platform release readiness. Packaged-app and updater validation belong to the release workflow.
-- To focus integration checks, use `pnpm exec playwright test <spec> --grep <pattern>`. Set `PLAYWRIGHT_PORT` if 7127 is busy.
-- After non-trivial React component or hook changes, run `pnpm doctor:lines` to catch render, hook, and state-flow issues on changed lines.
+- Choose the smallest sufficient checks based on the diff and affected callers. Use `pnpm verify --plan` for guidance (`--base <ref>` for committed changes). Run selected checks with `pnpm verify --checks` or focused commands before committing.
+- Skip E2E when static checks and unit tests suffice. Otherwise target affected scenarios with `pnpm exec playwright test <spec> --grep <pattern>`. Run full suites only if explicitly required or the impact cannot be narrowed.
+- Use `--local` for host-only checks. Report deferred CI checks as incomplete. Validate packaged apps and updates in the release workflow.
+- Run `pnpm doctor:lines` after non-trivial React component or hook changes.
 
 ## Repository Skills
 
@@ -40,7 +39,6 @@
 - Node-level unit tests and pure source contracts live in `tests/unit/`; mocked browser integration tests live in `tests/integration/`; shared fixtures, mocks, and test runners live in `tests/support/`.
 - Keep tests and test-only helpers under `tests/`, not `scripts/`.
 - Use `msg(...)` for localized UI labels in tests; never hard-code them.
-- Integration tests are expensive: whenever possible, run only the cases relevant to the change, using spec paths and `--grep`. Run the full integration suite or `pnpm check:full` only when the impact cannot reasonably be narrowed or a full run is explicitly required.
 - Browser failures retain screenshots and a JSON report under `test-results/`; CI uploads this directory on browser-job failure. Tracing is disabled by default; enable it explicitly for focused diagnosis and use `pnpm exec playwright show-trace <trace.zip>` to inspect a trace. These diagnostics are development/test tooling, not production error handling.
 - Use synthetic fixture text in tests; do not copy book text, user-provided context, or investigation-specific prose into test cases unless the exact text is required to reproduce a parser or encoding bug.
 - Keep test fixtures platform-neutral. Do not use Windows- or Unix-specific drive letters, absolute paths, path separators, shell syntax, or other operating-system characteristics unless the test explicitly verifies platform-specific path handling or system integration.
