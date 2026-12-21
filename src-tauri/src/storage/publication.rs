@@ -190,7 +190,7 @@ pub(super) fn href_without_fragment(href: &str) -> &str {
 }
 
 pub(super) fn percent_decode_path(value: &str) -> String {
-    String::from_utf8_lossy(&percent_decode_bytes(value, true)).into_owned()
+    String::from_utf8_lossy(&percent_decode_bytes(value)).into_owned()
 }
 
 pub(super) fn zip_path_candidates(path: &str) -> Vec<String> {
@@ -204,28 +204,24 @@ pub(super) fn zip_path_candidates(path: &str) -> Vec<String> {
 
 pub(super) fn percent_decode_zip_path(path: &str) -> String {
     path.split('/')
-        .map(|segment| String::from_utf8(percent_decode_bytes(segment, false)).unwrap_or_else(|_| segment.to_owned()))
+        .map(|segment| String::from_utf8(percent_decode_bytes(segment)).unwrap_or_else(|_| segment.to_owned()))
         .collect::<Vec<_>>()
         .join("/")
 }
 
-fn percent_decode_bytes(value: &str, allow_leading_plus: bool) -> Vec<u8> {
+fn percent_decode_bytes(value: &str) -> Vec<u8> {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
 
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            // Ordinary paths historically accepted a leading '+' via u8::from_str_radix.
-            let high = match bytes[index + 1] {
-                b'+' if allow_leading_plus => Some(0),
-                byte => hex_value(byte),
-            };
-            if let (Some(high), Some(low)) = (high, hex_value(bytes[index + 2])) {
-                decoded.push((high << 4) | low);
-                index += 3;
-                continue;
-            }
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+        {
+            decoded.push((high << 4) | low);
+            index += 3;
+            continue;
         }
 
         decoded.push(bytes[index]);

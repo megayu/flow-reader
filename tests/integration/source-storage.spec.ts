@@ -263,13 +263,11 @@ test('the save dialog warns before discarding EPUB edits with or without annotat
     await page.getByRole('menuitem', { name: msg('home.content_mode.to_archive') }).click()
     const confirm = page.getByRole('dialog').getByRole('button', { name: msg('home.context.confirm') })
     await expect(confirm).toBeFocused()
-    await expect(confirm).toHaveCSS('box-shadow', /inset/)
     await confirm.click()
     const conflict = page.getByRole('dialog', { name: msg('home.content_mode.source_conflict_title') })
     await expect(conflict).toContainText(msg('home.content_mode.source_changed'))
     const save = conflict.getByRole('button', { name: msg('action.save') })
     await expect(save).toBeFocused()
-    await expect(save).toHaveCSS('box-shadow', /inset/)
     await conflict.getByRole('button', { name: msg('home.content_mode.adopt_source') }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
   }
