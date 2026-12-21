@@ -422,8 +422,7 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
   const replacementSnapshotRef = useRef<TextEditSnapshot | undefined>(undefined)
   const [editing, setEditing] = useState(false)
   const [editorChanged, setEditorChanged] = useState(false)
-  const [savingReplacement, setSavingReplacement] = useState(false)
-  const savingReplacementRef = useRef(false)
+  const savingReplacement = Boolean(useSnapshot(tab).pendingTextEdit)
   const [replacementError, setReplacementError] = useState<TextReplacementError>()
   const replaceTarget = editing ? replacementSnapshotRef.current : currentReplaceTarget
   const initialAnnotationNotes = annotation?.notes ?? ''
@@ -435,7 +434,7 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
       ? t(`menu.${selectionSpansParagraphs(range) ? 'edit_text_one_paragraph' : 'edit_text_reselect'}`)
       : undefined
   const closeMenu = () => {
-    if (savingReplacementRef.current) return
+    if (tab.pendingTextEdit) return
     hide()
   }
   const copySelection = () => {
@@ -448,29 +447,26 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     void tab.searchKeywordImmediately(text)
   }
   const cancelEditing = () => {
-    if (savingReplacementRef.current) return
+    if (tab.pendingTextEdit) return
     setEditing(false)
     setReplacementError(undefined)
     popupElementRef.current?.focus({ preventScroll: true })
   }
   const saveReplacement = () => {
     const snapshot = replacementSnapshotRef.current
-    if (!snapshot || savingReplacementRef.current) return
+    if (!snapshot || tab.pendingTextEdit) return
 
     const newText = replacementRef.current?.value ?? snapshot.selectedText
     if (newText === snapshot.selectedText) return
 
-    savingReplacementRef.current = true
-    setSavingReplacement(true)
     setReplacementError(undefined)
-    void saveTextReplacement(tab, snapshot, newText)
+    tab.pendingTextEdit = saveTextReplacement(tab, snapshot, newText)
       .then(
         () => hide(),
         (error) => setReplacementError(textReplacementErrorMessage(error, t)),
       )
       .finally(() => {
-        savingReplacementRef.current = false
-        setSavingReplacement(false)
+        tab.pendingTextEdit = undefined
       })
   }
   const cancelAnnotation = () => {

@@ -281,6 +281,7 @@ export class BookTab {
   active = false
   private readerOpening?: Promise<BookReaderPreparation>
   private readerResourceOpen = false
+  pendingTextEdit?: Promise<void>
   private destroyPromise?: Promise<void>
   private readonly navigation = ref(new BookNavigationController())
   private readonly searchController = ref(new BookSearchController())
@@ -830,6 +831,7 @@ export class BookTab {
   }
 
   async flushForClose(onStateCaptured?: () => void) {
+    if (this.pendingTextEdit) await this.pendingTextEdit
     return this.persistence.flushForClose(this.persistenceHost(), onStateCaptured)
   }
 
@@ -2385,35 +2387,20 @@ export class Reader {
     return switching
   }
 
-  async applyBookContentEdit(
-    book: BookRecord,
-    reloadTarget?: string,
-    editedTab?: BookTab,
-    patch?: BookContentEditPatch,
-  ) {
-    const tab = this.findBookTab(book.id)?.tab
-    if (!tab) return
+  async applyBookContentEdit(book: BookRecord, reloadTarget: string, tab: BookTab, patch: BookContentEditPatch) {
     const isNewer = () =>
       Math.max(tab.book.sourceRevision, tab.book.revision) > Math.max(book.sourceRevision, book.revision)
     if (isNewer()) return
-    let shifted = false
-    if (tab === editedTab && patch) {
-      shifted = tab.shiftAnnotations(patch)
-      let patched = false
-      try {
-        patched = await tab.applyRenderedTextEdit(book, patch)
-      } catch (error) {
-        console.error(error)
-      }
-      if (patched) {
-        // The content is already saved. A failed checkpoint remains dirty for the next save.
-        await tab.checkpointContentEdit().catch(console.error)
-        return
-      }
+
+    // A detached tab still needs the shifted annotations for its final checkpoint.
+    const shifted = tab.shiftAnnotations(patch)
+    if (this.findBookTab(book.id)?.tab !== tab) return
+    const patched = await tab.applyRenderedTextEdit(book, patch).catch(console.error)
+    if (!patched) {
       if (isNewer() || this.findBookTab(book.id)?.tab !== tab) return
+      tab.reloadContentAfterEdit(book, tab.getCurrentDisplayTarget() ?? reloadTarget)
     }
-    tab.reloadContentAfterEdit(book, tab.getCurrentDisplayTarget() ?? reloadTarget)
-    if (shifted) await tab.checkpointContentEdit().catch(console.error)
+    if (patched || shifted) await tab.checkpointContentEdit().catch(console.error)
   }
 
   refreshImportedBooks(books: BookRecord[]) {
