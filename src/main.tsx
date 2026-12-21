@@ -2,6 +2,7 @@ import './styles.css'
 
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+import type { CloseRequestedEvent } from '@tauri-apps/api/window'
 import { createRoot } from 'react-dom/client'
 
 import { collectAppCloseState } from './app/closeState'
@@ -42,11 +43,15 @@ const recentBooksReady = db.recentBooks.get().catch((error) => {
   return []
 })
 
-async function handleAppCloseRequested() {
+let closing = false
+async function handleAppCloseRequested(event: CloseRequestedEvent) {
+  event.preventDefault()
+  if (closing) return
   if (useAppStore.getState().storageMigrating) {
     await invoke('cancel_app_close').catch(console.error)
     return
   }
+  closing = true
   const previousInert = document.body.inert
   document.body.inert = true
   try {
@@ -56,11 +61,12 @@ async function handleAppCloseRequested() {
     document.body.inert = previousInert
     console.error(error)
     await invoke('cancel_app_close').catch(console.error)
+    closing = false
   }
 }
 
 async function start() {
-  await getCurrentWebviewWindow().listen('flow-app-close-requested', handleAppCloseRequested)
+  await getCurrentWebviewWindow().onCloseRequested(handleAppCloseRequested)
   await windowUiStateReady
 
   await restoreBookAfterReload().catch(console.error)

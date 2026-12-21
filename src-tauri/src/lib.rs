@@ -20,7 +20,6 @@ mod tasks;
 mod translation;
 
 const OPEN_FILES_EVENT: &str = "flow-open-files";
-const APP_CLOSE_REQUESTED_EVENT: &str = "flow-app-close-requested";
 
 #[cfg(target_os = "windows")]
 struct NativeWindowIcons {
@@ -131,9 +130,10 @@ fn persist_app_close_state(
         return Err("app close was not requested".to_string());
     }
     storage::persist_app_close_state(&window, &storage, close_state)?;
-    if coordinator.0.swap(false, Ordering::SeqCst) {
-        begin_app_exit(window.app_handle().clone());
+    if !coordinator.0.swap(false, Ordering::SeqCst) || !storage_activity::begin_exit() {
+        return Err("app close was cancelled".to_string());
     }
+    begin_app_exit(window.app_handle().clone());
     Ok(())
 }
 
@@ -143,9 +143,6 @@ fn cancel_app_close(state: tauri::State<'_, AppCloseCoordinator>) {
 }
 
 fn begin_app_exit(app: tauri::AppHandle) {
-    if !storage_activity::begin_exit() {
-        return;
-    }
     let Some(window) = app.get_webview_window("main") else {
         app.exit(0);
         return;
@@ -338,6 +335,36 @@ fn collect_opened_epub_urls(urls: Vec<tauri::Url>) -> Vec<PathBuf> {
     collect_epub_paths(urls.into_iter().filter_map(|url| url.to_file_path().ok()))
 }
 
+#[cfg(target_os = "macos")]
+fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+
+    // Tauri's predefined Quit calls terminate: directly, bypassing the main window's close handler.
+    let menu = Menu::default(app)?;
+    if let Some(MenuItemKind::Submenu(application)) = menu.items()?.first() {
+        let label = PredefinedMenuItem::quit(app, None)?.text()?;
+        for (index, item) in application.items()?.into_iter().enumerate() {
+            if let MenuItemKind::Predefined(item) = item
+                && item.text()? == label
+            {
+                let quit = MenuItem::new(app, label, true, Some("Cmd+Q"))?;
+                application.remove(&item)?;
+                application.insert(&quit, index)?;
+                let id = quit.id().clone();
+                app.on_menu_event(move |app, event| {
+                    if event.id() == &id
+                        && let Some(window) = app.get_webview_window("main")
+                    {
+                        let _ = window.close();
+                    }
+                });
+                break;
+            }
+        }
+    }
+    Ok(menu)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Windows single-instance IPC uses an unescaped pipe as its argv separator.
@@ -367,6 +394,9 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(macos_menu);
 
     builder
         .register_uri_scheme_protocol("dictionary", |context, request| {
@@ -445,17 +475,12 @@ pub fn run() {
 
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
-                    api.prevent_close();
                     if storage_activity::is_migrating() {
+                        api.prevent_close();
                         return;
                     }
-                    let app = window.app_handle().clone();
-                    let coordinator = app.state::<AppCloseCoordinator>();
-                    if !coordinator.0.swap(true, Ordering::SeqCst)
-                        && window.emit(APP_CLOSE_REQUESTED_EVENT, ()).is_err()
-                    {
-                        coordinator.0.store(false, Ordering::SeqCst);
-                    }
+                    // Tauri defers closing only once the webview has registered onCloseRequested.
+                    window.state::<AppCloseCoordinator>().0.store(true, Ordering::SeqCst);
                 }
                 WindowEvent::Destroyed => {
                     if storage_activity::is_migrating() {
