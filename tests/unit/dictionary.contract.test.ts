@@ -46,12 +46,24 @@ test.describe('dictionary query contract', () => {
     expect(normalizeDictionaryQuery('😀')).toBeNull()
   })
 
+  test('preserves Japanese prolonged sound marks in kana words', () => {
+    for (const text of ['コーヒー', 'ｺｰﾋｰ', 'らーめん']) {
+      expect(normalizeDictionaryQuery(text)).toEqual({ language: 'ja', text })
+    }
+    expect(normalizeDictionaryQuery('ー')).toBeNull()
+    expect(normalizeDictionaryQuery('wordー')).toBeNull()
+  })
+
   test('uses metadata as a candidate and corrects obvious script conflicts', () => {
     expect(classifyDictionaryQuery('词条', 'zh-CN')).toBe('zh')
     expect(classifyDictionaryQuery('entry', '中文')).toBe('en')
     expect(classifyDictionaryQuery('词条entry', 'zh')).toBe('mixed')
     expect(classifyDictionaryQuery('空を見る', 'ja')).toBe('ja')
+    expect(classifyDictionaryQuery('東京', 'ja-JP')).toBe('ja')
+    expect(classifyDictionaryQuery('東京', 'fr-FR')).toBe('zh')
+    expect(classifyDictionaryQuery('Straße', 'de_DE')).toBe('de')
     expect(classifyDictionaryQuery('été', 'fr')).toBe('fr')
+    expect(classifyDictionaryQuery('été', 'fr-FR')).toBe('fr')
     expect(classifyDictionaryQuery('e\u0301te\u0301', 'fr')).toBe('fr')
     expect(classifyDictionaryQuery('123，。', 'en')).toBe('unknown')
   })

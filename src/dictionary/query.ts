@@ -1,4 +1,9 @@
-import type { DictionaryQuery, DictionaryQueryLanguage, SupportedDictionaryLanguage } from './types'
+import {
+  type DictionaryQuery,
+  type DictionaryQueryLanguage,
+  type SupportedDictionaryLanguage,
+  supportedDictionaryLanguages,
+} from './types'
 
 export const MAX_DICTIONARY_QUERY_LENGTH = 24
 export const MAX_DICTIONARY_QUERY_LETTER_LENGTH = 16
@@ -11,46 +16,30 @@ const scriptPatterns = {
   hiragana: /^\p{Script=Hiragana}$/u,
   katakana: /^\p{Script=Katakana}$/u,
   latin: /^\p{Script=Latin}$/u,
+  prolongedSoundMark: /^[ーｰ]$/u,
 } as const
 type QueryScript = keyof typeof scriptPatterns
 
-const exactLanguageAliases: Partial<Record<SupportedDictionaryLanguage, readonly string[]>> = {
-  de: ['de', 'deu', 'ger', 'german', 'deutsch'],
-  es: ['es', 'spa', 'spanish', 'español'],
-  fr: ['fr', 'fra', 'fre', 'french', 'français'],
-  it: ['it', 'ita', 'italian', 'italiano'],
-  ja: ['ja', 'jpn', 'japanese', '日本語'],
-  ko: ['ko', 'kor', 'korean', '한국어'],
-  nl: ['nl', 'nld', 'dut', 'dutch', 'nederlands'],
-  pl: ['pl', 'pol', 'polish', 'polski'],
-  ru: ['ru', 'rus', 'russian', 'русский'],
+const languageAliases: Record<SupportedDictionaryLanguage, readonly string[]> = {
+  zh: ['zho', 'chi', 'chinese', '中文', '汉语', '漢語'],
+  en: ['eng', 'english', '英文', '英语', '英語'],
+  ru: ['rus', 'russian', 'русский'],
+  fr: ['fra', 'fre', 'french', 'français'],
+  de: ['deu', 'ger', 'german', 'deutsch'],
+  es: ['spa', 'spanish', 'español'],
+  pt: ['por', 'portuguese', 'português'],
+  it: ['ita', 'italian', 'italiano'],
+  pl: ['pol', 'polish', 'polski'],
+  nl: ['nld', 'dut', 'dutch', 'nederlands'],
+  ja: ['jpn', 'japanese', '日本語'],
+  ko: ['kor', 'korean', '한국어'],
 }
 
 export function normalizeDictionaryLanguage(language?: string): SupportedDictionaryLanguage | undefined {
-  const normalized = language?.trim().replaceAll('_', '-').toLowerCase()
+  const normalized = language?.trim().toLowerCase()
   if (!normalized) return
-
-  if (
-    normalized === 'zh' ||
-    normalized.startsWith('zh-') ||
-    ['zho', 'chi', 'chinese', '中文', '汉语', '漢語'].includes(normalized)
-  ) {
-    return 'zh'
-  }
-  if (
-    normalized === 'en' ||
-    normalized.startsWith('en-') ||
-    ['eng', 'english', '英文', '英语', '英語'].includes(normalized)
-  ) {
-    return 'en'
-  }
-  if (normalized === 'pt' || normalized.startsWith('pt-') || ['por', 'portuguese', 'português'].includes(normalized)) {
-    return 'pt'
-  }
-
-  return Object.entries(exactLanguageAliases).find(([, aliases]) => aliases?.includes(normalized))?.[0] as
-    | SupportedDictionaryLanguage
-    | undefined
+  const [primary] = normalized.split(/[-_]/, 1)
+  return supportedDictionaryLanguages.find((code) => code === primary || languageAliases[code].includes(normalized))
 }
 
 export function classifyDictionaryQuery(text: string, metadataLanguage?: string): DictionaryQueryLanguage {
@@ -111,9 +100,10 @@ function scriptsMatchLanguage(scripts: ReadonlySet<QueryScript | 'other'>, langu
 }
 
 function isJapaneseScriptSet(scripts: ReadonlySet<string>) {
+  if (isExactScriptSet(scripts, ['han'])) return true
   return (
-    hasOnlyScripts(scripts, ['han', 'hiragana', 'katakana']) &&
-    (scripts.has('han') || scripts.has('hiragana') || scripts.has('katakana'))
+    (scripts.has('hiragana') || scripts.has('katakana')) &&
+    hasOnlyScripts(scripts, ['han', 'hiragana', 'katakana', 'prolongedSoundMark'])
   )
 }
 
