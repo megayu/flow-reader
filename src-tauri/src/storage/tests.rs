@@ -171,37 +171,47 @@ fn import_single_epub_for_test(storage: &AppStorage, path: &Path) -> Result<Book
 }
 
 #[test]
-fn archive_publication_resolves_exact_names_before_decoded_candidates() {
-    use super::publication::{ArchivePublicationSource, PublicationSource};
+fn publication_sources_resolve_exact_names_before_decoded_candidates() {
+    use super::publication::{ArchivePublicationSource, PublicationSource, UnpackedPublicationSource};
 
+    let root = temp_root("flow-reader-publication-paths");
+    fs::create_dir_all(root.join("OPS")).unwrap();
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, body) in [
         ("OPS/第一章.xhtml", "unicode"),
         ("OPS/%E7%AC%AC%E4%B8%80%E7%AB%A0.xhtml", "literal"),
         ("OPS/第二章.xhtml", "decoded"),
+        ("OPS/100%.xhtml", "percent"),
     ] {
+        fs::write(root.join(name), body).unwrap();
         writer.start_file(name, SimpleFileOptions::default()).unwrap();
         writer.write_all(body.as_bytes()).unwrap();
     }
     let archive = ZipArchive::new(writer.finish().unwrap()).unwrap();
-    let mut source = ArchivePublicationSource::new(archive);
+    let mut packed = ArchivePublicationSource::new(archive);
+    let mut unpacked = UnpackedPublicationSource::new(&root);
     for (path, expected) in [
         ("OPS/第一章.xhtml", Some("unicode")),
+        ("OPS/100%25.xhtml", Some("percent")),
+        ("OPS/100%.xhtml", Some("percent")),
         ("OPS/%E7%AC%AC%E4%B8%80%E7%AB%A0.xhtml", Some("literal")),
         ("OPS/%E7%AC%AC%E4%BA%8C%E7%AB%A0.xhtml", Some("decoded")),
         ("OPS/missing.xhtml", None),
         ("OPS/%ZZ.xhtml", None),
     ] {
-        let bytes = source.read_bytes(path, 1024, "chapter");
-        let length = source.byte_length(path);
-        if let Some(expected) = expected {
-            assert_eq!(bytes.unwrap(), expected.as_bytes(), "{path}");
-            assert_eq!(length.unwrap(), expected.len() as u64, "{path}");
-        } else {
-            assert!(bytes.is_err(), "{path}");
-            assert!(length.is_err(), "{path}");
+        for source in [&mut packed as &mut dyn PublicationSource, &mut unpacked] {
+            let bytes = source.read_bytes(path, 1024, "chapter");
+            let length = source.byte_length(path);
+            if let Some(expected) = expected {
+                assert_eq!(bytes.unwrap(), expected.as_bytes(), "{path}");
+                assert_eq!(length.unwrap(), expected.len() as u64, "{path}");
+            } else {
+                assert!(bytes.is_err(), "{path}");
+                assert!(length.is_err(), "{path}");
+            }
         }
     }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

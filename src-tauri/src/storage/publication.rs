@@ -245,12 +245,27 @@ fn hex_value(byte: u8) -> Option<u8> {
 }
 
 fn resolve_unpacked_publication_path(root: &Path, href: &str) -> Result<PathBuf, String> {
-    let decoded = percent_decode_zip_path(&href.replace('\\', "/")).replace('\\', "/");
-    if decoded.is_empty() || decoded.contains('%') {
+    let path = href.replace('\\', "/");
+    let exact = checked_unpacked_path(root, &path)?;
+    if !path.contains('%') {
+        return Ok(exact);
+    }
+
+    // Image candidates use the decoded path even when the literal filename exists.
+    let decoded = checked_unpacked_path(root, &percent_decode_zip_path(&path).replace('\\', "/"))?;
+    Ok(if exact != decoded && exact.is_file() {
+        exact
+    } else {
+        decoded
+    })
+}
+
+fn checked_unpacked_path(root: &Path, path: &str) -> Result<PathBuf, String> {
+    if path.is_empty() {
         return Err("EPUB derived resource has an invalid encoded path".to_string());
     }
 
-    let relative = Path::new(&decoded);
+    let relative = Path::new(path);
     if relative.components().any(|component| {
         matches!(
             component,

@@ -2111,9 +2111,15 @@ mod tests {
         .unwrap();
         fs::write(root.join("outside.xhtml"), "<html><body>outside secret</body></html>").unwrap();
 
-        let result = read_search_text_sections_from_unpacked(&unpacked);
+        assert!(read_search_text_sections_from_unpacked(&unpacked).is_err());
 
-        assert!(result.is_err());
+        fs::create_dir(unpacked.join("%2e%2e")).unwrap();
+        fs::write(
+            unpacked.join("%2e%2e/outside.xhtml"),
+            "<html><body>literal</body></html>",
+        )
+        .unwrap();
+        assert!(read_search_text_sections_from_unpacked(&unpacked).is_err());
         let _ = fs::remove_dir_all(root);
     }
 
