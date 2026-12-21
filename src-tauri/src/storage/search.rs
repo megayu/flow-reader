@@ -451,6 +451,8 @@ fn build_derived_cache(
     let can_read_current_content_from_archive = book.source_format == BookSourceFormat::Epub
         && (!book.editable || content_mode == BookContentMode::ArchiveOnly);
     let (search_sections, mut image_sections) = if can_read_current_content_from_archive {
+        // Opening by path lets search and image indexing run without a reader session.
+        // If a referenced EPUB is replaced externally, the reader may still show the old file.
         with_epub_package_source(&available_book_source_path(storage, book)?, |source| {
             read_derived_sections_from_source(source, content)
         })?

@@ -635,6 +635,8 @@ fn with_unpacked_package<T, P>(
 ) -> Result<T, String> {
     let book_dir = storage.book_dir(&book.id);
     let unpacked_dir = book_dir.join(UNPACKED_DIR);
+    // Deferred generation checks only library revisions. Replacing a referenced EPUB or TXT file
+    // after import can leave the working copy out of sync with the stored source hash.
     let book_path = available_book_source_path(storage, book)?;
 
     let temp_dir = unpack_temp_dir(&unpacked_dir);

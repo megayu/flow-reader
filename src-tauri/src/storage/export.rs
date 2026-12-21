@@ -329,6 +329,8 @@ pub(super) fn export_book_impl(
             return Err("Book source is unavailable".to_string());
         }
     } else if initial.source_format == BookSourceFormat::Txt {
+        // Export reuses the working copy to preserve text edits and annotation positions.
+        // The OPF keeps the title and author from generation even if later library edits refresh the cover.
         if find_unpacked_opf_path(&unpacked).is_err() {
             materialize_library_text_publication(storage, &initial)?;
         }

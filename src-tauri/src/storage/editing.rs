@@ -527,6 +527,8 @@ fn source_update_for_streamed_line(
         }
         (original.start, original.len())
     } else {
+        // Re-encoding avoids tracking each character's source offset but assumes byte lengths stay the same.
+        // Rare aliases such as CP936's single-byte € (0x80) can shift the edit range under GB18030.
         (
             encode_text_bytes(&line.text[..range.start], encoding, false)?.len(),
             encode_text_bytes(&line.text[range], encoding, false)?.len(),
