@@ -1400,6 +1400,8 @@ pub(super) fn materialize_library_text_publication(storage: &AppStorage, book: &
     }
     publish_unpacked_book_package_with(storage, book, |source_path, unpacked_dir| {
         let encoding = source_encoding_id_from_metadata(&book.metadata);
+        // Deferred TXT generation uses the current global chapter rules to avoid storing a copy per book.
+        // If the rules change after import, chapters may differ from the preview.
         let rules = Some(storage.text_import_rules()?);
         let key = text_import_prepared_key(source_path, encoding.as_deref(), rules.as_ref())?;
         let prepared = prepare_text_import_entry(source_path, encoding.as_deref(), rules.as_ref(), key, false)?;
