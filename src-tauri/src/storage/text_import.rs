@@ -1338,12 +1338,15 @@ fn run_text_prepare<T: Clone + Send + Sync + 'static>(
 fn materialize_text_publication(
     unpacked_dir: &Path,
     prepared: &PreparedTextImport,
-    metadata: &Value,
+    book: &StoredBook,
     rules: Option<&TextImportRulesInput>,
     cover: Option<&CoverInput>,
 ) -> Result<PathBuf, String> {
-    let title = metadata.get("title").and_then(Value::as_str).unwrap_or_default();
-    let creator = metadata.get("creator").and_then(Value::as_str).unwrap_or_default();
+    let title = book.metadata["title"]
+        .as_str()
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| book.name.rsplit_once('.').map_or(book.name.as_str(), |(stem, _)| stem));
+    let creator = book.metadata["creator"].as_str().unwrap_or_default();
     let document = parse_text_import_document(&prepared.decoded.text, title, rules);
     let language = text_language_from_encoding(&prepared.decoded.encoding);
     let meta_inf = unpacked_dir.join("META-INF");
@@ -1416,7 +1419,7 @@ pub(super) fn materialize_library_text_publication(storage: &AppStorage, book: &
                 data,
             })
             .or_else(|| create_text_cover_input(&book.metadata, None));
-        materialize_text_publication(unpacked_dir, &prepared, &book.metadata, rules.as_ref(), cover.as_ref())?;
+        materialize_text_publication(unpacked_dir, &prepared, book, rules.as_ref(), cover.as_ref())?;
         Ok(false)
     })
 }
@@ -1888,25 +1891,8 @@ fn import_text_path_locked(
     let hash = source.hash.clone();
     let size = source.size;
     let name = source.filename.clone();
-    let fallback_title = source.fallback_title.clone();
-    let title = import
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|title| !title.is_empty())
-        .map(str::to_string)
-        .unwrap_or(fallback_title);
-    let creator = import
-        .creator
-        .as_deref()
-        .map(|creator| creator.trim().to_string())
-        .unwrap_or_else(|| source.fallback_creator.clone());
-
-    let metadata = json!({
-        "title": title,
-        "creator": creator,
-        "sourceEncodingId": source.encoding,
-    });
+    let title = import.title.as_deref().map(str::trim);
+    let creator = import.creator.as_deref().map(str::trim);
 
     let import_index = &mut batch.index;
     let (book, id, should_copy, adopt_source_only, is_new) = {
@@ -1935,6 +1921,12 @@ fn import_text_path_locked(
             book.source_storage = source_storage;
             book.source_path = source_path.clone();
             book.updated_at = Some(now_ms());
+            if let Some(title) = title {
+                book.metadata["title"] = Value::String(title.to_owned());
+            }
+            if let Some(creator) = creator {
+                book.metadata["creator"] = Value::String(creator.to_owned());
+            }
             book.metadata["sourceEncodingId"] = Value::String(source.encoding.clone());
             let id = book.id.clone();
             (book, id, true, false, false)
@@ -1963,7 +1955,11 @@ fn import_text_path_locked(
                 editable: true,
                 source_storage,
                 source_path: source_path.clone(),
-                metadata: metadata.clone(),
+                metadata: json!({
+                    "title": title.filter(|title| !title.is_empty()).unwrap_or(&source.fallback_title),
+                    "creator": creator.unwrap_or(&source.fallback_creator),
+                    "sourceEncodingId": source.encoding,
+                }),
                 created_at,
                 updated_at: None,
                 last_read_at: None,
@@ -1974,7 +1970,6 @@ fn import_text_path_locked(
             (book, id, true, false, true)
         }
     };
-    let effective_metadata = book.metadata.clone();
 
     let mut file_transaction = None;
     let result = (|| -> Result<Option<(BookRecord, bool)>, String> {
@@ -1985,7 +1980,7 @@ fn import_text_path_locked(
         if should_copy {
             storage.remove_derived_memory_cache_data(&id);
             file_transaction = Some(BookFileTransaction::begin(storage, &id)?);
-            let cover = create_text_cover_input(&effective_metadata, path.file_stem().and_then(|name| name.to_str()));
+            let cover = create_text_cover_input(&book.metadata, path.file_stem().and_then(|name| name.to_str()));
             if let PreparedTextSelection::Document {
                 document, materialize, ..
             } = &prepared
@@ -2002,7 +1997,7 @@ fn import_text_path_locked(
                     materialize_text_publication(
                         &storage.book_dir(&id).join(UNPACKED_DIR),
                         document,
-                        &effective_metadata,
+                        &book,
                         rules,
                         cover.as_ref(),
                     )?;

@@ -1099,6 +1099,48 @@ fn text_preview_does_not_retain_full_document_for_later_import() {
 }
 
 #[test]
+fn text_reimport_replaces_submitted_title_and_creator_even_when_blank() {
+    let root = temp_root("flow-reader-text-reimport-metadata");
+    fs::create_dir_all(&root).unwrap();
+    let source = root.join("novel.txt");
+    let storage = test_storage_with_books(&root, Vec::new());
+    let tasks = TaskService::default();
+    let import = |content: &str, title: &str, creator: &str| {
+        fs::write(&source, content).unwrap();
+        import_text_paths_strict_for_test(
+            &storage,
+            &tasks,
+            vec![TextImportSelection {
+                path: source.to_string_lossy().into_owned(),
+                encoding: None,
+                title: Some(title.into()),
+                creator: Some(creator.into()),
+            }],
+            None,
+        )
+        .unwrap()
+    };
+
+    let original = import("First edition", "Original title", "Original author");
+    let id = &original[0].id;
+    import("Second edition", " New title ", "");
+    let book = test_storage_from_disk(&root).library_book(id).unwrap();
+    assert_eq!(book.metadata["title"], "New title");
+    assert_eq!(book.metadata["creator"], "");
+
+    import("Third edition", "  ", " New author ");
+    let book = test_storage_from_disk(&root).library_book(id).unwrap();
+    assert_eq!(book.metadata["title"], "");
+    assert_eq!(book.metadata["creator"], "New author");
+    let opf_path = super::ensure_book_package_path(&storage, &tasks, &book).unwrap();
+    let opf = fs::read_to_string(opf_path).unwrap();
+    assert!(opf.contains("<dc:title>novel</dc:title>"));
+    assert!(opf.contains(r#"<dc:identifier id="book-id">novel</dc:identifier>"#));
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn failed_text_import_does_not_mutate_existing_library_record() {
     let root = temp_root("flow-reader-text-import-rollback-test");
     let source = root.join("novel.txt");
