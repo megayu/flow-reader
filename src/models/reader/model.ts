@@ -17,6 +17,7 @@ import { type AnnotationColor, createAnnotationSpine } from '@/annotation'
 import { getBookDisplayTitle } from '@/book'
 import { IS_SERVER } from '@/env'
 import { openSupportedExternalUrl } from '@/externalLink'
+import { sourceTextNodes } from '@/noteIndex'
 import { normalizeHrefPath, safeDecodeHref, sameHref, sameNormalizedHref } from '@/noteLinks'
 import {
   type BookTypographyOverrides,
@@ -130,17 +131,13 @@ function generatedTxtHeadingText(document: Document | undefined) {
 
 function matchingTextNodeInElement(element: Element | undefined, targetText: string) {
   if (!element) return undefined
-  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-  const matches: Text[] = []
-  let current = walker.nextNode()
-  while (current) {
-    if ((current.textContent ?? '') === targetText) {
-      matches.push(current as Text)
-      if (matches.length > 1) return undefined
-    }
-    current = walker.nextNode()
+  let match: Text | undefined
+  for (const node of sourceTextNodes(element)) {
+    if (node.data !== targetText) continue
+    if (match) return undefined
+    match = node
   }
-  return matches[0]
+  return match
 }
 
 function patchDocumentTextNode(
@@ -151,8 +148,7 @@ function patchDocumentTextNode(
   selectedTextNode?: Text,
 ) {
   const body = document && documentBody(document)
-  const view = document?.defaultView ?? window
-  if (!body || !view) return false
+  if (!body) return false
 
   if (selectedTextNode?.ownerDocument === document) {
     if (patchTextNode(selectedTextNode, target, oldText, newText)) return true
@@ -164,8 +160,7 @@ function patchDocumentTextNode(
   if (target.paragraphIndex !== undefined) {
     const paragraph = generatedParagraphs[target.paragraphIndex]
     const textNode = matchingTextNodeInElement(paragraph, target.textNodeText)
-    if (patchTextNode(textNode, target, oldText, newText)) return true
-    return false
+    return patchTextNode(textNode, target, oldText, newText)
   } else {
     const heading = body.querySelector<HTMLElement>('h1.flow-txt-volume, h2.flow-txt-chapter')
     const part = target.headingPartIndex === undefined ? heading : heading?.children[target.headingPartIndex]
@@ -175,16 +170,10 @@ function patchDocumentTextNode(
     if (heading) return false
   }
 
-  const walker = document.createTreeWalker(body, view.NodeFilter.SHOW_TEXT)
   let textNodeIndex = 0
-  let current = walker.nextNode()
-  while (current) {
-    if (textNodeIndex === target.textNodeIndex) {
-      return patchTextNode(current as Text, target, oldText, newText)
-    }
-
+  for (const current of sourceTextNodes(body)) {
+    if (textNodeIndex === target.textNodeIndex) return patchTextNode(current, target, oldText, newText)
     textNodeIndex += 1
-    current = walker.nextNode()
   }
 
   return false

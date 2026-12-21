@@ -162,7 +162,22 @@ function indexNoteBacklinks(
   }
 }
 
+const generatedBacklinkText = new WeakSet<Node>()
+
+// The XHTML source counts whitespace, but has no reader-added labels or empty text nodes.
+export function* sourceTextNodes(body: Element) {
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeValue && !generatedBacklinkText.has(node)) yield node as Text
+  }
+}
+
 function addNoteBacklinks(document: Document, referenceByItem: Map<HTMLElement, NoteReference>) {
+  function appendLabel(link: Element, label: string) {
+    link.setAttribute('role', 'doc-backlink')
+    generatedBacklinkText.add(link.appendChild(document.createTextNode(label)))
+  }
+
   const getTarget = createNoteTargetLookup()
   let generatedId = 0
   for (const [item, { anchor, backlinks }] of referenceByItem) {
@@ -170,8 +185,7 @@ function addNoteBacklinks(document: Document, referenceByItem: Map<HTMLElement, 
 
     for (const link of backlinks) {
       if (link.textContent?.trim() || link.querySelector('img, svg, math, picture')) continue
-      link.setAttribute('role', 'doc-backlink')
-      link.append('※')
+      appendLabel(link, '※')
     }
     if (backlinks.length) continue
 
@@ -184,8 +198,7 @@ function addNoteBacklinks(document: Document, referenceByItem: Map<HTMLElement, 
     }
     const backlink = document.createElementNS(item.namespaceURI, 'a')
     backlink.setAttribute('href', `#${encodeURIComponent(id)}`)
-    backlink.setAttribute('role', 'doc-backlink')
-    backlink.textContent = '※ '
+    appendLabel(backlink, '※ ')
     const walker = document.createTreeWalker(item, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
       if (isHTMLElement(node)) {
         return referenceByItem.has(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP

@@ -2013,6 +2013,8 @@ test('opens the note editor after navigating from a sidebar note', async ({ page
   await editor.click()
   await editor.press('ControlOrMeta+A')
   await page.keyboard.insertText(`${notes}\nContext checked.`)
+  await editor.press(findShortcut)
+  await expect(editor).toHaveValue(`${notes}\nContext checked.`)
   await page.getByRole('button', { name: msg('menu.update'), exact: true }).click()
   await expect(editor).toBeHidden()
   await page.locator('.SideBar .list-row').filter({ hasText: 'Context checked.' }).click()
@@ -2358,6 +2360,9 @@ test('allows editing a plain paragraph selected from its trailing paragraph brea
   await editText.click()
   const editor = page.getByRole('textbox', { name: msg('menu.edit_text') })
   await expect(editor).toHaveValue('some')
+  await editor.fill('unsaved')
+  await editor.press(findShortcut)
+  await expect(editor).toHaveValue('unsaved')
 
   await editor.press('Escape')
   await expect(editor).toBeHidden()

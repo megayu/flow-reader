@@ -23,6 +23,7 @@ import { isForwardSelection, useTextSelection } from '../hooks/useTextSelection'
 import { useTranslation } from '../hooks/useTranslation'
 import { useTypography } from '../hooks/useTypography'
 import { type BookTab, getBookTabFrameWindows, reader } from '../models/reader'
+import { sourceTextNodes } from '../noteIndex'
 import { LayoutAnchorMode, LayoutAnchorPosition, layout, layoutBesideRect } from '../reader/contextViewLayout'
 import { hasKeyboardCapturingLayer } from '../reader/shortcuts'
 import { getShortcutChords } from '../shortcuts'
@@ -182,23 +183,19 @@ function createTextReplaceTarget(
   if (!selection) return
   const { textNode: node, startOffset, endOffset, selectedText } = selection
 
-  const ownerDocument = node.ownerDocument
-  const body = ownerDocument?.body
+  const body = node.ownerDocument.body
   if (!body) return
 
-  const walker = ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT)
   let textNodeIndex = 0
-  let current = walker.nextNode()
-  while (current) {
+  for (const current of sourceTextNodes(body)) {
     if (current === node) {
-      const textNodeText = node.textContent ?? ''
       const part = node.parentElement
       const heading = part?.parentElement
       return {
         sectionHref: section.href,
         sectionIndex: section.index,
         textNodeIndex,
-        textNodeText,
+        textNodeText: node.data,
         startOffset,
         endOffset,
         paragraphIndex: paragraphIndexForTextNode(node),
@@ -211,7 +208,6 @@ function createTextReplaceTarget(
       }
     }
     textNodeIndex += 1
-    current = walker.nextNode()
   }
 }
 
@@ -594,22 +590,13 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
       const keyboardCapture = (event.target as Element | null)?.closest?.('[data-flow-keyboard-capture="true"]')
       if (keyboardCapture && keyboardCapture !== popupElementRef.current) return
 
-      if (isFindShortcut(event)) {
-        event.preventDefault()
-        event.stopPropagation()
-        event.stopImmediatePropagation()
-        onChapterFind()
-        return
-      }
+      if (event.key !== 'Escape' && !isFindShortcut(event)) return handleActionShortcut(event)
 
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        event.stopImmediatePropagation()
-        handleEscape()
-        return
-      }
-      handleActionShortcut(event)
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+      if (event.key === 'Escape') handleEscape()
+      else if (!editing && !annotate) onChapterFind()
     },
     CAPTURE_EVENT_OPTIONS,
   )
