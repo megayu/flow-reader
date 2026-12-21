@@ -1,4 +1,5 @@
 use super::publication::{normalize_relative_href, normalize_zip_path, percent_decode_path};
+use super::text_import::{is_text_padding, is_xml_character};
 use super::*;
 
 #[cfg(test)]
@@ -378,12 +379,16 @@ struct SourceTextLine {
 
 impl SourceTextLine {
     fn characters(&self) -> impl Iterator<Item = char> {
-        super::text_import::text_characters(self.text.trim(), false).map(|(_, c)| c)
+        super::text_import::text_characters(self.text.trim_matches(is_text_padding), false)
+            .map(|(_, c)| c)
+            .filter(|&c| is_xml_character(c))
     }
 
     fn matches_paragraph(&self, raw: &str) -> bool {
-        self.characters()
-            .eq(super::text_import::text_characters(raw, true).map(|(_, c)| c))
+        self.text.trim() == raw
+            || self
+                .characters()
+                .eq(super::text_import::text_characters(raw, true).map(|(_, c)| c))
     }
 }
 
@@ -430,7 +435,7 @@ fn decode_source_line(bytes: &[u8], encoding: &str, end: u64) -> Result<Option<S
         .filter(|(bom, _)| start == 0 && *bom == codec)
         .map_or(0, |(_, len)| len);
     let (decoded, had_errors) = codec.decode_without_bom_handling(&bytes[bom_len..]);
-    if decoded.trim().is_empty() {
+    if decoded.trim_start_matches(is_text_padding).is_empty() {
         return Ok(None);
     }
 
@@ -452,15 +457,15 @@ fn selected_source_range<'a>(
     let mut end = None;
     let mut offset = 0;
     let mut index = 0;
-    for (source, character) in characters.chain(std::iter::once(("", '\0'))) {
+    for (source, character) in characters {
+        // Omitted TXT characters occupy source bytes but no DOM space. Anchor the
+        // range to the first and last selected characters, excluding adjacent gaps.
+        if !is_xml_character(character) {
+            index += source.len();
+            continue;
+        }
         if offset == target.start_offset {
             start = Some(index);
-        }
-        if offset == target.end_offset {
-            end = Some(index);
-        }
-        if source.is_empty() {
-            break;
         }
         if expected.next() != Some(character) {
             return Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string());
@@ -470,6 +475,9 @@ fn selected_source_range<'a>(
         }
         index += source.len();
         offset += character.len_utf16();
+        if offset == target.end_offset {
+            end = Some(index);
+        }
     }
     if expected.next().is_some() {
         return Err(TEXT_REPLACE_NODE_STALE_ERROR.to_string());
@@ -493,9 +501,9 @@ fn source_update_for_streamed_line(
     let stale = || TEXT_REPLACE_NODE_STALE_ERROR.to_string();
     let content: String = line.characters().collect();
     let (before, after) = target.text_node_text.split_once(&content).ok_or_else(stale)?;
-    let indent = line.text.len() - line.text.trim_start().len();
+    let indent = line.text.len() - line.text.trim_start_matches(is_text_padding).len();
     let start = indent.checked_sub(before.len()).ok_or_else(stale)?;
-    let end = line.text.trim_end().len() + after.len();
+    let end = line.text.trim_end_matches(is_text_padding).len() + after.len();
     let node = line.text.get(start..end).ok_or_else(stale)?;
     let selected = selected_source_range(super::text_import::text_characters(node, false), old_text, target)?;
     let range = start + selected.start..start + selected.end;

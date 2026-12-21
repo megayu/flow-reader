@@ -208,12 +208,13 @@ fn create_text_cover_svg(title: &str, creator: &str) -> String {
 }
 
 pub(super) fn create_text_cover_input(metadata: &Value, fallback_title: Option<&str>) -> Option<CoverInput> {
+    let cover_text = |value: &str| clean_xml_text(&value.chars().filter(|&c| is_xml_character(c)).collect::<String>());
     let title = metadata
         .get("title")
         .and_then(Value::as_str)
-        .map(clean_xml_text)
+        .map(cover_text)
         .filter(|title| !title.is_empty())
-        .or_else(|| fallback_title.map(clean_xml_text))
+        .or_else(|| fallback_title.map(cover_text))
         .unwrap_or_default();
     if title.is_empty() {
         return None;
@@ -221,7 +222,7 @@ pub(super) fn create_text_cover_input(metadata: &Value, fallback_title: Option<&
     let creator = metadata
         .get("creator")
         .and_then(Value::as_str)
-        .map(clean_xml_text)
+        .map(cover_text)
         .unwrap_or_default();
     let svg = create_text_cover_svg(&title, &creator);
 
@@ -650,7 +651,7 @@ pub(super) fn parse_text_import_document<'a>(
     };
 
     for raw_line in text.split(['\r', '\n']) {
-        let line = raw_line.trim();
+        let line = raw_line.trim_matches(is_text_padding);
         if line.is_empty() {
             continue;
         }
@@ -687,7 +688,7 @@ pub(super) fn parse_text_import_document<'a>(
         } else {
             // Heading-only input has no body section; retain its source lines.
             text.split(['\r', '\n'])
-                .map(str::trim)
+                .map(|line| line.trim_matches(is_text_padding))
                 .filter(|line| !line.is_empty())
                 .collect()
         };
@@ -740,7 +741,7 @@ fn text_sections_to_chapter_previews(sections: &[TextImportSection]) -> Vec<Text
 
     for section in sections {
         chapters.push(TextImportChapterPreview {
-            title: section.title.clone(),
+            title: section.title.chars().filter(|&c| is_xml_character(c)).collect(),
             level: if section.is_group || section.parent.is_none() {
                 1
             } else {
@@ -1208,11 +1209,12 @@ pub(super) fn create_text_import_preview_from_prepared(
     let chapters = parse_text_import_document(text, &prepared.source.fallback_title, rules).chapters;
     let sample: String = text
         .lines()
-        .map(str::trim)
+        .map(|line| line.trim_matches(is_text_padding))
         .filter(|line| !line.is_empty())
         .take(8)
         .enumerate()
         .flat_map(|(index, line)| (index > 0).then_some('\n').into_iter().chain(line.chars()))
+        .filter(|&c| is_xml_character(c))
         .take(2048)
         .collect();
     let status = if sample.is_empty() || prepared.decoded.confidence == TextEncodingConfidence::Failed {
@@ -1564,7 +1566,7 @@ fn text_heading_xhtml(section: &TextImportSection) -> String {
     };
 
     if let Some((label, title)) = text_heading_parts(&section.title, section.is_group) {
-        let separator = &section.title[label.len()..section.title.len() - title.len()];
+        let separator = escape_xml(&section.title[label.len()..section.title.len() - title.len()]);
         format!(
             "  <{tag} class=\"{class}\"><span class=\"{label_class}\">{}</span>{separator}<span class=\"{title_class}\">{}</span></{tag}>\n",
             escape_xml(label),
@@ -1768,6 +1770,7 @@ fn escape_xml(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for (source, character) in text_characters(value, false) {
         match (source.len() > character.len_utf8(), character) {
+            (_, c) if !is_xml_character(c) => continue,
             (true, _) => escaped.push_str(source),
             (_, '&') => escaped.push_str("&amp;"),
             (_, '<') => escaped.push_str("&lt;"),
@@ -1778,6 +1781,14 @@ fn escape_xml(value: &str) -> String {
     }
 
     escaped
+}
+
+pub(super) fn is_xml_character(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'))
+}
+
+pub(super) fn is_text_padding(c: char) -> bool {
+    c.is_whitespace() || !is_xml_character(c)
 }
 
 fn numeric_character_reference(value: &str) -> Option<(usize, char)> {
@@ -1795,11 +1806,8 @@ fn numeric_character_reference(value: &str) -> Option<(usize, char)> {
         return None;
     }
 
-    let codepoint = u32::from_str_radix(&digits[..digit_len], radix).ok()?;
-    if !matches!(codepoint, 0x9 | 0xa | 0xd | 0x20..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff) {
-        return None;
-    }
-    Some((2 + prefix_len + digit_len + 1, char::from_u32(codepoint)?))
+    let character = char::from_u32(u32::from_str_radix(&digits[..digit_len], radix).ok()?)?;
+    is_xml_character(character).then_some((2 + prefix_len + digit_len + 1, character))
 }
 
 // Match the single entity-decoding pass performed when generated XHTML is parsed.

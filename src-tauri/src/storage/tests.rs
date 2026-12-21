@@ -4339,6 +4339,33 @@ fn imported_txt_for_edit(root: &Path, text: &str) -> AppStorage {
 }
 
 #[test]
+fn txt_edits_preserve_source_offsets_across_xml_invalid_characters() {
+    let root = temp_root("txt-xml-characters");
+    let text = "第一章 开始\nleft\x0cright\n第二章 继续\n\x01\nA\x01B\x0bC\n";
+    let storage = imported_txt_for_edit(&root, text);
+    let dir = storage.book_dir("book");
+    let sections = dir.join(UNPACKED_DIR).join("OEBPS/Text");
+    let first = fs::read_to_string(sections.join("part0001.xhtml")).unwrap();
+    assert!(first.contains("<p>leftright</p>"));
+    let second = fs::read_to_string(sections.join("part0002.xhtml")).unwrap();
+    assert!(second.contains("<p>ABC</p>"));
+    assert_eq!(second.matches("<p>").count(), 1);
+    let target = BookTextReplaceTarget {
+        heading_part_index: None,
+        section_href: "Text/part0002.xhtml".into(),
+        text_node_index: 0,
+        paragraph_index: Some(0),
+        text_node_text: "ABC".into(),
+        start_offset: 1,
+        end_offset: 2,
+    };
+    replace_book_text_impl(&storage, "book".into(), target, "B".into(), "changed".into()).unwrap();
+    let source = dir.join(SOURCE_TEXT_FILE);
+    assert_eq!(fs::read_to_string(source).unwrap(), text.replace('B', "changed"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn renaming_an_automatic_title_keeps_txt_body_edits_aligned() {
     let root = temp_root("txt-auto-title");
     let text = "first\r\nsecond\r\n";

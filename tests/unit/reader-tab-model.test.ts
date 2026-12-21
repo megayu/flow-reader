@@ -146,6 +146,14 @@ test('managed TXT paragraph edits strip only outer line breaks and preserve word
   assert.equal(normalizeTextReplacement(book, paragraph, '\n\n'), '')
 })
 
+test('text edits omit invalid XML characters before saving and rendering', () => {
+  const text = 'A\fB\u0001\t字\u000b\n😀\ufffe\uffff'
+  for (const sourceFormat of ['txt', 'epub'] as const) {
+    const book = { managed: true, sourceFormat } as const
+    assert.equal(normalizeTextReplacement(book, { paragraphIndex: 0 }, text), 'AB\t字\n😀')
+  }
+})
+
 test('a committed edit reloads the saved revision when the selected view is gone', async () => {
   const reader = new readerModel.Reader()
   const book = createTestBook({ sourceRevision: 1, revision: 1 })
