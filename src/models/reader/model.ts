@@ -600,20 +600,8 @@ export class BookTab {
       this.sectionNavIndex = undefined
     }
     // Keep live tab state, including changes since a background import was queued.
-    this.book = {
-      ...book,
-      annotations: this.book.annotations,
-      cfi: this.book.cfi,
-      configuration: this.book.configuration,
-      definitions: this.book.definitions,
-      lastReadAt: this.book.lastReadAt,
-      percentage: this.book.percentage,
-    }
-    this.overlayState = {
-      annotations: this.book.annotations,
-      definitions: this.book.definitions,
-    }
-    this.typographyConfiguration = this.book.configuration?.typography
+    const { annotations, cfi, configuration, definitions, lastReadAt, percentage } = this.book
+    this.book = { ...book, annotations, cfi, configuration, definitions, lastReadAt, percentage }
   }
 
   private applyBookUpdate(book: BookRecord, changes: Partial<BookRecord>) {
@@ -695,10 +683,13 @@ export class BookTab {
   async promoteExternalBook(libraryBook: BookRecord) {
     if (this.book.scope !== 'external' || this.book.id !== libraryBook.id) return false
     if (!this.book.sourceHash || this.book.sourceHash !== libraryBook.sourceHash) return false
-    const reloadTarget = this.getCurrentDisplayTarget()
     await this.persistence.persistCurrentState(this.persistenceHost())
-
-    this.reloadContentAfterEdit({ ...libraryBook, scope: 'library' }, reloadTarget)
+    const unpacked = libraryBook.editable ? (await db.books.switchContentMode(libraryBook.id, true)).book : undefined
+    this.reloadContentAfterEdit(unpacked ?? libraryBook, unpacked?.cfi ?? this.getCurrentDisplayTarget())
+    if (unpacked) {
+      this.applyBookUpdate(unpacked, unpacked)
+      this.persistence.initialize(unpacked)
+    }
     return true
   }
 

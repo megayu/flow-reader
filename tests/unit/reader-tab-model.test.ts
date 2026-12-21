@@ -31,9 +31,10 @@ test(testClosingBackgroundTabsPreservesTheSelectedTab.name, testClosingBackgroun
 test('importing matching content promotes only the external book with the same identity', async () => {
   const reader = new readerModel.Reader()
   const original = reader.addTab(createTestBook({ id: 'library', sourceHash: 'old' }))
-  const external = reader.addTab(createTestBook({ id: 'external', scope: 'external', sourceHash: 'new' }))
-  const replacement = createTestBook({ id: 'library', scope: 'library', sourceHash: 'new', sourceRevision: 2 })
+  const external = reader.addTab(createTestBook({ id: 'external', scope: 'external', editable: false }))
+  const replacement = createTestBook({ id: 'library', sourceRevision: 2 })
   const persist = vi.spyOn(db.books, 'persistState').mockResolvedValue(undefined)
+  const unpack = vi.spyOn(db.books, 'switchContentMode')
   try {
     const promoted = await reader.promoteExternalBooks([replacement])
     reader.refreshImportedBooks([replacement])
@@ -41,9 +42,18 @@ test('importing matching content promotes only the external book with the same i
     assert.equal(external.book.scope, 'external')
     assert.equal(promoted.size, 0)
 
-    await reader.promoteExternalBooks([{ ...external.book, scope: 'library' }])
-    assert.equal(external.book.scope, 'library')
+    const cfi = 'epubcfi(/6/4!/4/2)'
+    const spine = { index: 1, href: 'part.xhtml' }
+    const note = { cfi, spine, createdAt: 1, updatedAt: 1, color: 'red' as const, text: 'note' }
+    const book = createTestBook({ id: 'external', revision: 2, cfi, annotations: [note] })
+    unpack.mockResolvedValue({ book })
+    const imported = [createTestBook({ id: 'external' })]
+    await reader.promoteExternalBooks(imported)
+    reader.refreshImportedBooks(imported)
+    assert.deepEqual(external.book, book)
+    assert.equal(external.contentReloadTarget, cfi)
   } finally {
+    unpack.mockRestore()
     persist.mockRestore()
   }
 })

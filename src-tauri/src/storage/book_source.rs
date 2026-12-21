@@ -213,11 +213,11 @@ pub(super) fn switch_book_content_mode_impl(
         book: Some(book),
         ..Default::default()
     };
-    if editable == book.editable {
+    if editable == book.editable && (!editable || has_editable_package(storage, &book)) {
         return storage.compose_book(&book).map(complete);
     }
     if editable {
-        let enable = |repaired, locations: Option<model::SplitLocations>| {
+        let finish = |repaired, locations: Option<model::SplitLocations>, splits: Vec<Value>| {
             let mut writer = storage.writer()?;
             let mut files = Vec::new();
             let result = writer.commit(|library| {
@@ -226,6 +226,13 @@ pub(super) fn switch_book_content_mode_impl(
                     .iter_mut()
                     .find(|current| current.id == id && current.scope == BookScope::Library)
                     .ok_or_else(|| "Book not found".to_string())?;
+                if !splits.is_empty() {
+                    current.editable = false;
+                    return Ok(BookModeSwitchResult {
+                        splits,
+                        ..Default::default()
+                    });
+                }
                 let now = now_ms();
                 if repaired {
                     mark_book_content_updated_fields(current, now)?;
@@ -262,7 +269,7 @@ pub(super) fn switch_book_content_mode_impl(
         let result = if let Some(BookModeSwitchResolution::Split { state, .. }) = resolution {
             find_unpacked_opf_path(&unpacked)?;
             let result = match state {
-                Some(state) => enable(true, Some(state)),
+                Some(state) => finish(true, Some(state), Vec::new()),
                 None => Err("Invalid EPUB split result".into()),
             };
             if result.is_err() {
@@ -270,7 +277,7 @@ pub(super) fn switch_book_content_mode_impl(
             }
             result?
         } else if resolution.is_none() && find_unpacked_opf_path(&unpacked).is_ok() {
-            enable(false, None)?
+            finish(false, None, Vec::new())?
         } else {
             // A leftover copy has no confirmed locations. Plan from the archive on every retry.
             let protected = match resolution {
@@ -282,16 +289,7 @@ pub(super) fn switch_book_content_mode_impl(
                     storage,
                     &book,
                     |src, dir| epub_import::materialize_with_splits(src, dir, protected),
-                    |_, repaired, splits| {
-                        if splits.is_empty() {
-                            return enable(repaired, None);
-                        }
-                        // The engine must relocate existing positions before editing can be enabled.
-                        Ok(BookModeSwitchResult {
-                            splits,
-                            ..Default::default()
-                        })
-                    },
+                    |_, repaired, splits| finish(repaired, None, splits),
                 )
             })?
         };
