@@ -930,6 +930,7 @@ export class BookTab {
         location: loc,
         readingMetrics: this.readingMetrics,
         sectionCount: this.sections.length,
+        sectionPosition: this.sectionPosition(end.index),
         sectionAsPage: this.isScrolledDocument || result.layout.name === 'pre-paginated',
       })
     }
@@ -1417,10 +1418,15 @@ export class BookTab {
     return this.location?.start.href
   }
 
+  // Skipped resources leave gaps in CFI indices. Progress uses the retained section order.
+  private sectionPosition(index: number) {
+    return this.epub?.spine?.spineByIndex?.[index] ?? index
+  }
+
   sectionFromLocationPoint(point?: Pick<Location['start'], 'index' | 'href'>) {
     if (!point) return
 
-    const indexed = this.sections?.[point.index]
+    const indexed = this.sections?.[this.sectionPosition(point.index)]
     if (indexed && indexed.index === point.index) return indexed
 
     return (
@@ -1433,7 +1439,7 @@ export class BookTab {
   private visibleSectionsForLocation(result: EngineSnapshot) {
     const sections: ISection[] = []
     for (const index of result.visibleSectionIndexes) {
-      const section = this.sections?.[index]
+      const section = this.sections?.[this.sectionPosition(index)]
       const visible = section?.index === index ? section : this.sections?.find((item) => item.index === index)
       if (visible) {
         this.assignSectionNavItem(visible)

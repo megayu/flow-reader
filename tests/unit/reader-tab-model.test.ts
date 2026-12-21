@@ -104,6 +104,22 @@ test('a failed tab save keeps the new highlight available for a close retry', as
   }
 })
 
+test('fixed pages count retained sections while preserving the original CFI after a skipped resource', async () => {
+  const tab = new readerModel.Reader().addTab(createTestBook())
+  tab.sections = [0, 2, 3].map((index) => ({ index, href: `page-${index}.xhtml` }))
+  tab.epub = { spine: { spineByIndex: { 0: 0, 2: 1, 3: 2 } } }
+  const point = { index: 2, href: 'page-2.xhtml', cfi: 'epubcfi(/6/6!/4)', displayed: { page: 1, total: 1 } }
+  const snapshot = {
+    requestId: 1,
+    location: { start: point, end: point },
+    layout: { name: 'pre-paginated', divisor: 1 },
+    visibleSectionIndexes: [2],
+  }
+  await tab.commitReaderOperation({ requestId: 1, finished: Promise.resolve(snapshot) }, {})
+  assert.equal(tab.book.percentage, 2 / 3)
+  assert.equal(tab.book.cfi, point.cfi)
+})
+
 test('closing a tab preserves the last valid position when the display has no matching section', async () => {
   const reader = new readerModel.Reader()
   const tab = reader.addTab(createTestBook({ cfi: 'last-valid', percentage: 0.72 }))

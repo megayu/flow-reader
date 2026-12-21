@@ -31,27 +31,25 @@ function estimatePercentageFromSpine(location: Location['end'], sectionCount: nu
   return Math.max(0, Math.min(1, (sectionIndex + sectionProgress) / sectionCount))
 }
 
-function completedSectionPercentage(location: Location['end'], sectionCount: number) {
-  if (!sectionCount) return 0
-  return Math.max(0, Math.min(1, (location.index + 1) / sectionCount))
-}
-
 export function calculateReadingPercentage({
   location,
   readingMetrics,
   sectionCount = readingMetrics?.sections.length ?? 0,
+  sectionPosition,
   sectionAsPage = false,
 }: {
   location: Location
   readingMetrics?: ReadingMetrics
   sectionCount?: number
+  sectionPosition?: number
   sectionAsPage?: boolean
 }) {
   if (location.atEnd) return 1
 
   const end = location.end ?? location.start
   if (sectionAsPage) {
-    return completedSectionPercentage(end, sectionCount)
+    if (!sectionCount) return 0
+    return Math.max(0, Math.min(1, ((sectionPosition ?? end.index) + 1) / sectionCount))
   }
 
   if (location.atStart) return 0
