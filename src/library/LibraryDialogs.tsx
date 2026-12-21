@@ -11,6 +11,7 @@ import { useLibraryPins, useLibraryTags } from '../hooks/useLibrary'
 import { useLocale } from '../hooks/useLocale'
 import { useNotifyError } from '../hooks/useNotifyError'
 import { useTranslation } from '../hooks/useTranslation'
+import { reader } from '../models/reader'
 import { type BookRecord, db, type LibraryTagRecord } from '../storage'
 
 import { cleanLibraryTagName, orderLibraryTags, sameLibraryTagName, uniqueStringValues } from './filters'
@@ -313,13 +314,11 @@ export const EditBookDialog: React.FC<BookDialogProps> = ({ book, onClose }) => 
   const save = () => {
     if (!canSave) return
 
-    void db.books
-      .update(book.id, {
-        metadata: {
-          ...book.metadata,
-          title: cleanBookText(title),
-          creator: cleanBookText(creator),
-        },
+    void reader
+      .updateBookMetadata(book.id, {
+        ...book.metadata,
+        title: cleanBookText(title),
+        creator: cleanBookText(creator),
       })
       .then(() => onClose())
       .catch((error) => notifyError(error, 'book.edit_details'))

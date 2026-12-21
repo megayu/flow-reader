@@ -60,6 +60,25 @@ test('importing matching content promotes only the external book with the same i
   }
 })
 
+test('saving library metadata updates the open tab without losing its position or unsaved highlight', async () => {
+  const reader = proxy(new readerModel.Reader())
+  const book = createTestBook({ cfi: 'current-position' })
+  reader.addTab(book)
+  const tab = reader.focusedBookTab
+  const metadata = { ...book.metadata, title: 'Revised title', creator: 'New author' }
+  const cfi = 'epubcfi(/6/2!/4/2,/1:0,/1:4)'
+  const update = vi.spyOn(db.books, 'update').mockResolvedValue(undefined)
+  try {
+    await tab.putAnnotation(cfi, 'yellow', 'text', undefined, { href: 'one.xhtml', index: 0 })
+    await reader.updateBookMetadata(book.id, metadata)
+    assert.deepEqual(tab.book.metadata, metadata)
+    assert.equal(tab.book.cfi, 'current-position')
+    assert.equal(tab.book.annotations[0]?.cfi, cfi)
+  } finally {
+    update.mockRestore()
+  }
+})
+
 test('a failed tab save keeps the new highlight available for a close retry', async () => {
   const reader = proxy(new readerModel.Reader())
   const book = createTestBook()

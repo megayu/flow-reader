@@ -2404,6 +2404,17 @@ export class Reader {
     if (patched || shifted) await tab.checkpointContentEdit().catch(console.error)
   }
 
+  async updateBookMetadata(id: string, metadata: BookRecord['metadata']) {
+    await db.books.update(id, { metadata })
+    const tab = this.findBookTab(id)?.tab
+    if (!tab) return
+    tab.book = { ...tab.book, metadata }
+    // A background tab may still be waiting to apply an imported revision.
+    const runtime = getFrameRuntimeIdentity(tab)
+    const pending = pendingImportedBooksByRuntime.get(runtime)
+    if (pending) pendingImportedBooksByRuntime.set(runtime, { ...pending, metadata })
+  }
+
   refreshImportedBooks(books: BookRecord[]) {
     const booksById = new Map(books.map((book) => [book.id, book]))
     const openBookIds = new Set<string>()
