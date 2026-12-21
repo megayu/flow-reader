@@ -2141,6 +2141,40 @@ fn importing_open_external_epub_promotes_metadata_and_state_in_place() {
 }
 
 #[test]
+fn first_unpack_preserves_positions_of_a_closed_external_epub() {
+    let root = temp_root("flow-reader-closed-external-split");
+    let source = root.join("external.epub");
+    let package = super::epub_import::tests::split_test_root("closed-external");
+    super::epub_import::tests::write_split_fixture(&package, 3);
+    fs::write(package.join("mimetype"), "application/epub+zip").unwrap();
+    write_epub_from_unpacked_dir(&package, &source, None).unwrap();
+    fs::remove_dir_all(package).unwrap();
+
+    let storage = test_storage_with_books(&root, Vec::new());
+    let external = open_external_epub_path_impl(&storage, &source).unwrap();
+    let state = BookState {
+        cfi: Some("epubcfi(/4/2!/4/14/1:3)".into()),
+        annotations: vec![json!({
+            "cfi": "epubcfi(/4/2!/4/14,/1:0,/1:7)",
+            "spine": {"index": 0, "href": "Text/part0000.xhtml"}
+        })],
+        ..Default::default()
+    };
+    storage.write_book_state(&external.id, &state).unwrap();
+    cleanup_external_book_heavy_files(&storage, &external.id).unwrap();
+    storage.inner.state.lock().unwrap().settings["defaultEpubMode"] = json!("unpacked");
+    let imported = import_single_epub_for_test(&storage, &source).unwrap();
+    let book = storage.library_book(&imported.id).unwrap();
+    let reader = get_book_reader_source_impl(&storage, &TaskService::default(), &book).unwrap();
+    let saved = storage.read_book_state(&book.id).unwrap();
+    assert_eq!(saved.cfi, state.cfi);
+    assert_eq!(saved.annotations, state.annotations);
+    let section = Path::new(&reader.path).parent().unwrap().join("Text/part0000.xhtml");
+    assert!(fs::read_to_string(section).unwrap().contains("Section 2"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn importing_persisted_external_epub_promotes_disk_metadata_and_state() {
     let root = temp_root("flow-reader-external-promote-disk-test");
     let source = root.join("promote-disk.epub");

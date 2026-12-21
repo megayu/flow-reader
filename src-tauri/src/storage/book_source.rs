@@ -77,7 +77,24 @@ pub(super) fn ensure_book_package_path(
 ) -> Result<PathBuf, String> {
     match book.source_format {
         BookSourceFormat::Epub => ensure_book_package_path_with(storage, tasks, book, |storage, book| {
-            publish_unpacked_book_package_with(storage, book, materialize_epub_package)
+            // A closed external book can enter the library with positions from the archive.
+            // Only an explicit mode switch can remap them after changing the spine.
+            let state = storage.read_book_state(&book.id)?;
+            let has_positions = book.cfi.is_some()
+                || state.cfi.is_some()
+                || !state.annotations.is_empty()
+                || state
+                    .configuration
+                    .as_ref()
+                    .and_then(|config| config.get("spread"))
+                    .is_some_and(|spread| !spread.is_null());
+            if has_positions {
+                publish_unpacked_book_package_with(storage, book, |source, dir| {
+                    epub_import::materialize_with_splits(source, dir, None).map(|(changed, _)| changed)
+                })
+            } else {
+                publish_unpacked_book_package_with(storage, book, materialize_epub_package)
+            }
         }),
         BookSourceFormat::Txt => {
             ensure_book_package_path_with(storage, tasks, book, materialize_library_text_publication)

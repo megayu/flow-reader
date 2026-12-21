@@ -163,7 +163,10 @@ pub(super) fn normalize_with_splits(
         .map(|item| (item.id.as_str(), item))
         .collect::<HashMap<_, _>>();
 
-    let used_ids = manifest.iter().map(|item| item.id.clone()).collect::<HashSet<_>>();
+    let mut used_ids = manifest
+        .iter()
+        .map(|item| (item.id.clone(), 0))
+        .collect::<HashMap<_, _>>();
     let report_splits = !protected.is_empty();
     let mut split_sections = Vec::new();
 
@@ -201,7 +204,7 @@ pub(super) fn normalize_with_splits(
             protected.remove(&index).unwrap_or_default(),
             section_refs,
             &opf_parent,
-            &used_ids,
+            &mut used_ids,
         ) {
             if report_splits {
                 splits.push(serde_json::json!({
@@ -218,34 +221,43 @@ pub(super) fn normalize_with_splits(
         return Ok(changed);
     }
 
+    let targets = split_link_targets(&split_sections);
     let updated_opf = replace_split_opf_items(&opf_doc, &split_sections)?;
-    let updated_opf = rewrite_current_package_link_values(&updated_opf, &opf_parent, &split_sections);
+    let updated_opf = rewrite_split_links(&updated_opf, &opf_parent, &targets, None);
     roxmltree::Document::parse(&updated_opf).map_err(|error| format!("Invalid split EPUB package: {error}"))?;
 
-    let targets = split_link_targets(&split_sections);
-    rewrite_current_package_html_links(unpacked_dir, &split_sections)?;
+    rewrite_current_package_html_links(unpacked_dir, &targets)?;
     if let Some((nav_path, nav_xml, nav_parent, _)) = nav_context {
-        let updated_nav = rewrite_split_links(&nav_xml, &nav_parent, &targets);
+        let updated_nav = rewrite_split_links(&nav_xml, &nav_parent, &targets, None);
         fs::write(nav_path, updated_nav.as_bytes()).map_err(|error| error.to_string())?;
     }
     if let Some((ncx_file_path, ncx_xml, ncx_parent)) = ncx_context {
-        let updated_ncx = rewrite_split_links(&ncx_xml, &ncx_parent, &targets);
+        let updated_ncx = rewrite_split_links(&ncx_xml, &ncx_parent, &targets, None);
         fs::write(ncx_file_path, updated_ncx.as_bytes()).map_err(|error| error.to_string())?;
     }
-    fs::write(&opf_path, updated_opf).map_err(|error| error.to_string())?;
+    fs::write(&opf_path, updated_opf.as_bytes()).map_err(|error| error.to_string())?;
 
+    let manifest_paths = manifest
+        .iter()
+        .map(|item| percent_decode_zip_path(&normalize_zip_path(join_zip_path(&opf_parent, &item.href))))
+        .collect::<HashSet<_>>();
     for split in &split_sections {
+        let parent = parent_zip_path(&split.original_abs_path);
+        let alias = relative_zip_path(&opf_parent, &split.original_abs_path);
+        // Some chapters link to themselves relative to the OPF. Never shadow a real sibling.
+        let alias_path = percent_decode_zip_path(&normalize_zip_path(join_zip_path(parent, &alias)));
+        let alias = (!manifest_paths.contains(&alias_path)).then_some(alias.as_str());
         for item in &split.split_items {
             let path = unpacked_resource_path(unpacked_dir, &item.abs_path);
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
-            // Only now are the destinations in other split chapters known.
-            let content = if split_sections.len() > 1 {
-                rewrite_split_links(&item.content, parent_zip_path(&item.abs_path), &targets)
-            } else {
-                Cow::Borrowed(item.content.as_str())
+            let origin = SplitOrigin {
+                original: &split.original_abs_path,
+                output: &item.abs_path,
+                opf_alias: alias,
             };
+            let content = rewrite_split_links(&item.content, parent, &targets, Some(origin));
             fs::write(path, content.as_bytes()).map_err(|error| error.to_string())?;
         }
         let original = unpacked_resource_path(unpacked_dir, &split.original_abs_path);
@@ -752,7 +764,7 @@ pub(super) fn plan_split_section(
     mut protected: Vec<(Vec<usize>, Vec<usize>)>,
     section_refs: &[NavigationReference],
     opf_parent: &str,
-    used_ids: &HashSet<String>,
+    used_ids: &mut HashMap<String, usize>,
 ) -> Option<SplitSection> {
     // Text siblings have their own CFI numbering. Keep their parent intact, including
     // all descendants up to the next sibling. An empty path protects the whole body.
@@ -865,8 +877,6 @@ pub(super) fn plan_split_section(
         all_link_targets.push((fragment.clone(), split.abs_path.clone()));
     }
 
-    rewrite_split_item_links(&mut split_items, section_abs_path, opf_parent, &all_link_targets);
-
     Some(SplitSection {
         original_id: item.id.clone(),
         original_abs_path: section_abs_path.to_string(),
@@ -875,57 +885,16 @@ pub(super) fn plan_split_section(
     })
 }
 
-pub(super) fn rewrite_split_item_links(
-    split_items: &mut [SplitItem],
-    section_abs_path: &str,
-    opf_parent: &str,
-    link_targets: &[(String, String)],
-) {
-    let section_file_name = section_abs_path
-        .rsplit_once('/')
-        .map(|(_, name)| name)
-        .unwrap_or(section_abs_path);
-
-    let original_opf_relative = relative_zip_path(opf_parent, section_abs_path);
-    let mut cached_parent = None;
-    let mut replacements = HashMap::new();
-    for item in split_items {
-        let item_parent = parent_zip_path(&item.abs_path);
-        if cached_parent.as_deref() != Some(item_parent) {
-            replacements.clear();
-            let original_relative = relative_zip_path(item_parent, section_abs_path);
-            for (fragment, target_abs_path) in link_targets {
-                let target = format!("{}#{}", relative_zip_path(item_parent, target_abs_path), fragment);
-                for key in [
-                    format!("{original_relative}#{fragment}"),
-                    format!("{original_opf_relative}#{fragment}"),
-                    format!("{section_file_name}#{fragment}"),
-                    format!("./{section_file_name}#{fragment}"),
-                    format!("#{fragment}"),
-                ] {
-                    replacements.insert(key, (target.clone(), target_abs_path.as_str()));
-                }
-            }
-            cached_parent = Some(item_parent.to_string());
-        }
-
-        // The source anchor map has unique fragments. Keep same-file hash links local.
-        item.content = replace_quoted_values_with(&item.content, |value| {
-            replacements.get(value).and_then(|(target, target_path)| {
-                (!(value.starts_with('#') && *target_path == item.abs_path)).then_some(target.as_str())
-            })
-        });
-    }
-}
+// Ignore markup inside comments and CDATA when counting siblings and finding links.
+static TAG_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<(?:[^<>"']|"[^"]*"|'[^']*')+>"#).expect("valid tag regex")
+});
 
 pub(super) fn collect_anchor_split_points(
     xhtml: &str,
     body_start: usize,
     body_end: usize,
 ) -> Option<HashMap<String, AnchorSplitPoint>> {
-    // Markup inside comments and CDATA must not count as element siblings.
-    static TAG_REGEX: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?is)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[^>]+>"#).expect("valid tag regex"));
     static ANCHOR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?is)(?:\bid\s*=\s*["']([^"']+)["']|\bname\s*=\s*["']([^"']+)["'])"#).expect("valid anchor regex")
     });
@@ -1087,7 +1056,7 @@ pub(super) fn collect_anchor_starts(xhtml: &str, body_start: usize, body_end: us
     Some(anchors)
 }
 
-pub(super) fn unique_split_id(original_id: &str, index: usize, used_ids: &HashSet<String>) -> String {
+fn unique_split_id(original_id: &str, index: usize, used_ids: &mut HashMap<String, usize>) -> String {
     let base = original_id
         .chars()
         .map(|character| {
@@ -1098,12 +1067,15 @@ pub(super) fn unique_split_id(original_id: &str, index: usize, used_ids: &HashSe
             }
         })
         .collect::<String>();
-    let mut id = format!("{base}_flow_split_{index:04}");
-    let mut suffix = 1usize;
-    while used_ids.contains(&id) {
-        id = format!("{base}_flow_split_{index:04}_{suffix}");
-        suffix += 1;
+    let stem = format!("{base}_flow_split_{index:04}");
+    let mut id = stem.clone();
+    // Many distinct Unicode IDs can normalize to the same stem. Resume at its last suffix.
+    while used_ids.contains_key(&id) {
+        let suffix = used_ids.entry(stem.clone()).or_default();
+        *suffix += 1;
+        id = format!("{stem}_{suffix}");
     }
+    used_ids.insert(id.clone(), 0);
     id
 }
 
@@ -1239,100 +1211,26 @@ pub(super) fn escape_xml_attr_local(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-pub(super) fn replace_quoted_values_by_lookup(text: &str, replacements: &HashMap<String, String>) -> String {
-    if replacements.is_empty() {
-        return text.to_string();
-    }
-
-    replace_quoted_values_with(text, |value| replacements.get(value).map(String::as_str))
-}
-
-fn replace_quoted_values_with<'a>(text: &str, mut lookup: impl FnMut(&str) -> Option<&'a str>) -> String {
-    let bytes = text.as_bytes();
-    let mut cursor = 0usize;
-    let mut last_written = 0usize;
-    let mut updated = String::new();
-
-    while cursor < bytes.len() {
-        let quote = bytes[cursor];
-        if quote != b'"' && quote != b'\'' {
-            cursor += 1;
-            continue;
-        }
-
-        let value_start = cursor + 1;
-        let mut value_end = value_start;
-        while value_end < bytes.len() && bytes[value_end] != quote {
-            value_end += 1;
-        }
-        if value_end >= bytes.len() {
-            break;
-        }
-
-        let value = &text[value_start..value_end];
-        if let Some(replacement) = lookup(value) {
-            updated.push_str(&text[last_written..value_start]);
-            updated.push_str(replacement);
-            last_written = value_end;
-        }
-
-        cursor = value_end + 1;
-    }
-
-    if updated.is_empty() {
-        return text.to_string();
-    }
-
-    updated.push_str(&text[last_written..]);
-    updated
-}
-
-pub(super) fn rewrite_current_package_html_links(
-    unpacked_dir: &Path,
-    split_sections: &[SplitSection],
-) -> Result<(), String> {
-    let removed_paths = split_sections
-        .iter()
-        .map(|split| split.original_abs_path.clone())
-        .collect::<HashSet<_>>();
-    let mut cached_parent = None;
-    let mut replacements = HashMap::new();
-
+fn rewrite_current_package_html_links(unpacked_dir: &Path, targets: &HashMap<String, &str>) -> Result<(), String> {
     for path in collect_unpacked_html_files(unpacked_dir)? {
         let relative = path
             .strip_prefix(unpacked_dir)
             .map_err(|error| error.to_string())?
             .to_string_lossy()
             .replace('\\', "/");
-        if removed_paths.contains(&relative) {
+        if targets.contains_key(&percent_decode_zip_path(&relative)) {
             continue;
         }
 
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
         };
-        let parent = parent_zip_path(&relative);
-        if cached_parent.as_deref() != Some(parent) {
-            populate_current_package_link_replacements(parent, split_sections, &mut replacements);
-            cached_parent = Some(parent.to_string());
-        }
-        let updated = replace_quoted_values_by_lookup(&text, &replacements);
-        if updated != text {
+        if let Cow::Owned(updated) = rewrite_split_links(&text, parent_zip_path(&relative), targets, None) {
             fs::write(path, updated).map_err(|error| error.to_string())?;
         }
     }
 
     Ok(())
-}
-
-pub(super) fn rewrite_current_package_link_values(
-    text: &str,
-    current_parent: &str,
-    split_sections: &[SplitSection],
-) -> String {
-    let mut replacements = HashMap::new();
-    populate_current_package_link_replacements(current_parent, split_sections, &mut replacements);
-    replace_quoted_values_by_lookup(text, &replacements)
 }
 
 fn split_link_targets(splits: &[SplitSection]) -> HashMap<String, &str> {
@@ -1349,20 +1247,49 @@ fn split_link_targets(splits: &[SplitSection]) -> HashMap<String, &str> {
     targets
 }
 
-fn rewrite_split_links<'a>(text: &'a str, parent: &str, targets: &HashMap<String, &str>) -> Cow<'a, str> {
+pub(super) struct SplitOrigin<'a> {
+    pub(super) original: &'a str,
+    pub(super) output: &'a str,
+    pub(super) opf_alias: Option<&'a str>,
+}
+
+fn split_link_values(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    // Consume other quoted attributes whole so examples inside them remain untouched.
     static LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?is)\s(?:xlink:)?(?:href|src)\s*=\s*['"]([^'"]+)['"]"#).expect("valid split link regex")
+        Regex::new(r#"(?is)\s(?:xlink:)?(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)')|"[^"]*"|'[^']*'"#)
+            .expect("valid split link regex")
     });
+    TAG_REGEX
+        .find_iter(text)
+        .filter(|tag| tag.as_str().contains('=') && !is_ignored_split_tag(tag.as_str()))
+        .flat_map(|tag| {
+            LINK_REGEX.captures_iter(tag.as_str()).filter_map(move |capture| {
+                let value = capture.get(1).or_else(|| capture.get(2))?;
+                Some((tag.start() + value.start(), value.as_str()))
+            })
+        })
+}
+
+pub(super) fn rewrite_split_links<'a>(
+    text: &'a str,
+    parent: &str,
+    targets: &HashMap<String, &str>,
+    origin: Option<SplitOrigin<'_>>,
+) -> Cow<'a, str> {
     let mut updated = String::new();
     let mut cursor = 0;
-    for capture in LINK_REGEX.captures_iter(text) {
-        let value = capture.get(1).unwrap();
-        let (path, fragment) = split_href_fragment(value.as_str());
-        if path.is_empty() || path.starts_with("//") || is_absolute_url(&path) {
+    for (start, value) in split_link_values(text) {
+        let (path, fragment) = split_href_fragment(value);
+        if path.starts_with("//") || is_absolute_url(&path) {
             continue;
         }
-        // Resolve from the linking file. Different directories may contain the same filename.
-        let mut key = percent_decode_zip_path(&normalize_zip_path(join_zip_path(parent, &path)));
+        let mut key = match &origin {
+            Some(source) if path.is_empty() || source.opf_alias == Some(path.as_str()) => {
+                percent_decode_zip_path(source.original)
+            }
+            _ if path.is_empty() => continue,
+            _ => percent_decode_zip_path(&normalize_zip_path(join_zip_path(parent, &path))),
+        };
         if !fragment.is_empty() {
             key.push('#');
             key.push_str(&percent_decode_path(&fragment));
@@ -1370,46 +1297,19 @@ fn rewrite_split_links<'a>(text: &'a str, parent: &str, targets: &HashMap<String
         let Some(target) = targets.get(&key) else {
             continue;
         };
-        updated.push_str(&text[cursor..value.start()]);
+        if path.is_empty() && origin.as_ref().is_some_and(|source| source.output == *target) {
+            continue;
+        }
+        updated.push_str(&text[cursor..start]);
         updated.push_str(&escape_xml_attr_local(&relative_zip_path(parent, target)));
         // Only replace the path, preserving the author's fragment encoding.
-        cursor = value.start() + path.len();
+        cursor = start + path.len();
     }
     if cursor == 0 {
         return Cow::Borrowed(text);
     }
     updated.push_str(&text[cursor..]);
     Cow::Owned(updated)
-}
-
-fn populate_current_package_link_replacements(
-    current_parent: &str,
-    split_sections: &[SplitSection],
-    replacements: &mut HashMap<String, String>,
-) {
-    replacements.clear();
-    for split in split_sections {
-        let original_relative = relative_zip_path(current_parent, &split.original_abs_path);
-        let section_file_name = split
-            .original_abs_path
-            .rsplit_once('/')
-            .map(|(_, name)| name)
-            .unwrap_or(split.original_abs_path.as_str());
-
-        if let Some(first_split) = split.split_items.first() {
-            let target = relative_zip_path(current_parent, &first_split.abs_path);
-            replacements.insert(original_relative.clone(), target.clone());
-            replacements.insert(section_file_name.to_string(), target.clone());
-            replacements.insert(format!("./{section_file_name}"), target);
-        }
-
-        for (fragment, target_abs_path) in &split.link_targets {
-            let target = format!("{}#{}", relative_zip_path(current_parent, target_abs_path), fragment);
-            replacements.insert(format!("{original_relative}#{fragment}"), target.clone());
-            replacements.insert(format!("{section_file_name}#{fragment}"), target.clone());
-            replacements.insert(format!("./{section_file_name}#{fragment}"), target);
-        }
-    }
 }
 
 pub(super) fn collect_unpacked_html_files(root: &Path) -> Result<Vec<PathBuf>, String> {

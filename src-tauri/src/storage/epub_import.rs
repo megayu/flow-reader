@@ -387,9 +387,9 @@ pub(super) mod tests {
             base.join("content.opf"),
             r#"<package><manifest>
             <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
-            <item id="main" href="Text/part.xhtml" media-type="application/xhtml+xml"/>
-            <item id="notes" href="Notes/part.xhtml" media-type="application/xhtml+xml"/>
-            </manifest><spine toc="ncx"><itemref idref="main"/><itemref idref="notes"/></spine></package>"#,
+            <item id="章一" href="Text/part.xhtml" media-type="application/xhtml+xml"/>
+            <item id="章二" href="Notes/part.xhtml" media-type="application/xhtml+xml"/>
+            </manifest><spine toc="ncx"><itemref idref="章一"/><itemref idref="章二"/></spine></package>"#,
         )
         .unwrap();
         let mut nav = String::from("<ncx><navMap>");
@@ -415,6 +415,10 @@ pub(super) mod tests {
         let notes = fs::read_to_string(base.join("Notes/part-flow-split-0002.xhtml")).unwrap();
         assert!(main.contains(r#"href="../Notes/part-flow-split-0002.xhtml#%6Eote""#));
         assert!(notes.contains(r#"href="../Text/part-flow-split-0002.xhtml#ref""#));
+        let opf = fs::read_to_string(base.join("content.opf")).unwrap();
+        let doc = roxmltree::Document::parse(&opf).unwrap();
+        let spine = opf_spine_items(&doc);
+        assert_eq!(spine.iter().map(|item| &item.idref).collect::<HashSet<_>>().len(), 4);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -509,15 +513,23 @@ pub(super) mod tests {
     fn normalize_splits_rewrites_existing_nav_and_guide_links() {
         let root = split_test_root("split-nav-links");
         write_split_fixture(&root, 3);
+        let sibling = root.join("OEBPS/part0000.xhtml");
+        fs::write(
+            &sibling,
+            r#"<html><body><a href="part0000.xhtml">Self</a><a href="./Text/part0000.xhtml#nav_point_1">Two</a></body></html>"#,
+        )
+        .unwrap();
         fs::write(
             root.join("OEBPS/content.opf"),
             r#"<package>
   <manifest>
     <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
     <item id="nav" href="Text/nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="sibling" href="part0000.xhtml" media-type="application/xhtml+xml"/>
     <item id="part" href="Text/part0000.xhtml" media-type="application/xhtml+xml"/>
   </manifest>
   <spine toc="ncx">
+    <itemref idref="sibling"/>
     <itemref idref="part"/>
   </spine>
   <guide>
@@ -558,6 +570,10 @@ pub(super) mod tests {
 
         let opf = fs::read_to_string(root.join("OEBPS/content.opf")).unwrap();
         assert!(opf.contains(r#"href="Text/part0000-flow-split-0001.xhtml#book_toc""#));
+        assert!(opf.contains(r#"id="sibling" href="part0000.xhtml""#));
+        let sibling = fs::read_to_string(sibling).unwrap();
+        assert!(sibling.contains(r#"href="part0000.xhtml""#));
+        assert!(sibling.contains(r#"href="Text/part0000-flow-split-0002.xhtml#nav_point_1""#));
 
         fs::remove_dir_all(root).unwrap();
     }
@@ -826,26 +842,27 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn replace_quoted_values_by_lookup_scans_text_once() {
-        let replacements = HashMap::from([
-            (
-                "part0000.xhtml#nav_point_2".to_string(),
-                "part0000-flow-split-0003.xhtml#nav_point_2".to_string(),
-            ),
-            (
-                "#nav_point_7".to_string(),
-                "part0000-flow-split-0008.xhtml#nav_point_7".to_string(),
-            ),
+    fn split_rewrites_only_links_to_moved_anchors() {
+        let targets = HashMap::from([
+            ("part0000.xhtml#nav_point_2".into(), "part0000-flow-split-0003.xhtml"),
+            ("part0000.xhtml#nav_point_7".into(), "part0000-flow-split-0008.xhtml"),
         ]);
-
-        let updated = replace_quoted_values_by_lookup(
-            r#"<a href="part0000.xhtml#nav_point_2">two</a><a href='#nav_point_7'>seven</a><span title="keep">x</span>"#,
-            &replacements,
+        let updated = rewrite_split_links(
+            r#"<a href="part0000.xhtml#nav_point_2">two</a><a href='#nav_point_7'>seven</a>
+<span title="part0000.xhtml#nav_point_2">Example href='#nav_point_7'</span>"#,
+            "",
+            &targets,
+            Some(SplitOrigin {
+                original: "part0000.xhtml",
+                output: "part0000-flow-split-0001.xhtml",
+                opf_alias: None,
+            }),
         );
 
         assert_eq!(
             updated,
-            r#"<a href="part0000-flow-split-0003.xhtml#nav_point_2">two</a><a href='part0000-flow-split-0008.xhtml#nav_point_7'>seven</a><span title="keep">x</span>"#
+            r#"<a href="part0000-flow-split-0003.xhtml#nav_point_2">two</a><a href='part0000-flow-split-0008.xhtml#nav_point_7'>seven</a>
+<span title="part0000.xhtml#nav_point_2">Example href='#nav_point_7'</span>"#
         );
     }
 
