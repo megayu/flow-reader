@@ -535,6 +535,8 @@ fn visit_derived_spine_documents(
         let Some(item) = itemref.attribute("idref").and_then(|idref| manifest.get(idref)) else {
             continue;
         };
+        // Product tradeoff: derived data uses only the declared spine resource.
+        // A fallback document can be readable but absent from search, images and word counts.
         if !is_text_document_media_type(&item.media_type) {
             continue;
         }
@@ -1628,6 +1630,9 @@ impl AppStorage {
             return Ok(());
         };
         state.last_accessed = Instant::now();
+        // Product tradeoff: incremental edits assume one spine entry per resource.
+        // Only the first matching search and image entries are refreshed. Other
+        // occurrences of the same XHTML can stay stale until the caches are rebuilt.
         if let Some(cache) = state.search.as_mut()
             && search_text_cache_matches_book(cache, previous_book)
             && let Some((text, title)) = search_data

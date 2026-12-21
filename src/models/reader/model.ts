@@ -1150,6 +1150,8 @@ export class BookTab {
   }
 
   toggleResult(id: string) {
+    // Search groups share an href ID when a document appears more than once.
+    // Only the first matching group is toggled.
     const item = this.results?.find((result) => result.id === id)
     if (item) item.expanded = !item.expanded
   }
