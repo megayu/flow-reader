@@ -331,9 +331,11 @@ impl DictionaryRegistryStore {
             record.name = name.to_string();
         }
         record.updated_at = unix_time_ms();
-        let result = record.clone();
+        let mut result = record.clone();
         persist_registry(&self.registry_path, &next)?;
         *state = next;
+        drop(state);
+        refresh_source_status(&mut result);
         Ok(result)
     }
 
@@ -835,7 +837,9 @@ mod tests {
         let ifo = write_stardict(&sources, "fixture");
         let store = DictionaryRegistryStore::open(&root).unwrap();
         let record = store.register(&ifo).unwrap();
+        drop(store);
 
+        let store = DictionaryRegistryStore::open(&root).unwrap();
         let renamed = store
             .update(
                 &record.id,
@@ -847,6 +851,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(renamed.name, "Reader Lexicon");
+        assert_eq!(renamed.source_status, DictionarySourceStatus::Available);
         drop(store);
         assert_eq!(
             DictionaryRegistryStore::open(&root).unwrap().list().unwrap()[0].name,
