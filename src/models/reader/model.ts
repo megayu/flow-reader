@@ -425,9 +425,7 @@ export class BookTab {
       const resolvedSection = preferredSection ?? this.sectionForDisplayTarget(resolvedTarget)
       const session = this.rendition.session
       const spread =
-        restoredSpread && session.supportsSpreadNavigation()
-          ? hydrateReflowableSpread(restoredSpread, this.sections, this.layoutStyleSignature)
-          : undefined
+        restoredSpread && session.supportsSpreadNavigation() ? this.restoreLayoutSpread(restoredSpread) : undefined
       // Two spreads can share the target page without showing the same pair.
       if (!spread && this.targetIsInCurrentLocation(anchorCfi ?? resolvedTarget, resolvedSection)) {
         // A spread's CFI bounds can encompass anchors on a different rendered page.
@@ -935,15 +933,19 @@ export class BookTab {
 
     // The session already published this view. Its matching snapshot owns the header and progress.
     if (locationIntent.userNavigation) this.preferredSectionIndex = locationIntent.preferredSectionIndex
-    const currentSpreadState = snapshotReflowableSpread(result.spread, style)
+    const layoutKey = locationIntent.layoutKey ?? this.layoutAnchorKey()
+    const currentSpreadState = snapshotReflowableSpread(result.spread, layoutKey)
     this.currentLocation = loc
     this.observeRecentReadingLocation(loc, locationIntent)
     this.currentSpreadState = currentSpreadState
     if (locationIntent.updateAnchor) {
       this.spreadAnchorsByLayout.clear()
-      this.runtimeSpreadAnchor = currentSpreadState
+      // A section end follows the last page across resizes, unlike fixed page indexes.
+      this.runtimeSpreadAnchor = currentSpreadState?.endsAtSectionEnd
+        ? { ...currentSpreadState, layoutStyleSignature: style }
+        : undefined
     }
-    this.rememberCurrentLayoutSpread(locationIntent.layoutKey, {
+    this.rememberCurrentLayoutSpread(layoutKey, {
       replace: locationIntent.updateAnchor,
       spread: currentSpreadState,
     })
@@ -1868,11 +1870,14 @@ export class BookTab {
     }
   }
 
-  storedSpreadForLayout(width: number, height: number) {
-    const key = this.layoutAnchorKey(width, height)
+  restoreLayoutSpread(spread?: ReadingSpreadRecord) {
+    if (spread?.layoutStyleSignature) return hydrateReflowableSpread(spread, this.sections, this.layoutAnchorKey())
+  }
+
+  storedSpreadForLayout(key?: string) {
     if (!key) return
 
-    return hydrateReflowableSpread(this.spreadAnchorsByLayout.get(key), this.sections, this.layoutStyleSignature)
+    return hydrateReflowableSpread(this.spreadAnchorsByLayout.get(key), this.sections, key)
   }
 
   relayoutCurrentView(target?: string) {

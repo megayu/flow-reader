@@ -411,7 +411,7 @@ async function testReturnHistoryKeepsTheOriginAndRestoresItsExactSpread() {
     version: 1,
     anchor: 'right',
     exact: true,
-    layoutStyleSignature: 'test-layout',
+    layoutStyleSignature: tab.layoutAnchorKey(1200, 800),
     sectionIndex: section.index,
     pageIndex: index * 2 + 1,
     left: { sectionIndex: section.index, pageIndex: index * 2 },
@@ -435,7 +435,9 @@ async function testReturnHistoryKeepsTheOriginAndRestoresItsExactSpread() {
   )
 
   let visiblePages: number[] = []
+  let height = 800
   const session = {
+    viewportSize: () => ({ width: 1200, height }),
     supportsSpreadNavigation: () => true,
     restoreSpread: (restored: { left?: { pageIndex: number }; right?: { pageIndex: number } }) => ({
       requestId: 1,
@@ -448,6 +450,7 @@ async function testReturnHistoryKeepsTheOriginAndRestoresItsExactSpread() {
   }
   tab.epub = { spine: { get: () => section } }
   tab.rendition = {
+    settings: {},
     epubcfi: {
       compare: (left: string, right: string) => left.localeCompare(right, undefined, { numeric: true }),
     },
@@ -469,6 +472,12 @@ async function testReturnHistoryKeepsTheOriginAndRestoresItsExactSpread() {
   assert.strictEqual(tab.returnToFirstLocation(), true)
   await tab.waitForPendingNavigation()
   assert.deepStrictEqual(visiblePages, [1, 2])
+
+  tab.showPrevLocation(startCfi(0), spread(0))
+  height = 600
+  tab.returnToPreviousLocation()
+  await tab.waitForPendingNavigation()
+  assert.deepStrictEqual(visiblePages, [3, 4])
 }
 
 for (const run of [

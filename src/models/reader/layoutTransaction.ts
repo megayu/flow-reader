@@ -79,10 +79,8 @@ export class BookLayoutTransactionController {
       // Typography changes and explicit targets must resolve their own pages.
       const spread = relayout
         ? undefined
-        : (tab.storedSpreadForLayout(width, height) ??
-          (tab.runtimeSpreadAnchor?.endsAtSectionEnd
-            ? hydrateReflowableSpread(tab.runtimeSpreadAnchor, tab.sections, tab.layoutStyleSignature)
-            : undefined))
+        : (tab.storedSpreadForLayout(layoutKey) ??
+          hydrateReflowableSpread(tab.runtimeSpreadAnchor, tab.sections, tab.layoutStyleSignature))
       await tab.commitReaderOperation(session.resize(width, height, target, spread), {
         layoutKey,
         updateAnchor: false,
@@ -102,9 +100,7 @@ export class BookLayoutTransactionController {
     tab.contentReloadTarget = undefined
     const session = tab.rendition?.session
     const spread =
-      deepLinkTarget || contentReloadTarget
-        ? undefined
-        : hydrateReflowableSpread(tab.book.configuration?.spread, tab.sections, tab.layoutStyleSignature)
+      deepLinkTarget || contentReloadTarget ? undefined : tab.restoreLayoutSpread(tab.book.configuration?.spread)
 
     if (spread && session?.supportsSpreadNavigation()) {
       await tab.commitReaderOperation(session.restoreSpread(spread), { updateAnchor: true })
