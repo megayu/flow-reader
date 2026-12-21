@@ -25,6 +25,50 @@ function createContents(markup = '') {
   }
 }
 
+function assertVerticalPages(doc: Document, stride: number) {
+  const win = doc.defaultView!
+  const style = win.getComputedStyle(doc.body)
+  const wraps =
+    win.CSS.supports('column-height', '1px') && win.CSS.supports('column-wrap', 'wrap')
+  if (wraps) {
+    assert.equal(style.width, '1000px')
+    assert.equal(style.columnWidth, '580px')
+    assert.equal(style.getPropertyValue('column-height'), `${stride - 40}px`)
+    assert.equal(style.columnCount, '1')
+    assert.equal(style.getPropertyValue('column-wrap'), 'wrap')
+    assert.equal(style.columnGap, '0px')
+    assert.equal(style.rowGap, '40px')
+  } else {
+    assert.equal(style.getPropertyValue('-webkit-column-axis'), 'horizontal')
+    assert.equal(style.width, `${stride}px`)
+    assert.equal(style.columnGap, '40px')
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+    assert.equal(doc.body.clientWidth - padding, stride - 40)
+  }
+
+  // Vertical pages advance leftward from the same right edge, whether the
+  // pagination root spans the full spread or just one page.
+  const right = doc.body.getBoundingClientRect().right
+  const seam = right - stride
+  const range = doc.createRange()
+  range.selectNodeContents(doc.querySelector('p')!.firstChild!)
+  const rects = Array.from(range.getClientRects())
+  assert.ok(
+    rects[0]!.left >= seam + 20 && rects[0]!.right <= right - 20,
+    'text starts on the right page',
+  )
+  assert.ok(
+    rects.some((rect) => rect.left >= seam - stride + 20 && rect.right <= seam - 20),
+    'text continues on the next page to the left',
+  )
+  assert.ok(
+    rects.every((rect) => rect.right <= seam - 20 || rect.left >= seam + 20),
+    'the 40px gap stays clear',
+  )
+  assert.ok(doc.body.scrollWidth > 1000)
+  assert.equal(doc.body.scrollHeight, 600)
+}
+
 describe('Contents page backgrounds', function () {
   it('detects vertical writing declared on the body or dominant content wrapper', function () {
     const bodyVertical = createContents('<p>Synthetic body text.</p>')
@@ -68,7 +112,6 @@ describe('Contents page backgrounds', function () {
         vertical.doc.body,
       )
       const frameProperties: (keyof CSSStyleDeclaration & string)[] = [
-        'width',
         'height',
         'boxSizing',
         'paddingTop',
@@ -86,12 +129,7 @@ describe('Contents page backgrounds', function () {
       })
       assert.equal(verticalStyle.writingMode, 'vertical-rl')
       assert.equal(verticalStyle.direction, 'ltr')
-      assert.equal(verticalStyle.columnWidth, '580px')
-      assert.equal(verticalStyle.getPropertyValue('column-height'), '460px')
-      assert.equal(verticalStyle.columnCount, '1')
-      assert.equal(verticalStyle.getPropertyValue('column-wrap'), 'wrap')
-      assert.equal(verticalStyle.columnGap, '0px')
-      assert.equal(verticalStyle.rowGap, '40px')
+      assert.equal(horizontalStyle.width, '1000px')
 
       const text = vertical.doc.querySelector<HTMLElement>('p')!.firstChild
       const first = vertical.doc.createRange()
@@ -105,36 +143,7 @@ describe('Contents page backgrounds', function () {
         'inline text must advance from top to bottom',
       )
 
-      const allText = vertical.doc.createRange()
-      allText.selectNodeContents(text!)
-      const rects = Array.prototype.slice.call(allText.getClientRects())
-      const bodyRect = vertical.doc.body.getBoundingClientRect()
-      assert.ok(
-        rects.some(
-          (rect) =>
-            rect.left >= bodyRect.left + 520 &&
-            rect.right <= bodyRect.left + 980,
-        ),
-        'the earlier page must occupy the physical right slot',
-      )
-      assert.ok(
-        rects.some(
-          (rect) =>
-            rect.left >= bodyRect.left + 20 &&
-            rect.right <= bodyRect.left + 480,
-        ),
-        'the later page must occupy the physical left slot',
-      )
-      assert.equal(
-        rects.some(
-          (rect) =>
-            rect.left < bodyRect.left + 520 && rect.right > bodyRect.left + 480,
-        ),
-        false,
-        'no vertical text may cross the physical middle gap',
-      )
-      assert.ok(vertical.doc.body.scrollWidth > 1000)
-      assert.equal(vertical.doc.body.scrollHeight, 600)
+      assertVerticalPages(vertical.doc, 500)
     } finally {
       horizontal.cleanup()
       vertical.cleanup()
@@ -150,12 +159,7 @@ describe('Contents page backgrounds', function () {
 
     try {
       vertical.contents.columns(1000, 600, 1000, 40, 'rtl')
-      const style = vertical.doc.defaultView!.getComputedStyle(
-        vertical.doc.body,
-      )
-
-      assert.equal(style.getPropertyValue('column-height'), '960px')
-      assert.equal(style.rowGap, '40px')
+      assertVerticalPages(vertical.doc, 1000)
     } finally {
       vertical.cleanup()
     }
