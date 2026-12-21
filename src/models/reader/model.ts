@@ -116,7 +116,8 @@ function patchTextNode(textNode: Text | undefined, target: BookTextReplaceTarget
   const heading = parent?.closest('h1.flow-txt-volume, h2.flow-txt-chapter')
   const previousHeading = heading?.textContent?.trim()
   const updatedText = text.slice(0, target.startOffset) + newText + text.slice(target.endOffset)
-  textNode.textContent = updatedText
+  if (updatedText) textNode.data = updatedText
+  else textNode.remove()
 
   const title = parent?.ownerDocument.querySelector('title')
   if (heading && title && title.textContent === previousHeading) {

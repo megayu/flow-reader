@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { proxy } from 'valtio/vanilla'
 import { test, vi } from 'vitest'
 
+import { annotationEdits } from '../../src/models/reader/annotationEdit.ts'
 import * as readerModelModule from '../../src/models/reader/model.ts'
 import { normalizeTextReplacement } from '../../src/models/reader/textEdit.ts'
 import { type BookModeSwitchResult, db } from '../../src/storage'
@@ -170,6 +171,21 @@ test('a saved text edit keeps highlight endpoints and notes when the view has go
   } finally {
     persist.mockRestore()
   }
+})
+
+test('deleting text after an XML comment keeps the highlight before it', () => {
+  // In <p>one<!-- split -->two</p> both fragments share the same CFI text step.
+  const first = 'epubcfi(/6/2!/4/2,/1:0,/1:3)'
+  const second = 'epubcfi(/6/2!/4/2,/1:3,/1:6)'
+  const edits = annotationEdits(new Set([first, second]), {
+    sectionIndex: 0,
+    selectionCfi: second,
+    target: { sectionHref: 'chapter.xhtml', textNodeText: 'two', textNodeIndex: 1, startOffset: 0, endOffset: 3 },
+    oldText: 'two',
+    newText: '',
+  })
+  assert.deepEqual(edits?.removed, new Set([second]))
+  assert.equal(edits?.shifts.size, 0)
 })
 
 test('deleting a highlighted word frees its range for the next note even with trailing whitespace', async () => {

@@ -1229,7 +1229,7 @@ fn searchable_markup(value: &str) -> Cow<'_, str> {
     if !cleaned.contains("<![CDATA[") {
         return cleaned;
     }
-    // roxmltree merges adjacent text and CDATA. The CFI walker only indexes ordinary text.
+    // roxmltree merges adjacent text and CDATA. Chapter search only indexes ordinary text.
     let mut text = String::with_capacity(cleaned.len());
     let mut rest = cleaned.as_ref();
     while let Some((prefix, tail)) = rest.split_once("<![CDATA[") {

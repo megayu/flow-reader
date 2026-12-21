@@ -69,8 +69,7 @@ export function protectedRanges({
   }
 }
 
-// Cuts count element children under <body>. Text indices count text siblings
-// separately, so direct text in a container spanning a cut is ambiguous.
+// Cuts use element paths under <body>. A text step cannot identify a cut.
 function locate(starts: number[][], steps: Steps) {
   return lastMatching(starts, (start) => {
     for (const [depth, index] of start.entries()) {

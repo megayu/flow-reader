@@ -44,7 +44,7 @@ export function* searchTextRuns(document: Document): Generator<SearchRun> {
     const block = blocks.has(name)
     if (entering) {
       if (block && nodes.length) yield flush()
-      // CDATA is excluded: the CFI implementation only addresses Text nodes.
+      // Match the book search index, which excludes CDATA.
       if (current.nodeType === 3 && current.textContent) {
         const node = current as Text
         nodes.push({ node, start: length, end: length + node.length })

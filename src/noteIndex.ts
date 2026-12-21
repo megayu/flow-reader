@@ -1,3 +1,5 @@
+import { EpubCFI } from '@flow/epub-engine'
+
 import { resolveLinkedHrefPath, safeDecodeHref, sameHref, splitLinkedHref } from './noteLinks'
 import {
   hasDeclaredNoteSemantics,
@@ -162,20 +164,18 @@ function indexNoteBacklinks(
   }
 }
 
-const generatedBacklinkText = new WeakSet<Node>()
-
-// The XHTML source counts whitespace, but has no reader-added labels or empty text nodes.
+// Match source text indices by counting whitespace and skipping empty nodes and reader-added labels.
 export function* sourceTextNodes(body: Element) {
   const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.nodeValue && !generatedBacklinkText.has(node)) yield node as Text
+    if (node.nodeValue && !EpubCFI.isGenerated(node)) yield node as Text
   }
 }
 
 function addNoteBacklinks(document: Document, referenceByItem: Map<HTMLElement, NoteReference>) {
   function appendLabel(link: Element, label: string) {
     link.setAttribute('role', 'doc-backlink')
-    generatedBacklinkText.add(link.appendChild(document.createTextNode(label)))
+    EpubCFI.markGenerated(link.appendChild(document.createTextNode(label)))
   }
 
   const getTarget = createNoteTargetLookup()
@@ -209,6 +209,7 @@ function addNoteBacklinks(document: Document, referenceByItem: Map<HTMLElement, 
     const firstContent = text?.parentElement?.closest('a[href]') ?? text
     if (firstContent) firstContent.before(backlink)
     else item.prepend(backlink)
+    EpubCFI.markGenerated(backlink)
   }
 }
 

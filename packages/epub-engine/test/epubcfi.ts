@@ -7,6 +7,17 @@ import highlight from './fixtures/highlight.xhtml?raw'
 
 describe('EpubCFI', function () {
   describe('#parse()', function () {
+    it('restores a selection nested below an ID containing CFI delimiters', function () {
+      const doc = document.implementation.createHTMLDocument()
+      doc.body.innerHTML = '<section id="part:1"><p>before <em id="note/2,!">selected</em> after</p></section>'
+      const range = doc.createRange()
+      range.selectNodeContents(doc.querySelector('em')!.firstChild!)
+      const saved = new EpubCFI(range, '/6/2[chapter:1]').toString()
+      const restored = new EpubCFI(saved)
+      assert.equal(restored.toRange(doc)?.toString(), 'selected')
+      assert.equal(restored.toString(), saved)
+    })
+
     it('parses supported CFI forms through the constructor and parser', function () {
       const cfi = new EpubCFI()
       assert.equal(new EpubCFI('epubcfi(/6/2[cover]!/6)').spinePos, 0)
@@ -136,7 +147,6 @@ describe('EpubCFI', function () {
         'Second Char Offset before Second',
       )
 
-      // Normal example
       assert.equal(
         epubcfi.compare('epubcfi(/6/2[cover]!/4/8/5:1)', 'epubcfi(/6/2[cover]!/4/6/15:2)'),
         1,
@@ -171,11 +181,8 @@ describe('EpubCFI', function () {
 
   describe('#fromNode()', function () {
     var base = '/6/4[chap01ref]'
-    // var contents = fs.readFileSync(__dirname + '/fixtures/chapter1-highlights.xhtml', 'utf8');
     var contents = chapterHighlights
 
-    // var serializer = new XMLSerializer();
-    // var doc = serializer.serializeToString(contents);
     var doc = new DOMParser().parseFromString(contents, 'application/xhtml+xml')
 
     it('creates CFIs from supported element and text nodes', function () {
@@ -199,16 +206,13 @@ describe('EpubCFI', function () {
   describe('#fromRange()', function () {
     var base = '/6/4[chap01ref]'
 
-    // var contentsClean = fs.readFileSync(__dirname + '/fixtures/chapter1.xhtml', 'utf8');
     var contentsClean = chapter
 
     var doc = new DOMParser().parseFromString(contentsClean, 'application/xhtml+xml')
 
-    // var contentsHighlights = fs.readFileSync(__dirname + '/fixtures/chapter1-highlights.xhtml', 'utf8');
     var contentsHighlights = chapterHighlights
     var docHighlights = new DOMParser().parseFromString(contentsHighlights, 'application/xhtml+xml')
 
-    // var highlightContents = fs.readFileSync(__dirname + '/fixtures/highlight.xhtml', 'utf8');
     var highlightContents = highlight
     var docHighlightsAlice = new DOMParser().parseFromString(highlightContents, 'application/xhtml+xml')
 
@@ -306,14 +310,40 @@ describe('EpubCFI', function () {
   })
 
   describe('#toRange()', function () {
+    it('keeps each side of a split text step editable as a single DOM text node', function () {
+      const doc = document.implementation.createHTMLDocument()
+      doc.body.innerHTML = '<p>one<!-- split -->two</p>'
+      const p = doc.body.firstElementChild!
+      for (const text of [p.firstChild!, p.lastChild!]) {
+        const range = doc.createRange()
+        range.selectNodeContents(text)
+        const saved = new EpubCFI(range, '/6/2').toString()
+        const restored = new EpubCFI(saved).toRange(doc)!
+        assert.equal(restored.startContainer, text)
+        assert.equal(restored.startOffset, 0)
+        assert.equal(restored.endContainer, text)
+        assert.equal(restored.endOffset, text.textContent!.length)
+      }
+    })
+
+    it('keeps empty text positions in document order between inline elements', function () {
+      const doc = document.implementation.createHTMLDocument()
+      doc.body.innerHTML = '<p><b>B</b><i>C</i>D</p>'
+      const paragraph = doc.body.firstElementChild!
+      const tail = new EpubCFI(paragraph.lastChild!, '/6/2')
+      assert.equal(tail.toString(), 'epubcfi(/6/2!/4/2/5)')
+
+      const middle = new EpubCFI('epubcfi(/6/2!/4/2,/3:0,/5:1)')
+      const range = middle.toRange(doc)!
+      assert.equal(range.toString(), 'CD')
+      assert.equal(new EpubCFI(range, '/6/2').toString(), middle.toString())
+      assert.equal(middle.compare(middle, 'epubcfi(/6/2!/4/2/4/1:0)'), -1)
+    })
+
     var base = '/6/4[chap01ref]'
-    // var contents = fs.readFileSync(__dirname + '/fixtures/chapter1-highlights.xhtml', 'utf8');
     var contents = chapterHighlights
 
     var doc = new DOMParser().parseFromString(contents, 'application/xhtml+xml')
-
-    // var serializer = new XMLSerializer();
-    // console.log(serializer.serializeToString(doc));
 
     it('restores supported DOM ranges from CFIs', function () {
       {
@@ -327,10 +357,8 @@ describe('EpubCFI', function () {
 
         cfi = new EpubCFI(ogRange, base)
 
-        // Check it was parse correctly
         assert.equal(cfi.toString(), 'epubcfi(/6/4[chap01ref]!/4/2/10/2[c001p0004]/1:6)')
 
-        // Check the range
         newRange = cfi.toRange(doc)
 
         assert.equal(newRange!.startContainer, t1)
@@ -350,10 +378,8 @@ describe('EpubCFI', function () {
 
         cfi = new EpubCFI(ogRange, base)
 
-        // Check it was parse correctly
         assert.equal(cfi.toString(), 'epubcfi(/6/4[chap01ref]!/4/2,/10/2[c001p0004]/1:6,/16/2[c001p0007]/1:27)')
 
-        // Check the range
         newRange = cfi.toRange(doc)
 
         assert.equal(newRange!.startContainer, t1)
@@ -377,7 +403,6 @@ describe('EpubCFI', function () {
 
         assert.equal(cfi.toString(), 'epubcfi(/6/4[chap01ref]!/4/2/32/2[c001p0017]/1:43)')
 
-        // Check the range
         newRange = cfi.toRange(doc, 'annotator-hl')
 
         assert.ok(newRange!.startContainer)
@@ -400,12 +425,9 @@ describe('EpubCFI', function () {
 
         assert.equal(cfi.toString(), 'epubcfi(/6/4[chap01ref]!/4/2/4/2[c001s0001],/1:5,/1:41)')
 
-        // Check the range
         newRange = cfi.toRange(doc, 'annotator-hl')
 
         assert.strictEqual(newRange!.startContainer.textContent, t1!.textContent)
-        // assert.strictEqual( newRange.startContainer, t1);
-        // assert.equal( newRange.startOffset, 5);
       }
     })
   })

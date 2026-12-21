@@ -59,7 +59,7 @@ function changedSpan({ target, oldText, newText }: TextEdit) {
   }
 }
 
-function editedCrossNodeText(cfi: EpubCFI, edit: TextEdit, span: ReturnType<typeof changedSpan>, inserted: string) {
+function editedRangeText(cfi: EpubCFI, edit: TextEdit, span: ReturnType<typeof changedSpan>, inserted: string) {
   const { textNode, target } = edit
   if (!textNode || textNode.data !== target.textNodeText) return
   try {
@@ -74,11 +74,16 @@ function editedCrossNodeText(cfi: EpubCFI, edit: TextEdit, span: ReturnType<type
   }
 }
 
+// One save replaces a single span between the common prefix and suffix.
+// Highlights follow positions, so repeated words do not get matched individually.
 export function annotationEdits(candidates: ReadonlySet<string>, edit: TextEdit) {
   const selection = parseRange(edit.selectionCfi)
   if (!selection || selection.spinePos !== edit.sectionIndex) return
   // A selection ending at the next paragraph break still edits only the start text node.
   const path = nodePath(selection, 'start')
+  // A CFI offset includes earlier fragments in the same text step. Subtract
+  // their length to work in DOM offsets, then add it back to shifted endpoints.
+  const origin = (selection.start!.terminal!.offset ?? edit.target.startOffset) - edit.target.startOffset
   const span = changedSpan(edit)
   const { startOffset, endOffset, replacement } = span
   const delta = edit.newText.length - edit.oldText.length
@@ -95,9 +100,12 @@ export function annotationEdits(candidates: ReadonlySet<string>, edit: TextEdit)
     if (startPath === endPath && startPath !== path) continue
     const start = startPath === path ? cfi.start!.terminal : null
     const end = endPath === path ? cfi.end!.terminal : null
-    const from = start?.offset
-    const to = end?.offset
+    const from = start?.offset == null ? null : start.offset - origin
+    const to = end?.offset == null ? null : end.offset - origin
     const overlaps = (from == null || from < endOffset) && (to == null || to > startOffset)
+    // A partial overlap keeps as many code points as fit from the shared edge.
+    // A highlight strictly inside takes the whole replacement. Inserting at
+    // either endpoint leaves the inserted text outside that highlight.
     const anchoredRight = from != null && from > startOffset && (to == null || to >= endOffset)
     const anchoredLeft = to != null && to < endOffset && (from == null || from <= startOffset)
     let nextFrom = from
@@ -109,22 +117,23 @@ export function annotationEdits(candidates: ReadonlySet<string>, edit: TextEdit)
       nextTo = to >= endOffset ? to + delta : startOffset + (anchoredLeft ? span.endInside(to) : replacement.length)
     }
     let excerpt: string | undefined
-    if (overlaps && nextFrom != null && nextTo != null) {
+    if (overlaps && nextFrom != null && nextFrom >= 0 && nextTo != null && nextTo <= updated.length) {
       excerpt = updated.slice(nextFrom, nextTo).trim()
-    } else if (overlaps && startPath !== endPath) {
+    } else if (overlaps) {
       const left = nextFrom == null ? 0 : Math.max(0, nextFrom - startOffset)
       const right = nextTo == null ? replacement.length : nextTo - startOffset
-      excerpt = editedCrossNodeText(cfi, edit, span, replacement.slice(left, right))
+      excerpt = editedRangeText(cfi, edit, span, replacement.slice(left, right))
     }
-    // Word selection can include a trailing space beyond the deleted word.
+    // Discard empty or whitespace-only highlights with their notes. Persistence
+    // merges coincident ranges, keeping the first color and all notes in reading order.
     if (excerpt === '') {
       removed.add(value)
       continue
     }
     if (excerpt) excerpts.set(value, excerpt)
     if (nextFrom === from && nextTo === to) continue
-    if (start && nextFrom != null) start.offset = nextFrom
-    if (end && nextTo != null) end.offset = nextTo
+    if (start && nextFrom != null) start.offset = origin + nextFrom
+    if (end && nextTo != null) end.offset = origin + nextTo
     shifts.set(value, cfi.toString())
   }
   if (shifts.size || removed.size || excerpts.size) return { shifts, removed, excerpts }

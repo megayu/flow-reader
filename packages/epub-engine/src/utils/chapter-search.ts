@@ -9,30 +9,8 @@ export interface ChapterSearchOptions<Result = ChapterSearchMatch> {
   mapMatch?: (match: ChapterSearchMatch) => Result
 }
 
-import EpubCFI from '../epubcfi'
+import EpubCFI, { type ChildPosition } from '../epubcfi'
 import { chapterSearchQuery, findRunMatches, searchTextRuns } from './search-text'
-
-// The sibling index belongs to one query over an unchanged document.
-class SearchCFI extends EpubCFI {
-  declare positions: WeakMap<Node, number>
-  constructor(range: Range, base: string, positions: WeakMap<Node, number>) {
-    super()
-    this.positions = positions
-    Object.assign(this, this.fromRange(range, base))
-  }
-
-  position(node: Node) {
-    if (!this.positions.has(node)) {
-      let elementIndex = 0
-      let textIndex = 0
-      for (let child of node.parentNode!.childNodes) {
-        if (child.nodeType === 1) this.positions.set(child, elementIndex++)
-        else if (child.nodeType === 3) this.positions.set(child, textIndex++)
-      }
-    }
-    return this.positions.get(node)!
-  }
-}
 
 export function yieldSearch() {
   return new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -63,7 +41,8 @@ export async function findChapterMatches(
   const query = chapterSearchQuery(keyword)
   const document = section.document
   if (!query || !document || signal?.aborted) return []
-  const positions = new WeakMap<Node, number>()
+  // Only reuse positions within one query over an unchanged document.
+  const positions = new WeakMap<Node, ChildPosition>()
   const matches = []
   let deadline = performance.now() + 8
   // Yield between runs and matches; building a single run is synchronous.
@@ -71,7 +50,7 @@ export async function findChapterMatches(
     if (signal?.aborted || section.document !== document) return []
     for (const { range, excerpt } of findRunMatches(document, run, query)) {
       if (signal?.aborted || section.document !== document) return []
-      const cfi = new SearchCFI(range, section.cfiBase, positions).toString()
+      const cfi = new EpubCFI(range, section.cfiBase, undefined, positions).toString()
       matches.push(mapMatch({ cfi, excerpt }))
       if (performance.now() >= deadline) {
         await yieldSearch()

@@ -2136,6 +2136,58 @@ test('updates the rendered iframe after a mocked book text replacement', async (
   })
 })
 
+test('keeps highlights on surviving text after deleting a whole inline text node', async ({ page }) => {
+  await openFixtureBook(page, 0)
+  await waitForStableReaderLayout(page, { header: false })
+
+  const result = await page.evaluate(async () => {
+    const reader = (window as any).reader
+    const tab = reader.focusedBookTab
+    const doc: Document = tab.iframe.document
+    const paragraph = doc.createElement('p')
+    paragraph.innerHTML = 'one<em>two</em>delete<strong>three</strong>four<i>five</i>last'
+    doc.body.prepend(paragraph)
+    const first = paragraph.childNodes[0] as Text
+    const deleted = paragraph.childNodes[2] as Text
+    const later = paragraph.childNodes[4] as Text
+    const select = (start: Text, end = start) => {
+      const range = doc.createRange()
+      range.setStart(start, 0)
+      range.setEnd(end, end.length)
+      return range
+    }
+    const selection = select(deleted)
+    const section = tab.sectionForRange(selection)
+    for (const range of [select(later), select(deleted, later), select(first, deleted), select(first, later)]) {
+      await tab.putAnnotation(tab.rangeToCfi(range), 'yellow', range.toString(), undefined, section)
+    }
+    await reader.applyBookContentEdit({ ...tab.book, revision: tab.book.revision + 1 }, section.href, tab, {
+      target: { sectionHref: section.href, textNodeIndex: 2, textNodeText: 'delete', startOffset: 0, endOffset: 6 },
+      sectionIndex: section.index,
+      selectionCfi: tab.rangeToCfi(selection),
+      oldText: 'delete',
+      newText: '',
+      document: doc,
+      textNode: deleted,
+    })
+
+    const annotations = tab.book.annotations
+    const live = tab.rangeToCfi(select(later)) === annotations[0].cfi
+    const saved = paragraph.innerHTML
+    paragraph.innerHTML = saved
+    const restored = annotations.map(({ cfi, text }: { cfi: string; text: string }) => [
+      text,
+      tab.view.contents.range(cfi)?.toString(),
+    ])
+    return { live, restored }
+  })
+
+  expect(result).toEqual({
+    live: true,
+    restored: ['four', 'threefour', 'onetwo', 'onetwothreefour'].map((text) => [text, text]),
+  })
+})
+
 test('keeps definitions and repeated editing available after an in-place text replacement', async ({ page }) => {
   await openFixtureBook(page, 0)
   await waitForStableReaderLayout(page, { header: false })
@@ -4619,6 +4671,23 @@ test('long-book note return links use the note destination without resolving a b
   await expect(popup()).toHaveCount(0)
   const backlink = frame().locator('#ordinary-note').getByRole('link', { name: '※', exact: true })
   await expect(backlink).toHaveAttribute('href', '#ordinary-note-ref')
+  const matches = await page.evaluate(async () => {
+    const tab = (window as any).reader.focusedBookTab
+    const { section, contents } = tab.rendition.session
+      .getViews()
+      .find((view: any) => view.contents?.document.getElementById('ordinary-note'))
+    await tab.ensureSectionInfo(section)
+    return ['For details', 'Figure'].map((query) => {
+      const cfi = section.findOccurrence(query, 0)
+      if (!cfi) throw new Error(`Missing source match for ${query} in ${section.href}`)
+      const range = contents.range(cfi)
+      return [range?.toString(), !!range && tab.rangeToCfi(range) === cfi]
+    })
+  })
+  expect(matches).toEqual([
+    ['For details', true],
+    ['Figure', true],
+  ])
   await backlink.click()
   await expect(frame().locator('#ordinary-note-ref')).toBeVisible()
   await page.getByRole('button', { name: msg('settings.title') }).click()

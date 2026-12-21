@@ -106,57 +106,22 @@ class Mapping {
     return result
   }
 
-  /**
-   * Walk a node, preforming a function on each node it finds
-   * @private
-   * @param {Node} root Node to walkToNode
-   * @param {function} func walk function
-   * @return {*} returns the result of the walk function
-   */
+  // Resume from a previously accepted text node, including that node in the scan.
   walk(root: Node, func: (node: Text) => Node | undefined, from?: Node, reverse = false) {
-    // IE11 has strange issue, if root is text node IE throws exception on
-    // calling treeWalker.nextNode(), saying
-    // Unexpected call to method or property access instead of returning null value
-    if (root && root.nodeType === Node.TEXT_NODE) {
-      return
-    }
-    // safeFilter is required so that it can work in IE as filter is a function for IE
-    // and for other browser filter is an object.
-    var filter = {
-      acceptNode: function (node: Node) {
-        if ((node as Text).data.trim().length > 0) {
-          return NodeFilter.FILTER_ACCEPT
-        } else {
-          return NodeFilter.FILTER_REJECT
-        }
-      },
-    }
-    var safeFilter = filter.acceptNode as typeof filter.acceptNode & {
-      acceptNode: (node: Node) => number
-    }
-    safeFilter.acceptNode = filter.acceptNode
-
-    var treeWalker = (
-      root.ownerDocument!.createTreeWalker as (
-        root: Node,
-        mask: number,
-        filter: NodeFilter,
-        expand: boolean,
-      ) => TreeWalker
-    )(root, NodeFilter.SHOW_TEXT, safeFilter, false)
-    var node
-    var result
+    if (root.nodeType === Node.TEXT_NODE) return
+    const treeWalker = root.ownerDocument!.createTreeWalker(root, NodeFilter.SHOW_TEXT, (node) =>
+      !EpubCFI.isGenerated(node) && (node as Text).data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+    )
+    let node: Node | null
     if (from?.nodeType === Node.TEXT_NODE && root.contains(from)) {
       treeWalker.currentNode = from
-      result = func(from as Text)
+      const result = func(from as Text)
       if (result) return result
     }
     while ((node = reverse ? treeWalker.previousNode() : treeWalker.nextNode())) {
-      result = func(node as Text)
-      if (result) break
+      const result = func(node as Text)
+      if (result) return result
     }
-
-    return result
   }
 
   findBackwardResume(root: Node, from: Node, start: number, end: number) {
