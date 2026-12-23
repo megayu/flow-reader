@@ -1610,6 +1610,14 @@ class IframeView extends EventEmitter<ViewEvents> {
     this.ensureMarkCursorProxy()
   }
 
+  renderAnnotations() {
+    try {
+      this.pane?.render()
+    } catch (error) {
+      // Marks may point to ranges from a view that was just cleared.
+    }
+  }
+
   ensureAnnotationPane() {
     if (this.pane) return this.pane
 

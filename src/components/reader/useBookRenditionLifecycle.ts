@@ -14,6 +14,7 @@ interface BookRenditionLifecycleOptions {
   settingsReady: boolean
   tab: BookTab
   rendition?: {
+    annotations: { render(): void }
     spread(spread: string): void
   }
   currentSpread: RenditionSpread
@@ -198,5 +199,6 @@ export function useBookRenditionLifecycle({
     previousTypographyStyleSignature.current = typographyStyleSignature
 
     applyCustomStyle()
+    rendition.annotations.render()
   }, [active, applyCustomStyle, rendition, typographyStyleSignature])
 }

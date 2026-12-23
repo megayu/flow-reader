@@ -51,6 +51,11 @@ export default class Annotations {
     return this.add({ type: 'underline', cfiRange, data, cb, className, styles })
   }
 
+  /** Remeasures marks after a style change that moves text without resizing the view. */
+  render() {
+    for (const view of this.rendition?.session.getViews() ?? []) view.renderAnnotations()
+  }
+
   private add(annotation: Annotation, range?: Range | null) {
     const { type, cfiRange, data } = annotation
     const index = new EpubCFI(cfiRange).spinePos
