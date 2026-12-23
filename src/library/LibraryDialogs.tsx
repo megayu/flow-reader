@@ -89,8 +89,8 @@ const TagSelectionEditor: React.FC<TagSelectionEditorProps> = ({
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-end gap-2">
+    <div className="min-w-0 space-y-3">
+      <div className="flex min-w-0 items-end gap-2">
         <label className="min-w-0 flex-1">
           <span className="text-muted-foreground mb-1.5 block leading-none font-medium">{t('tag.new')}</span>
           <Input

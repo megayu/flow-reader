@@ -16,6 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { TruncatedLabel } from '@/components/ui/truncated-label'
 import { TypographySettings } from '@/components/viewlets/TypographyView'
 import { openSupportedExternalUrl } from '@/externalLink'
 import { useAccentColorPicker } from '@/hooks/theme/useAccentColorPicker'
@@ -133,7 +134,7 @@ export const SettingsPanel: React.FC = () => {
                 key={tab}
                 data-flow-settings-tab
                 className={clsx(
-                  'text-muted-foreground h-9 cursor-pointer rounded-sm px-3 text-left transition-colors',
+                  'text-muted-foreground flex h-9 min-w-0 cursor-pointer items-center rounded-sm px-3 text-left transition-colors',
                   active
                     ? 'bg-(--flow-accent-bg) text-(--flow-text) ring-1 ring-(--flow-accent-border) ring-inset'
                     : 'hover:bg-(--flow-bg-control-hover)',
@@ -141,7 +142,7 @@ export const SettingsPanel: React.FC = () => {
                 style={{ fontSize: 'var(--app-font-size-md)' }}
                 onClick={() => setActiveTab(tab)}
               >
-                {t(SETTINGS_TAB_MESSAGE_KEYS[tab])}
+                <TruncatedLabel>{t(SETTINGS_TAB_MESSAGE_KEYS[tab])}</TruncatedLabel>
               </button>
             )
           })}

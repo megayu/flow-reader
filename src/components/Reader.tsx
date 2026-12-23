@@ -66,6 +66,7 @@ import { Tab } from './Tab'
 import { TextSelectionMenu } from './TextSelectionMenu'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from './ui/menu'
 import { useNotifications } from './ui/notificationContext'
+import { TruncatedLabel } from './ui/truncated-label'
 
 function preventContextMenu(e: Event) {
   e.preventDefault()
@@ -1002,25 +1003,27 @@ const ReaderPaneFooter: React.FC<FooterProps> = ({ tab }) => {
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
-              className={returnActionClass}
+              className={clsx(returnActionClass, 'min-w-0')}
               aria-label={t('reader.return_to_start')}
               onClick={() => {
                 tab.returnToFirstLocation()
               }}
             >
-              <span>{t('reader.return_to_start')}</span>
-              {returnStartShortcut && <ShortcutChord compact shortcut={returnStartShortcut} />}
+              <TruncatedLabel>{t('reader.return_to_start')}</TruncatedLabel>
+              {returnStartShortcut && <ShortcutChord className="shrink-0" compact shortcut={returnStartShortcut} />}
             </button>
             <button
               type="button"
-              className={clsx(returnActionClass, 'truncate')}
+              className={clsx(returnActionClass, 'min-w-0')}
               aria-label={t('reader.return_to_previous')}
               onClick={() => {
                 tab.returnToPreviousLocation()
               }}
             >
-              <span>{t('reader.return_to_previous')}</span>
-              {returnPreviousShortcut && <ShortcutChord compact shortcut={returnPreviousShortcut} />}
+              <TruncatedLabel>{t('reader.return_to_previous')}</TruncatedLabel>
+              {returnPreviousShortcut && (
+                <ShortcutChord className="shrink-0" compact shortcut={returnPreviousShortcut} />
+              )}
             </button>
           </div>
           <div className="shrink-0 text-center tabular-nums">
@@ -1028,14 +1031,14 @@ const ReaderPaneFooter: React.FC<FooterProps> = ({ tab }) => {
           </div>
           <button
             type="button"
-            className={returnActionClass}
+            className={clsx(returnActionClass, 'min-w-0')}
             aria-label={t('reader.dismiss_return')}
             onClick={() => {
               tab.hidePrevLocation()
             }}
           >
-            <span>{t('reader.dismiss_return')}</span>
-            {dismissReturnShortcut && <ShortcutChord compact shortcut={dismissReturnShortcut} />}
+            <TruncatedLabel>{t('reader.dismiss_return')}</TruncatedLabel>
+            {dismissReturnShortcut && <ShortcutChord className="shrink-0" compact shortcut={dismissReturnShortcut} />}
           </button>
         </Bar>
       ) : spread ? (

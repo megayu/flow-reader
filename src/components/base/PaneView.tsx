@@ -9,6 +9,7 @@ import {
   useRef,
 } from 'react'
 
+import { TruncatedLabel } from '@/components/ui/truncated-label'
 import type { OverlayScrollbarMetrics } from '@/hooks/useOverlayScrollbarMetrics'
 import { useAppStore } from '@/state'
 
@@ -102,12 +103,12 @@ export const Pane = forwardRef<HTMLDivElement, PaneProps>(function Pane(
       ) : (
         <div className={clsx(paneHeaderClassName, 'hover:bg-foreground/5.5 cursor-pointer')} onClick={toggleExpanded}>
           <Twisty expanded={expanded} className="text-muted-foreground/80" />
-          <div className="text-muted-foreground/85 flex h-full min-w-0 flex-1 items-center truncate text-base leading-none font-semibold tracking-normal">
-            {headline.toUpperCase()}
+          <div className="text-muted-foreground/85 flex h-full min-w-0 flex-1 items-center text-base leading-none font-semibold tracking-normal">
+            <TruncatedLabel className="leading-none">{headline.toUpperCase()}</TruncatedLabel>
           </div>
           {actions && (
             <ul
-              className="text-muted-foreground invisible ml-auto flex shrink-0 items-center gap-0.5 pr-0.5 group-hover:visible group-focus-within:visible"
+              className="text-muted-foreground ml-auto hidden shrink-0 items-center gap-0.5 pr-0.5 group-focus-within:flex group-hover:flex"
               onClick={(event) => event.stopPropagation()}
             >
               {actions.map((action) => (
