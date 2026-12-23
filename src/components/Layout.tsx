@@ -587,7 +587,7 @@ const SideBarForMode: React.FC<{
   return (
     <div
       className={clsx('SideBar flex flex-col', backgroundClassNames.sidebarClassName, !activeAction && 'hidden!')}
-      style={{ width: size }}
+      style={{ width: size, maxWidth: SIDEBAR_MAX_DISPLAY_WIDTH }}
     >
       {actions.map(({ name, View }) => (
         <View active={name === activeAction} key={name} className={clsx(name !== activeAction && 'hidden!')} />
@@ -595,6 +595,9 @@ const SideBarForMode: React.FC<{
     </div>
   )
 }
+
+// Narrow windows cap the displayed width without overwriting the saved width.
+const SIDEBAR_MAX_DISPLAY_WIDTH = 'max(160px, calc(100vw - 48px - 480px))'
 
 const libraryStatusOptions = ['toRead', 'reading', 'read'] as const
 const libraryFilterPanelClassName =
