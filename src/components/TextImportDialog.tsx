@@ -300,7 +300,7 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
                   }}
                   type="button"
                   className={clsx(
-                    'mb-1 flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-(--flow-bg-control-hover)',
+                    'mb-1 flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-(--flow-bg-control-hover)',
                     active && 'text-foreground bg-(--flow-accent-bg) ring-1 ring-(--flow-accent-border) ring-inset',
                   )}
                   onClick={() => setActivePath(preview.path)}

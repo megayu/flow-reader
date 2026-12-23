@@ -16,6 +16,7 @@ import { notifyExportedFile } from '@/exportNotification'
 import { formatErrorMessage } from '../../errorMessage'
 import { useTranslation } from '../../hooks/useTranslation'
 import { downloadReaderImage } from '../../readerImageDownload'
+import { AppTooltip } from '../AppTooltip'
 import { Button } from '../ui/button'
 import { useNotify } from '../ui/notificationContext'
 
@@ -470,6 +471,9 @@ const ReaderImagePreviewContent: React.FC<ReaderImagePreviewContentProps> = ({ b
   )
 }
 
+// The preview overlay sits above the default tooltip layer.
+const readerImagePreviewTooltipStyle = { zIndex: 10000 }
+
 interface ReaderImagePreviewButtonProps extends ComponentProps<'button'> {
   active?: boolean
   label: string
@@ -477,21 +481,22 @@ interface ReaderImagePreviewButtonProps extends ComponentProps<'button'> {
 
 function ReaderImagePreviewButton({ active, className, label, ...props }: ReaderImagePreviewButtonProps) {
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-lg"
-      aria-label={label}
-      title={label}
-      className={clsx(
-        'rounded-full border-0 bg-transparent text-white/85 transition-colors',
-        'hover:bg-transparent hover:text-white/85 enabled:hover:bg-white/16 enabled:hover:text-white',
-        'active:enabled:not-aria-[haspopup]:translate-none disabled:cursor-default disabled:opacity-100',
-        active && 'bg-white/18 hover:bg-white/18',
-        className,
-      )}
-      {...props}
-    />
+    <AppTooltip label={label} contentStyle={readerImagePreviewTooltipStyle}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-lg"
+        aria-label={label}
+        className={clsx(
+          'rounded-full border-0 bg-transparent text-white/85 transition-colors',
+          'hover:bg-transparent hover:text-white/85 enabled:hover:bg-white/16 enabled:hover:text-white',
+          'active:enabled:not-aria-[haspopup]:translate-none disabled:cursor-default disabled:opacity-100',
+          active && 'bg-white/18 hover:bg-white/18',
+          className,
+        )}
+        {...props}
+      />
+    </AppTooltip>
   )
 }
 

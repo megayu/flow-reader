@@ -1626,7 +1626,13 @@ const Library: React.FC<LibraryProps> = ({
                     </UiButton>
                   </DropdownMenuTrigger>
                 </AppTooltip>
-                <DropdownMenuContent align="end" sideOffset={4} className="w-max max-w-[calc(100vw-2rem)]">
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={4}
+                  className="w-max max-w-[calc(100vw-2rem)]"
+                  // Both items open a native dialog; refocusing the trigger would reopen its tooltip over it.
+                  onCloseAutoFocus={(event) => event.preventDefault()}
+                >
                   <DropdownMenuItem onSelect={importBooks}>
                     <FileInputIcon aria-hidden className="size-4" />
                     <span className="leading-none whitespace-nowrap">{t('home.import_books')}</span>

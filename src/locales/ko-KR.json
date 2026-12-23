@@ -99,7 +99,7 @@
   "home.deselect_all": "선택 해제",
   "home.edit.add_tag": "태그 추가",
   "home.export_complete": "내보내기 완료",
-  "home.export_reveal": "파일 탐색기에서 보기",
+  "home.export_reveal": "폴더에서 보기",
   "home.folder_import.action": "폴더 가져오기",
   "home.folder_import.change_folder": "변경",
   "home.folder_import.formats": "지원 형식",

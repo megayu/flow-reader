@@ -99,7 +99,7 @@
   "home.deselect_all": "Tout désélectionner",
   "home.edit.add_tag": "Ajouter une étiquette",
   "home.export_complete": "Exportation terminée",
-  "home.export_reveal": "Afficher dans le gestionnaire de fichiers",
+  "home.export_reveal": "Afficher dans le dossier",
   "home.folder_import.action": "Importer un dossier",
   "home.folder_import.change_folder": "Changer",
   "home.folder_import.formats": "Formats de fichier",

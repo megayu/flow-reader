@@ -99,7 +99,7 @@
   "home.deselect_all": "Clear selection",
   "home.edit.add_tag": "Add tag",
   "home.export_complete": "Export complete",
-  "home.export_reveal": "Show in file manager",
+  "home.export_reveal": "Show in folder",
   "home.folder_import.action": "Import folder",
   "home.folder_import.change_folder": "Change",
   "home.folder_import.formats": "File formats",

@@ -99,7 +99,7 @@
   "home.deselect_all": "選択を解除",
   "home.edit.add_tag": "タグを追加",
   "home.export_complete": "エクスポート完了",
-  "home.export_reveal": "ファイルマネージャーで表示",
+  "home.export_reveal": "フォルダーで表示",
   "home.folder_import.action": "フォルダーを取り込む",
   "home.folder_import.change_folder": "変更",
   "home.folder_import.formats": "対応形式",
