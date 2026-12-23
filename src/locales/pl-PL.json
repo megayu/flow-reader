@@ -349,10 +349,9 @@
 
   "text_import.book_title": "Tytuł książki",
   "text_import.chapters": "Podgląd rozdziałów",
-  "text_import.copy_source": "Zapisz kopie plików TXT podczas tego importu",
+  "text_import.copy_source": "Zapisz kopie plików TXT",
   "text_import.empty": "Brak plików TXT do podglądu",
   "text_import.encoding": "Kodowanie",
-  "text_import.import_selected": "Importuj wybrane pliki",
   "text_import.loading": "Wczytywanie podglądu...",
   "text_import.sample": "Podgląd tekstu",
   "text_import.status.error": "Nie można zaimportować",

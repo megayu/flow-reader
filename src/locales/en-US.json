@@ -352,7 +352,6 @@
   "text_import.copy_source": "Save copies of TXT files in this import",
   "text_import.empty": "No TXT files to preview",
   "text_import.encoding": "Encoding",
-  "text_import.import_selected": "Import selected files",
   "text_import.loading": "Loading preview...",
   "text_import.sample": "Text preview",
   "text_import.status.error": "Cannot import",

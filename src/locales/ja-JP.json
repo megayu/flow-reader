@@ -349,10 +349,9 @@
 
   "text_import.book_title": "書籍タイトル",
   "text_import.chapters": "章プレビュー",
-  "text_import.copy_source": "取り込み時に TXT ファイルのコピーを保存する",
+  "text_import.copy_source": "TXT ファイルのコピーを保存",
   "text_import.empty": "プレビュー可能な TXT ファイルがありません",
   "text_import.encoding": "文字コード",
-  "text_import.import_selected": "選択したファイルを取り込む",
   "text_import.loading": "プレビューを読み込み中...",
   "text_import.sample": "本文プレビュー",
   "text_import.status.error": "取り込み不可",

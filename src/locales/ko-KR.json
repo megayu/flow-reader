@@ -352,7 +352,6 @@
   "text_import.copy_source": "가져올 때 TXT 파일 사본 저장",
   "text_import.empty": "미리볼 수 있는 TXT 파일이 없습니다",
   "text_import.encoding": "인코딩",
-  "text_import.import_selected": "선택한 파일 가져오기",
   "text_import.loading": "미리보기 불러오는 중...",
   "text_import.sample": "본문 미리보기",
   "text_import.status.error": "가져오기 불가",

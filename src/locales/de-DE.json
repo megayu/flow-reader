@@ -349,10 +349,9 @@
 
   "text_import.book_title": "Buchtitel",
   "text_import.chapters": "Kapitelvorschau",
-  "text_import.copy_source": "Kopien der TXT-Dateien beim Import sichern",
+  "text_import.copy_source": "Kopien der TXT-Dateien sichern",
   "text_import.empty": "Keine TXT-Dateien zur Vorschau vorhanden",
   "text_import.encoding": "Codierung",
-  "text_import.import_selected": "Ausgewählte Dateien importieren",
   "text_import.loading": "Vorschau wird geladen...",
   "text_import.sample": "Textvorschau",
   "text_import.status.error": "Nicht importierbar",

@@ -349,10 +349,9 @@
 
   "text_import.book_title": "Titolo del libro",
   "text_import.chapters": "Anteprima capitoli",
-  "text_import.copy_source": "Salva copie dei file TXT durante questa importazione",
+  "text_import.copy_source": "Salva copie dei file TXT",
   "text_import.empty": "Nessun file TXT da visualizzare in anteprima",
   "text_import.encoding": "Codifica",
-  "text_import.import_selected": "Importa file selezionati",
   "text_import.loading": "Caricamento anteprima...",
   "text_import.sample": "Anteprima testo",
   "text_import.status.error": "Non importabile",

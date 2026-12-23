@@ -444,7 +444,7 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
               {defaultCopySourceFiles !== undefined && (
                 <label
                   htmlFor="text-import-copy-source"
-                  className="flex shrink-0 cursor-pointer items-center gap-2 text-base"
+                  className="flex min-w-0 cursor-pointer items-center gap-2 text-base"
                 >
                   <Checkbox
                     id="text-import-copy-source"
@@ -452,17 +452,17 @@ export const TextImportDialog: React.FC<TextImportDialogProps> = ({
                     checked={copySourceFiles}
                     onCheckedChange={(checked) => setCopySourceFiles(checked === true)}
                   />
-                  <span>{t('text_import.copy_source')}</span>
+                  <span className="truncate">{t('text_import.copy_source')}</span>
                 </label>
               )}
-              <div className="text-destructive min-w-0 text-base">{error || activePreview?.message || ''}</div>
+              <div className="text-destructive min-w-0 truncate text-base">{error || activePreview?.message || ''}</div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Button variant="secondary" onClick={onClose}>
                 {t('action.cancel')}
               </Button>
               <Button disabled={!canImport} onClick={importSelected}>
-                {t('text_import.import_selected')}
+                {t('home.import')}
               </Button>
             </div>
           </div>

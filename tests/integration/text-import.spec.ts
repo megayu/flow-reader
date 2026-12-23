@@ -96,7 +96,7 @@ test('TXT import dialog sends edited title and author metadata', async ({ page }
   await titleInput.selectText()
   await titleInput.fill('Edited Title')
   await page.getByRole('textbox', { exact: true, name: msg('book.author') }).fill('Edited Author')
-  await page.getByRole('button', { name: msg('text_import.import_selected') }).click()
+  await page.getByRole('button', { name: msg('home.import') }).click()
 
   await expect
     .poll(() => getImportedTextSelections(page))
@@ -167,7 +167,7 @@ test('preview confirmation keeps EPUB progress until the queued TXT import can s
   await page.getByRole('button', { name: msg('home.import') }).click()
   await page.getByRole('menuitem', { name: msg('home.import_books') }).click()
   await expect(page.getByText(msg('text_import.title'))).toBeVisible()
-  const importButton = page.getByRole('button', { name: msg('text_import.import_selected') })
+  const importButton = page.getByRole('button', { name: msg('home.import') })
   await expect(importButton).toBeEnabled()
   await expect.poll(() => getBookImportOperations(page)).toContain('epub:start')
 

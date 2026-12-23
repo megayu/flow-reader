@@ -349,10 +349,9 @@
 
   "text_import.book_title": "Boektitel",
   "text_import.chapters": "Hoofdstukvoorvertoning",
-  "text_import.copy_source": "Kopieën van TXT-bestanden opslaan tijdens import",
+  "text_import.copy_source": "Kopieën van TXT-bestanden opslaan",
   "text_import.empty": "Geen TXT-bestanden om te bekijken",
   "text_import.encoding": "Codering",
-  "text_import.import_selected": "Geselecteerde bestanden importeren",
   "text_import.loading": "Voorvertoning laden...",
   "text_import.sample": "Tekstvoorvertoning",
   "text_import.status.error": "Niet importeerbaar",

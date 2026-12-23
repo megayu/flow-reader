@@ -349,10 +349,9 @@
 
   "text_import.book_title": "Titre du livre",
   "text_import.chapters": "Aperçu des chapitres",
-  "text_import.copy_source": "Conserver des copies des fichiers TXT lors de l'importation",
+  "text_import.copy_source": "Conserver une copie des fichiers TXT",
   "text_import.empty": "Aucun fichier TXT à prévisualiser",
   "text_import.encoding": "Encodage",
-  "text_import.import_selected": "Importer les fichiers sélectionnés",
   "text_import.loading": "Chargement de l'aperçu...",
   "text_import.sample": "Aperçu du texte",
   "text_import.status.error": "Impossible à importer",

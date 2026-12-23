@@ -349,10 +349,9 @@
 
   "text_import.book_title": "Título do livro",
   "text_import.chapters": "Pré-visualização dos capítulos",
-  "text_import.copy_source": "Salvar cópias dos arquivos TXT nesta importação",
+  "text_import.copy_source": "Salvar cópias dos arquivos TXT",
   "text_import.empty": "Sem arquivos TXT para pré-visualizar",
   "text_import.encoding": "Codificação",
-  "text_import.import_selected": "Importar arquivos selecionados",
   "text_import.loading": "Carregando pré-visualização...",
   "text_import.sample": "Pré-visualização do texto",
   "text_import.status.error": "Não importável",

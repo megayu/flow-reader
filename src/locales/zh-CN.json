@@ -352,7 +352,6 @@
   "text_import.copy_source": "保存本次导入的 TXT 文件副本",
   "text_import.empty": "没有可预览的 TXT 文件",
   "text_import.encoding": "编码",
-  "text_import.import_selected": "导入所选文件",
   "text_import.loading": "正在加载预览...",
   "text_import.sample": "文本预览",
   "text_import.status.error": "不可导入",

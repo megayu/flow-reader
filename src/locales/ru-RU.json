@@ -349,10 +349,9 @@
 
   "text_import.book_title": "Название книги",
   "text_import.chapters": "Предпросмотр глав",
-  "text_import.copy_source": "Сохранять копии файлов TXT при импорте",
+  "text_import.copy_source": "Сохранять копии файлов TXT",
   "text_import.empty": "Нет файлов TXT для предпросмотра",
   "text_import.encoding": "Кодировка",
-  "text_import.import_selected": "Импортировать выбранные файлы",
   "text_import.loading": "Загрузка предпросмотра...",
   "text_import.sample": "Предпросмотр текста",
   "text_import.status.error": "Нельзя импортировать",
