@@ -5,6 +5,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+use chardetng::EncodingDetector;
 use encoding_rs::{
     BIG5, EUC_KR, Encoding, GB18030, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252,
 };
@@ -112,7 +113,6 @@ pub(super) enum TextEncodingConfidence {
     High,
     Medium,
     Low,
-    Failed,
 }
 
 #[derive(Debug, Clone)]
@@ -275,7 +275,7 @@ fn text_encoding_id_by_label(label: &str) -> Option<&'static str> {
         "utf-8" | "utf8" => Some("utf-8"),
         "utf-16le" | "utf-16 le" => Some("utf-16le"),
         "utf-16be" | "utf-16 be" => Some("utf-16be"),
-        "gb18030" => Some("gb18030"),
+        "gb18030" | "gbk" => Some("gb18030"),
         "big5" | "big-5" => Some("big5"),
         "shift_jis" | "shift-jis" | "sjis" => Some("shift_jis"),
         "euc-kr" | "euckr" => Some("euc-kr"),
@@ -314,7 +314,7 @@ pub(super) fn decode_text_bytes(bytes: &[u8], encoding: Option<&str>) -> Decoded
             encoding: id.to_string(),
             encoding_label: label.to_string(),
             confidence: if had_errors {
-                TextEncodingConfidence::Medium
+                TextEncodingConfidence::Low
             } else {
                 TextEncodingConfidence::High
             },
@@ -356,27 +356,17 @@ pub(super) fn decode_text_bytes(bytes: &[u8], encoding: Option<&str>) -> Decoded
         return DecodedText::utf8(text.to_string());
     }
 
-    let sample = sample_text_bytes(&mut io::Cursor::new(bytes), bytes.len() as u64)
-        .expect("sample ranges are within the supplied slice");
-    let Some((id, label, encoding, score, had_errors)) = select_encoding_from_sample(&sample) else {
-        return DecodedText {
-            text: String::new(),
-            encoding: "gb18030".to_string(),
-            encoding_label: "GB18030".to_string(),
-            confidence: TextEncodingConfidence::Failed,
-        };
-    };
-    let (text, full_had_errors) = decode_with_encoding(bytes, encoding);
+    let (id, label, encoding, supported) =
+        detect_legacy_text_encoding(&mut io::Cursor::new(bytes)).expect("reading from a slice cannot fail");
+    let (text, had_errors) = decode_with_encoding(bytes, encoding);
     DecodedText {
         text,
         encoding: id.to_string(),
         encoding_label: label.to_string(),
-        confidence: if score < 10 {
-            TextEncodingConfidence::Low
-        } else if had_errors || full_had_errors {
-            TextEncodingConfidence::Medium
-        } else {
+        confidence: if supported && !had_errors {
             TextEncodingConfidence::High
+        } else {
+            TextEncodingConfidence::Low
         },
     }
 }
@@ -429,121 +419,36 @@ pub(super) fn encode_text_bytes(text: &str, encoding: &str, write_bom: bool) -> 
     }
 }
 
-fn sample_text_bytes(reader: &mut (impl Read + Seek), size: u64) -> io::Result<Vec<u8>> {
-    const SAMPLE_SIZE: usize = 64 * 1024;
-    let window = SAMPLE_SIZE as u64;
-    if size <= 4 * window {
-        reader.rewind()?;
-        let mut sample = vec![0; size as usize];
-        reader.read_exact(&mut sample)?;
-        return Ok(sample);
-    }
-    let mut sample = vec![0; 3 * SAMPLE_SIZE];
-    for (target, offset) in
-        sample
-            .as_chunks_mut::<SAMPLE_SIZE>()
-            .0
-            .iter_mut()
-            .zip([0, size / 2 - window / 2, size - window])
-    {
-        reader.seek(SeekFrom::Start(offset))?;
-        reader.read_exact(target)?;
-    }
-    Ok(sample)
-}
-
-fn select_encoding_from_sample(sample: &[u8]) -> Option<(&'static str, &'static str, &'static Encoding, i32, bool)> {
-    let mut best = None;
-    for id in [
-        "gb18030",
-        "big5",
-        "shift_jis",
-        "euc-kr",
-        "windows-1250",
-        "windows-1251",
-        "windows-1252",
-    ] {
-        let (id, label, encoding) = text_encoding_by_id(id)?;
-        let (text, had_errors) = decode_with_encoding(sample, encoding);
-        let score = score_decoded_text(&text, had_errors);
-        if best.as_ref().is_none_or(|(_, _, _, best_score, _)| score > *best_score) {
-            best = Some((id, label, encoding, score, had_errors));
+/// Guesses a legacy encoding from a contiguous prefix of a non-UTF-8 file. The detector is told
+/// whether more input follows so a multibyte character cut at the sample boundary is not treated
+/// as invalid. Returns `false` when the guess is not a supported import encoding; the fallback is
+/// decoded as Windows-1252 and needs review.
+fn detect_legacy_text_encoding(
+    reader: &mut impl Read,
+) -> io::Result<(&'static str, &'static str, &'static Encoding, bool)> {
+    const CHUNK_SIZE: u64 = 64 * 1024;
+    const MAX_CHUNKS: usize = 4;
+    const ENOUGH_NON_ASCII_BYTES: usize = 2 * 1024;
+    let mut detector = EncodingDetector::new();
+    let mut chunk = Vec::with_capacity(CHUNK_SIZE as usize);
+    let mut non_ascii = 0;
+    for _ in 0..MAX_CHUNKS {
+        chunk.clear();
+        reader.by_ref().take(CHUNK_SIZE).read_to_end(&mut chunk)?;
+        let last = (chunk.len() as u64) < CHUNK_SIZE;
+        detector.feed(&chunk, last);
+        non_ascii += chunk.iter().filter(|byte| !byte.is_ascii()).count();
+        if last || non_ascii >= ENOUGH_NON_ASCII_BYTES {
+            break;
         }
     }
-    best
-}
-
-fn score_decoded_text(text: &str, had_errors: bool) -> i32 {
-    if text.is_empty() {
-        return -1000;
-    }
-
-    let mut score = if had_errors { -80 } else { 0 };
-    let mut readable = 0;
-    let mut suspicious = 0;
-    let mut cjk = 0;
-    let mut kana = 0;
-    let mut hangul = 0;
-    let mut latin = 0;
-
-    for ch in text.chars().take(20_000) {
-        if ch == '\u{fffd}' {
-            suspicious += 8;
-            continue;
-        }
-        if ch.is_control() && !matches!(ch, '\r' | '\n' | '\t') {
-            suspicious += 4;
-            continue;
-        }
-        if matches!(ch, 'Ã' | 'Â' | '¤' | '€') {
-            suspicious += 2;
-        }
-        if ch.is_whitespace() || ch.is_ascii_punctuation() {
-            readable += 1;
-            continue;
-        }
-        if contains_cjk_char(ch) {
-            cjk += 1;
-            readable += 3;
-        } else if contains_kana_char(ch) {
-            kana += 1;
-            readable += 3;
-        } else if contains_hangul_char(ch) {
-            hangul += 1;
-            readable += 3;
-        } else if ch.is_alphanumeric() {
-            latin += 1;
-            readable += 2;
-        } else {
-            readable += 1;
-        }
-    }
-
-    score += readable;
-    score += (cjk + kana + hangul + latin).min(300);
-    score -= suspicious * 20;
-    score
-}
-
-fn contains_cjk_char(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x3400..=0x4dbf
-            | 0x4e00..=0x9fff
-            | 0xf900..=0xfaff
-            | 0x20000..=0x2a6df
-            | 0x2a700..=0x2b73f
-            | 0x2b740..=0x2b81f
-            | 0x2b820..=0x2ceaf
-    )
-}
-
-fn contains_kana_char(ch: char) -> bool {
-    matches!(ch as u32, 0x3040..=0x30ff | 0x31f0..=0x31ff)
-}
-
-fn contains_hangul_char(ch: char) -> bool {
-    matches!(ch as u32, 0xac00..=0xd7af | 0x1100..=0x11ff)
+    let guessed = detector.guess(None, false);
+    Ok(text_encoding_id_by_label(guessed.name())
+        .and_then(text_encoding_by_id)
+        .map_or_else(
+            || ("windows-1252", "Windows-1252", WINDOWS_1252, false),
+            |(id, label, encoding)| (id, label, encoding, true),
+        ))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1149,7 +1054,6 @@ fn scan_referenced_text(path: &Path, encoding: Option<&str>) -> io::Result<(Stri
         .or_else(|| Encoding::for_bom(&prefix).and_then(|(encoding, _)| text_encoding_id_by_label(encoding.name())));
     let mut buffer = [0u8; 64 * 1024];
     let mut hasher = Sha256::new();
-    let mut size = 0;
     let mut check_utf8 = known_encoding.is_none();
     let mut carry = 0;
     loop {
@@ -1159,7 +1063,6 @@ fn scan_referenced_text(path: &Path, encoding: Option<&str>) -> io::Result<(Stri
         }
         let end = carry + read;
         hasher.update(&buffer[carry..end]);
-        size += read as u64;
         if check_utf8 {
             match std::str::from_utf8(&buffer[..end]) {
                 Ok(_) => carry = 0,
@@ -1180,10 +1083,8 @@ fn scan_referenced_text(path: &Path, encoding: Option<&str>) -> io::Result<(Stri
     } else if check_utf8 && carry == 0 {
         "utf-8"
     } else {
-        let sample = sample_text_bytes(&mut file, size)?;
-        select_encoding_from_sample(&sample)
-            .ok_or_else(|| io::Error::other("Unable to decode text file"))?
-            .0
+        file.rewind()?;
+        detect_legacy_text_encoding(&mut file)?.0
     };
     Ok((hex::encode(hasher.finalize()), id))
 }
@@ -1217,7 +1118,7 @@ pub(super) fn create_text_import_preview_from_prepared(
         .filter(|&c| is_xml_character(c))
         .take(2048)
         .collect();
-    let status = if sample.is_empty() || prepared.decoded.confidence == TextEncodingConfidence::Failed {
+    let status = if sample.is_empty() {
         TextImportStatus::Error
     } else if prepared.decoded.confidence == TextEncodingConfidence::Low {
         TextImportStatus::NeedsReview
@@ -1236,7 +1137,6 @@ pub(super) fn create_text_import_preview_from_prepared(
             TextEncodingConfidence::High => "high",
             TextEncodingConfidence::Medium => "medium",
             TextEncodingConfidence::Low => "low",
-            TextEncodingConfidence::Failed => "failed",
         }
         .to_string(),
         status: status.as_str().to_string(),
@@ -1297,9 +1197,6 @@ pub(super) fn prepare_text_selection(
     let materialize = eager_import_materialization_enabled();
     if copy_source_file || materialize {
         let document = prepare_text_import(storage, tasks, path, encoding, rules, copy_source_file)?;
-        if document.decoded.confidence == TextEncodingConfidence::Failed {
-            return Err("Unable to decode text file".to_string());
-        }
         return Ok(PreparedTextSelection::Document {
             document,
             source_storage: copy_source_file.into(),

@@ -3478,6 +3478,28 @@ fn detects_large_utf8_text_before_legacy_candidates() {
 }
 
 #[test]
+fn detects_legacy_cjk_text_encodings() {
+    let japanese = "第一章　東京大学医学部附属病院研究所\n昭和二十年八月、終戦直後の混乱期、東京都内各地域の医療機関は深刻な物資不足に直面していた。同研究所所長田中教授は、国立病院機構及び厚生省関係者と協議を重ね、緊急医療体制整備計画を策定した。\n";
+    let simplified = "第一章 春天的早晨\n清晨六点，城市还没有完全醒来。街道两旁的路灯一盏一盏熄灭，早点铺子里升起白色的热气。他想起老师说过的话：“读书不是为了考试，而是为了理解这个世界。”\n";
+    let traditional = "第一回 春天的早晨\n清晨六點，城市還沒有完全醒來。街道兩旁的路燈一盞一盞熄滅，早點鋪子裡升起白色的熱氣。他想起老師說過的話：「讀書不是為了考試，而是為了理解這個世界。」\n";
+    for (encoding, text, repeat) in [
+        ("shift_jis", japanese, 8),
+        ("shift_jis", japanese, 2_000),
+        ("gb18030", simplified, 8),
+        ("gb18030", simplified, 2_000),
+        ("big5", traditional, 8),
+        ("big5", traditional, 2_000),
+    ] {
+        let text = text.repeat(repeat);
+        let bytes = super::encode_text_bytes(&text, encoding, false).unwrap();
+        let decoded = decode_text_bytes(&bytes, None);
+
+        assert_eq!(decoded.encoding, encoding, "{encoding} x{repeat}");
+        assert_eq!(decoded.text, text, "{encoding} x{repeat}");
+    }
+}
+
+#[test]
 fn marks_generated_text_body_on_container_only() {
     let document = parse_text_import_document("第1章 开始\n第一段。\n第二段。", "测试书", None);
     let xhtml = text_section_xhtml(&document.sections[0]);
