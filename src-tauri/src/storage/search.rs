@@ -1525,7 +1525,11 @@ pub(super) fn search_text_excerpt(text: &str, offset: usize, keyword_len: usize)
         return String::new();
     }
     let mut start = offset;
-    for (index, ch) in text[..offset].char_indices().rev().take(SEARCH_TEXT_EXCERPT_RADIUS) {
+    for (index, ch) in text[..offset]
+        .char_indices()
+        .rev()
+        .take(SEARCH_TEXT_EXCERPT_LEADING_CHARS)
+    {
         if ch == '\n' {
             break;
         }

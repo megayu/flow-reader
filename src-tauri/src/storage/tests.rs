@@ -4050,7 +4050,7 @@ fn search_excerpt_stays_within_matching_paragraph() {
     let results = search_text_in_cache(&cache, "target phrase", Some(20));
     let excerpt = super::search::search_text_excerpt(&cache.sections[0].text, results[0].offsets[0], 13);
 
-    assert!(excerpt.contains("Second paragraph has the target phrase"));
+    assert!(excerpt.contains("has the target phrase and only this paragraph"));
     assert!(!excerpt.contains("First paragraph"));
     assert!(!excerpt.contains("Third paragraph"));
 }
