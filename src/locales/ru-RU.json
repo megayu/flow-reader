@@ -39,8 +39,10 @@
 
   "dictionary.example": "Пример",
   "dictionary.lookup_error": "Не удалось загрузить словарь.",
+  "dictionary.no_dictionary": "Нет словаря для этого языка",
   "dictionary.no_result": "Статья не найдена.",
   "dictionary.parse_error": "Не удалось обработать словарную статью.",
+  "dictionary.selection_unsupported": "Это выделение нельзя найти в словаре",
   "dictionary.title": "Словарь",
 
   "error.content_mode_switch_failed": "Не удалось переключить режим",

@@ -39,8 +39,10 @@
 
   "dictionary.example": "For example",
   "dictionary.lookup_error": "Could not load this dictionary.",
+  "dictionary.no_dictionary": "No dictionary for this language",
   "dictionary.no_result": "No definition found.",
   "dictionary.parse_error": "Could not parse this entry.",
+  "dictionary.selection_unsupported": "This selection can't be looked up",
   "dictionary.title": "Dictionary",
 
   "error.content_mode_switch_failed": "Switch failed",

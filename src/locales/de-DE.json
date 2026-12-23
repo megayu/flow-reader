@@ -39,8 +39,10 @@
 
   "dictionary.example": "Beispiel",
   "dictionary.lookup_error": "Wörterbuch konnte nicht geladen werden.",
+  "dictionary.no_dictionary": "Kein Wörterbuch für diese Sprache",
   "dictionary.no_result": "Kein Eintrag gefunden.",
   "dictionary.parse_error": "Eintrag konnte nicht verarbeitet werden.",
+  "dictionary.selection_unsupported": "Diese Auswahl kann nicht nachgeschlagen werden",
   "dictionary.title": "Wörterbuch",
 
   "error.content_mode_switch_failed": "Moduswechsel fehlgeschlagen",

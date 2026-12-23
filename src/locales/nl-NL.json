@@ -39,8 +39,10 @@
 
   "dictionary.example": "Voorbeeld",
   "dictionary.lookup_error": "Kan dit woordenboek niet laden.",
+  "dictionary.no_dictionary": "Geen woordenboek voor deze taal",
   "dictionary.no_result": "Geen definitie gevonden.",
   "dictionary.parse_error": "Kan dit lemma niet verwerken.",
+  "dictionary.selection_unsupported": "Deze selectie kan niet worden opgezocht",
   "dictionary.title": "Woordenboek",
 
   "error.content_mode_switch_failed": "Modus wisselen mislukt",

@@ -549,7 +549,12 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
       ),
     [text, settings.dictionary, localDictionaries, dictionaryMetadataLanguage],
   )
-  const dictionaryAvailable = !!dictionaryLookup?.providers.length
+  const dictionaryDisabledReason = !dictionaryLookup
+    ? t('dictionary.selection_unsupported')
+    : !dictionaryLookup.providers.length
+      ? t('dictionary.no_dictionary')
+      : undefined
+  const dictionaryAvailable = !dictionaryDisabledReason
   const defined = tab.isDefined(text)
 
   const handleActionShortcut = (event: KeyboardEvent) => {
@@ -854,6 +859,7 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
                 width: ANNOTATION_SIZE,
                 height: ANNOTATION_SIZE,
               }}
+              disabledReason={dictionaryDisabledReason}
               disabled={!dictionaryAvailable}
               onClick={() => switchView('dictionary')}
             />

@@ -39,8 +39,10 @@
 
   "dictionary.example": "Ejemplo",
   "dictionary.lookup_error": "No se pudo cargar este diccionario.",
+  "dictionary.no_dictionary": "No hay diccionario para este idioma",
   "dictionary.no_result": "No se encontró ninguna definición.",
   "dictionary.parse_error": "No se pudo procesar esta entrada.",
+  "dictionary.selection_unsupported": "No se puede buscar esta selección",
   "dictionary.title": "Diccionario",
 
   "error.content_mode_switch_failed": "Error al cambiar de modo",

@@ -43,7 +43,7 @@ test.describe('dictionary query contract', () => {
       text: 'word-2',
     })
     expect(normalizeDictionaryQuery('123，。')).toBeNull()
-    expect(normalizeDictionaryQuery('😀')).toBeNull()
+    expect(normalizeDictionaryQuery('😀')).toEqual({ language: 'unknown', text: '😀' })
   })
 
   test('preserves Japanese prolonged sound marks in kana words', () => {
@@ -51,7 +51,7 @@ test.describe('dictionary query contract', () => {
       expect(normalizeDictionaryQuery(text)).toEqual({ language: 'ja', text })
     }
     expect(normalizeDictionaryQuery('ー')).toBeNull()
-    expect(normalizeDictionaryQuery('wordー')).toBeNull()
+    expect(normalizeDictionaryQuery('wordー')).toEqual({ language: 'mixed', text: 'wordー' })
   })
 
   test('uses metadata as a candidate and corrects obvious script conflicts', () => {

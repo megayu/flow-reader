@@ -251,6 +251,7 @@ function externalUrlFromError(error: unknown) {
 }
 
 function isProviderEligible(provider: DictionaryProvider, queryLanguage: DictionaryQueryLanguage) {
+  if (queryLanguage === 'mixed' || queryLanguage === 'unknown') return true
   return provider.sourceLanguages.some((language) => language === queryLanguage)
 }
 

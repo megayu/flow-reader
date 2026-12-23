@@ -65,16 +65,16 @@ export function normalizeDictionaryQuery(rawText: string, metadataLanguage?: str
   const characters = Array.from(text)
   if (characters.length > MAX_DICTIONARY_QUERY_LENGTH) return null
 
-  const meaningfulLength = characters.filter((character) => !ignoredLanguageCharacter.test(character)).length
-  if (meaningfulLength === 0 || meaningfulLength > MAX_DICTIONARY_QUERY_LETTER_LENGTH) {
+  const letters = characters.filter((character) => !ignoredLanguageCharacter.test(character))
+  if (
+    letters.length > MAX_DICTIONARY_QUERY_LETTER_LENGTH ||
+    letters.every((character) => scriptPatterns.prolongedSoundMark.test(character))
+  ) {
     return null
   }
 
-  const language = classifyDictionaryQuery(text, metadataLanguage)
-  if (language === 'mixed' || language === 'unknown') return null
-
   return {
-    language,
+    language: classifyDictionaryQuery(text, metadataLanguage),
     text,
   }
 }

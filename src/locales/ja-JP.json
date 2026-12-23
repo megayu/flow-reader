@@ -39,8 +39,10 @@
 
   "dictionary.example": "例",
   "dictionary.lookup_error": "辞書を読み込めませんでした。",
+  "dictionary.no_dictionary": "この言語に対応する辞書がありません",
   "dictionary.no_result": "該当する項目が見つかりません。",
   "dictionary.parse_error": "項目を解析できませんでした。",
+  "dictionary.selection_unsupported": "選択した文字は辞書で調べられません",
   "dictionary.title": "辞書",
 
   "error.content_mode_switch_failed": "モードの切り替えに失敗しました",

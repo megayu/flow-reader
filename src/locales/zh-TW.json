@@ -39,8 +39,10 @@
 
   "dictionary.example": "例如",
   "dictionary.lookup_error": "無法載入該辭典",
+  "dictionary.no_dictionary": "沒有可查詢該語言的詞典",
   "dictionary.no_result": "未收錄該詞條",
   "dictionary.parse_error": "無法解析該詞條",
+  "dictionary.selection_unsupported": "選取的文字無法查詢",
   "dictionary.title": "辭典",
 
   "error.content_mode_switch_failed": "切換失敗",

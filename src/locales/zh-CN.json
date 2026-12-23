@@ -39,8 +39,10 @@
 
   "dictionary.example": "例如",
   "dictionary.lookup_error": "无法加载该词典",
+  "dictionary.no_dictionary": "没有可查询该语言的词典",
   "dictionary.no_result": "未收录该词",
   "dictionary.parse_error": "无法解析该词条",
+  "dictionary.selection_unsupported": "选中的文字无法查词",
   "dictionary.title": "词典",
 
   "error.content_mode_switch_failed": "切换失败",

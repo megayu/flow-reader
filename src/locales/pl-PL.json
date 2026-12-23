@@ -39,8 +39,10 @@
 
   "dictionary.example": "Przykład",
   "dictionary.lookup_error": "Nie udało się wczytać tego słownika.",
+  "dictionary.no_dictionary": "Brak słownika dla tego języka",
   "dictionary.no_result": "Nie znaleziono definicji.",
   "dictionary.parse_error": "Nie udało się przetworzyć tego hasła.",
+  "dictionary.selection_unsupported": "Nie można wyszukać tego zaznaczenia",
   "dictionary.title": "Słownik",
 
   "error.content_mode_switch_failed": "Przełączanie trybu nie powiodło się",
